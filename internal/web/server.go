@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"appshome/internal/apikeys"
 	"appshome/internal/builder"
 	"appshome/internal/caddy"
 	"appshome/internal/config"
@@ -49,6 +50,8 @@ type Server struct {
 	connect  *connect.Hub
 	images   imageQueue
 	rooms    roomStore
+	keys     *apikeys.Store
+	gw       gatewayState
 }
 
 func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *Health, b *builder.Builder, reload func() error, logger *log.Logger) (*Server, error) {
@@ -61,7 +64,8 @@ func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *
 	if err != nil {
 		return nil, err
 	}
-	return &Server{ctx: ctx, cfg: cfg, engine: engine, health: health, builder: b, reload: reload, tmpl: t, log: logger}, nil
+	return &Server{ctx: ctx, cfg: cfg, engine: engine, health: health, builder: b, reload: reload, tmpl: t, log: logger,
+		keys: apikeys.Open(cfg.APIKeysPath())}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -85,6 +89,11 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("GET /feedback", s.feedbackInbox)
 	admin.HandleFunc("GET /feedback/images/{file}", s.feedbackImage)
 	admin.HandleFunc("POST /feedback/{id}/{action}", s.feedbackChange)
+	admin.HandleFunc("GET /api-access", s.apiAccess)
+	admin.HandleFunc("POST /api-access/settings", s.apiAccessSettings)
+	admin.HandleFunc("POST /api-access/keys", s.apiAccessCreate)
+	admin.HandleFunc("POST /api-access/keys/{id}/revoke", s.apiAccessRevoke)
+	admin.HandleFunc("GET /api-access/keys/{id}/openapi.json", s.apiAccessSpec)
 	adminH := s.requireAdmin(sameOrigin(admin))
 
 	// Reached only through Caddy's per-app /_api/* route, which sets the app header.

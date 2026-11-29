@@ -1,0 +1,450 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"appshome/internal/apikeys"
+	"appshome/internal/caddy"
+	"appshome/internal/config"
+	"appshome/internal/deploy"
+	"appshome/internal/registry"
+)
+
+const gwAdminPassword = "letmein"
+
+func gatewayServer(t *testing.T) (*Server, config.Config) {
+	t.Helper()
+	cfg := config.Defaults(t.TempDir())
+	hash, _ := bcrypt.GenerateFromPassword([]byte(gwAdminPassword), bcrypt.MinCost)
+	cfg.AdminPasswordHash = string(hash)
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	groceries := &registry.API{Summary: "The list.", Data: map[string]registry.APIData{
+		"items": {Name: "list", Description: "Everything to buy. Done items are bought.", Access: "read",
+			Schema: map[string]any{"type": "array"}},
+	}}
+	storyboard := &registry.API{Summary: "Stories.", Data: map[string]registry.APIData{
+		"stories": {Description: "Index.", Access: "read"},
+		"story-*": {Name: "story", Description: "One story.", Access: "read"},
+	}}
+	state := deploy.State{Apps: map[string]deploy.AppState{
+		"groceries":    {App: registry.App{Name: "groceries", Title: "Groceries", Kind: registry.KindStatic, API: groceries}, Release: "r1"},
+		"storyboard":   {App: registry.App{Name: "storyboard", Title: "Storyboard", Kind: registry.KindStatic, API: storyboard}, Release: "r1"},
+		"astroscience": {App: registry.App{Name: "astroscience", Title: "Astroscience", Kind: registry.KindStatic}, Release: "r1"},
+		"builder":      {App: registry.App{Name: "builder", Title: "Builder", Kind: registry.KindStatic, Private: true, Capabilities: []string{registry.CapBuilder}}, Release: "r1"},
+	}}
+	b, _ := json.Marshal(state)
+	if err := os.WriteFile(cfg.StatePath(), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		"groceries/items.json":        `[{"id":"1","text":"milk","done":false}]`,
+		"groceries/secret.json":       `{"hidden":true}`,
+		"storyboard/stories.json":     `{"list":[{"id":"kalki","title":"Kalki"}]}`,
+		"storyboard/story-kalki.json": `{"id":"kalki"}`,
+		"storyboard/drafts.json":      `{"private":true}`,
+		"astroscience/profiles.json":  `{"birth":"secret"}`,
+	} {
+		p := filepath.Join(cfg.AppDataDir(), path)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(cfg.LogsDir(), 0o755)
+	logger := log.New(io.Discard, "", 0)
+	s, err := New(context.Background(), cfg, deploy.New(cfg, logger, nil), nil, nil, nil, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.keys.SetSettings(true, "https://hearth-test.ngrok.app"); err != nil {
+		t.Fatal(err)
+	}
+	return s, cfg
+}
+
+func newKey(t *testing.T, s *Server, grants ...apikeys.Grant) string {
+	t.Helper()
+	_, token, err := s.keys.Create("test agent", grants, time.Time{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func read(app string) apikeys.Grant { return apikeys.Grant{App: app, Access: apikeys.Read} }
+
+func gw(s *Server, method, path, token string, header map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(`[]`))
+	req.RemoteAddr = "127.0.0.1:50000"
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range header {
+		if k == "Host" {
+			req.Host = v
+		} else {
+			req.Header.Set(k, v)
+		}
+	}
+	rec := httptest.NewRecorder()
+	s.GatewayHandler().ServeHTTP(rec, req)
+	return rec
+}
+
+func adminReq(s *Server, method, path string, form url.Values, auth bool) *httptest.ResponseRecorder {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req := httptest.NewRequest(method, path, body)
+	req.Host = s.cfg.AdminHost()
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if auth {
+		req.SetBasicAuth("admin", gwAdminPassword)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// The internet reaches only the gateway, so nothing the admin console,
+// builder, portal or platform API serve may be reachable through it, however
+// the request is dressed up.
+func TestGatewayCannotReachTheAdminConsole(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("groceries"), read("storyboard"))
+
+	if rec := adminReq(s, "GET", "/api-access", nil, true); rec.Code != 200 {
+		t.Fatalf("sanity: the admin page itself should load with the password, got %d", rec.Code)
+	}
+
+	paths := []string{
+		"/", "/deploy", "/logs/groceries", "/feedback", "/feedback/images/x.png", "/feedback/1/done",
+		"/api-access", "/api-access/settings", "/api-access/keys", "/api-access/keys/abc/revoke",
+		"/api-access/keys/abc/openapi.json", "/_internal/deploy", "/_internal/reload", "/api/status",
+		"/api/apps", "/trust", "/trust/root.crt", "/static/style.css", "/icons/groceries",
+		"/_api/builder/info", "/_api/builder/apps", "/_api/data", "/_api/data/items", "/_api/llm",
+		"/_hearth/theme.js", "/v1", "/v1/", "/v1/apps", "/v1/apps/builder", "/v2/apps/groceries/data",
+	}
+	disguises := []map[string]string{
+		nil,
+		{"Host": s.cfg.AdminHost()},
+		{"Host": s.cfg.AdminHost(), "Authorization": "Basic " + basic("admin", gwAdminPassword)},
+		{"Host": s.cfg.AppHost("builder"), caddy.AppHeader: "builder"},
+		{"Host": s.cfg.AppListen},
+	}
+	for _, p := range paths {
+		for _, m := range []string{"GET", "POST"} {
+			for i, d := range disguises {
+				for _, tok := range []string{"", token} {
+					if d != nil && d["Authorization"] != "" && tok != "" {
+						continue
+					}
+					rec := gw(s, m, p, tok, d)
+					refused := rec.Code == http.StatusNotFound ||
+						(strings.HasPrefix(p, "/v1/") && m != "GET" && rec.Code == http.StatusForbidden)
+					if !refused {
+						t.Errorf("%s %s (disguise %d, key %v): got %d, want 404", m, p, i, tok != "", rec.Code)
+					}
+					if strings.Contains(rec.Body.String(), "<html") {
+						t.Errorf("%s %s served HTML", m, p)
+					}
+				}
+			}
+		}
+	}
+
+	if rec := gw(s, "GET", "/v1/apps/builder/data", token, nil); rec.Code != http.StatusForbidden {
+		t.Errorf("builder via /v1: got %d, want 403", rec.Code)
+	}
+}
+
+func basic(user, pass string) string {
+	req, _ := http.NewRequest("GET", "/", nil)
+	req.SetBasicAuth(user, pass)
+	return strings.TrimPrefix(req.Header.Get("Authorization"), "Basic ")
+}
+
+func TestGatewayNeedsAValidKey(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("groceries"))
+	path := "/v1/apps/groceries/data/items"
+
+	if rec := gw(s, "GET", "/v1/health", "", nil); rec.Code != 200 {
+		t.Fatalf("health without a key: %d", rec.Code)
+	}
+	rec := gw(s, "GET", path, "", nil)
+	if rec.Code != 401 || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("no key: %d %v", rec.Code, rec.Header())
+	}
+	if rec := gw(s, "GET", path, "hth_nope_nope", nil); rec.Code != 401 {
+		t.Fatalf("bad key: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", path, "", map[string]string{"Authorization": "Basic " + basic("admin", gwAdminPassword)}); rec.Code != 401 {
+		t.Fatalf("the admin password must not work on the gateway: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", path, "", map[string]string{"X-API-Key": token}); rec.Code != 200 {
+		t.Fatalf("X-API-Key: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", path+"?key="+url.QueryEscape(token), "", nil); rec.Code != 401 {
+		t.Fatalf("keys in the URL must not work: %d", rec.Code)
+	}
+	rec = gw(s, "GET", path, token, nil)
+	if rec.Code != 200 || rec.Body.String() != `[{"id":"1","text":"milk","done":false}]` {
+		t.Fatalf("valid key: %d %s", rec.Code, rec.Body)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("the gateway must not allow browsers on other sites")
+	}
+
+	k, _ := s.keys.Verify(token, time.Now())
+	if got, _ := s.keys.Get(k.ID); got.LastUsed.IsZero() || got.LastIP != "127.0.0.1" {
+		t.Fatalf("last use not recorded: %+v", got)
+	}
+
+	s.keys.Revoke(k.ID, time.Now())
+	if rec := gw(s, "GET", path, token, nil); rec.Code != 401 {
+		t.Fatalf("revoked key: %d", rec.Code)
+	}
+}
+
+func TestGatewayScopesKeysToApps(t *testing.T) {
+	s, _ := gatewayServer(t)
+	groceries := newKey(t, s, read("groceries"))
+	stories := newKey(t, s, read("storyboard"))
+	astro := newKey(t, s, read("astroscience"))
+
+	cases := []struct {
+		token, path string
+		code        int
+		body        string
+	}{
+		{groceries, "/v1/apps/groceries/data/items", 200, "milk"},
+		{groceries, "/v1/apps/groceries/data/secret", 404, ""},
+		{groceries, "/v1/apps/groceries/data/nothing", 404, ""},
+		{groceries, "/v1/apps/groceries/data/..%2Fastroscience%2Fprofiles", 404, ""},
+		{groceries, "/v1/apps/storyboard/data/stories", 403, ""},
+		{groceries, "/v1/apps/astroscience/data/profiles", 403, ""},
+		{stories, "/v1/apps/storyboard/data/stories", 200, "Kalki"},
+		{stories, "/v1/apps/storyboard/data/story-kalki", 200, `"kalki"`},
+		{stories, "/v1/apps/storyboard/data/story-nobody", 404, ""},
+		{stories, "/v1/apps/storyboard/data/drafts", 404, ""},
+		{stories, "/v1/apps/groceries/data/items", 403, ""},
+		// Granted, but the app doesn't offer an API.
+		{astro, "/v1/apps/astroscience/data/profiles", 404, ""},
+		{astro, "/v1/apps/astroscience/data", 404, ""},
+	}
+	for _, c := range cases {
+		rec := gw(s, "GET", c.path, c.token, nil)
+		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.body) {
+			t.Errorf("GET %s: %d %s, want %d containing %q", c.path, rec.Code, rec.Body, c.code, c.body)
+		}
+		if b := rec.Body.String(); strings.Contains(b, "hidden") || strings.Contains(b, "birth") || strings.Contains(b, "private") {
+			t.Errorf("GET %s leaked stored data: %s", c.path, rec.Body)
+		}
+	}
+
+	rec := gw(s, "GET", "/v1/apps/storyboard/data", stories, nil)
+	var list struct {
+		Data []gwEntry `json:"data"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &list)
+	var keys []string
+	for _, e := range list.Data {
+		keys = append(keys, e.Key)
+	}
+	if strings.Join(keys, ",") != "stories,story-kalki" {
+		t.Fatalf("list shows only declared keys: %v (%s)", keys, rec.Body)
+	}
+}
+
+func TestGatewayIsReadOnly(t *testing.T) {
+	s, cfg := gatewayServer(t)
+	_, writer, err := s.keys.Create("writer", []apikeys.Grant{{App: "groceries", Access: apikeys.Write}}, time.Time{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"PUT", "POST", "DELETE", "PATCH"} {
+		if rec := gw(s, m, "/v1/apps/groceries/data/items", writer, nil); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: got %d, want 403", m, rec.Code)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(cfg.AppDataDir(), "groceries", "items.json"))
+	if !strings.Contains(string(b), "milk") {
+		t.Fatal("stored data changed")
+	}
+	if last := s.gw.Recent(1); len(last) != 1 || last[0].Method != "PATCH" || last[0].Status != http.StatusForbidden {
+		t.Fatalf("refused writes should show on the admin page: %+v", last)
+	}
+}
+
+func TestGatewaySwitchedOff(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("groceries"))
+	s.keys.SetSettings(false, "")
+	for _, p := range []string{"/v1/health", "/v1/apps/groceries/data/items", "/v1/openapi.json", "/api-access"} {
+		if rec := gw(s, "GET", p, token, nil); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with the gateway off: %d", p, rec.Code)
+		}
+	}
+}
+
+func TestGatewayLimits(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("groceries"))
+	from := func(ip string) map[string]string { return map[string]string{"X-Forwarded-For": "10.0.0.1, " + ip} }
+
+	for i := 0; i < gwMaxFailures; i++ {
+		gw(s, "GET", "/v1/apps/groceries/data/items", "hth_bad_bad", from("203.0.113.9"))
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/data/items", token, from("203.0.113.9")); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("locked-out address with a good key: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/data/items", token, from("198.51.100.4")); rec.Code != 200 {
+		t.Fatalf("another address: %d", rec.Code)
+	}
+
+	other := newKey(t, s, read("groceries"))
+	for i := 0; i < gwRatePerMinute-1; i++ {
+		gw(s, "GET", "/v1/apps/groceries/data/items", other, nil)
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/data/items", other, nil); rec.Code != 200 {
+		t.Fatalf("request %d: %d", gwRatePerMinute, rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/data/items", other, nil); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("over the rate limit: %d", rec.Code)
+	}
+
+	recent := s.gw.Recent(500)
+	if len(recent) == 0 || recent[0].Status != http.StatusTooManyRequests || recent[0].Key != "test agent" {
+		t.Fatalf("activity not recorded: %+v", recent[:min(len(recent), 2)])
+	}
+	b, _ := os.ReadFile(filepath.Join(s.cfg.LogsDir(), "api.log"))
+	if strings.Contains(string(b), token) || !strings.Contains(string(b), "203.0.113.9") {
+		t.Fatal("api.log should record requests but never keys")
+	}
+}
+
+func TestGatewayOpenAPI(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("groceries"), read("storyboard"), read("astroscience"))
+	rec := gw(s, "GET", "/v1/openapi.json", token, nil)
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	var spec struct {
+		OpenAPI string
+		Servers []struct{ URL string }
+		Paths   map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+			Parameters  []struct{ Name, In string }
+			Responses   map[string]json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.OpenAPI != "3.1.0" || spec.Servers[0].URL != "https://hearth-test.ngrok.app" {
+		t.Fatalf("header: %+v", spec)
+	}
+	want := map[string]string{
+		"/v1/apps/groceries/data":             "groceries_listData",
+		"/v1/apps/groceries/data/items":       "groceries_getList",
+		"/v1/apps/storyboard/data":            "storyboard_listData",
+		"/v1/apps/storyboard/data/stories":    "storyboard_getStories",
+		"/v1/apps/storyboard/data/story-{id}": "storyboard_getStory",
+	}
+	if len(spec.Paths) != len(want) {
+		t.Errorf("paths: %v", spec.Paths)
+	}
+	for p, op := range want {
+		if got := spec.Paths[p]["get"].OperationID; got != op {
+			t.Errorf("%s: operationId %q, want %q", p, got, op)
+		}
+	}
+	if ps := spec.Paths["/v1/apps/storyboard/data/story-{id}"]["get"].Parameters; len(ps) != 1 || ps[0].Name != "id" || ps[0].In != "path" {
+		t.Errorf("prefix parameter: %+v", ps)
+	}
+	if !strings.Contains(string(spec.Paths["/v1/apps/groceries/data/items"]["get"].Responses["200"]), `"array"`) {
+		t.Error("the app's schema should be in the spec")
+	}
+	if strings.Contains(rec.Body.String(), token) || strings.Contains(rec.Body.String(), "astroscience") {
+		t.Error("the spec must not contain the key or apps that offer no API")
+	}
+
+	s.keys.SetSettings(true, "")
+	rec = gw(s, "GET", "/v1/openapi.json", token, nil)
+	if !strings.Contains(rec.Body.String(), `"https://api.apps.home"`) {
+		t.Errorf("without a public URL the spec uses api.%s: %s", s.cfg.Domain, rec.Body.String()[:200])
+	}
+}
+
+func TestAPIAccessPage(t *testing.T) {
+	s, _ := gatewayServer(t)
+
+	if rec := adminReq(s, "GET", "/api-access", nil, false); rec.Code != 401 {
+		t.Fatalf("without the password: %d", rec.Code)
+	}
+	rec := adminReq(s, "GET", "/api-access", nil, true)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Groceries") || strings.Contains(rec.Body.String(), `value="astroscience"`) {
+		t.Fatalf("page: %d", rec.Code)
+	}
+
+	if rec := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"x"}, "app": {"astroscience"}}, true); rec.Code != 400 {
+		t.Fatalf("granting an app with no API: %d", rec.Code)
+	}
+	if rec := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"x"}, "app": {"builder"}}, true); rec.Code != 400 {
+		t.Fatalf("granting the builder: %d", rec.Code)
+	}
+
+	rec = adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"Claude desktop"}, "app": {"groceries"}, "expires": {"30"}}, true)
+	token := regexp.MustCompile(`hth_[a-z0-9]{8}_[A-Za-z0-9_-]{43}`).FindString(rec.Body.String())
+	if rec.Code != 200 || token == "" {
+		t.Fatalf("create: %d, token %q", rec.Code, token)
+	}
+	if r := gw(s, "GET", "/v1/apps/groceries/data/items", token, nil); r.Code != 200 {
+		t.Fatalf("new key on the gateway: %d", r.Code)
+	}
+	k, _ := s.keys.Verify(token, time.Now())
+	if k.Expires.IsZero() || k.Can("groceries", apikeys.Write) {
+		t.Fatalf("key from the form: %+v", k)
+	}
+	if strings.Contains(adminReq(s, "GET", "/api-access", nil, true).Body.String(), token) {
+		t.Fatal("the key must only be shown once")
+	}
+
+	spec := adminReq(s, "GET", "/api-access/keys/"+k.ID+"/openapi.json", nil, true)
+	if spec.Code != 200 || !strings.Contains(spec.Header().Get("Content-Disposition"), "hearth-claude-desktop.openapi.json") ||
+		!strings.Contains(spec.Body.String(), "groceries_getList") {
+		t.Fatalf("spec download: %d %v", spec.Code, spec.Header())
+	}
+
+	if r := adminReq(s, "POST", "/api-access/settings", url.Values{"enabled": {"on"}, "public_url": {"http://insecure"}}, true); r.Code != 400 {
+		t.Fatalf("bad public URL: %d", r.Code)
+	}
+
+	if r := adminReq(s, "POST", "/api-access/keys/"+k.ID+"/revoke", url.Values{}, true); r.Code != http.StatusSeeOther {
+		t.Fatalf("revoke: %d", r.Code)
+	}
+	if r := gw(s, "GET", "/v1/apps/groceries/data/items", token, nil); r.Code != 401 {
+		t.Fatalf("revoked key on the gateway: %d", r.Code)
+	}
+}

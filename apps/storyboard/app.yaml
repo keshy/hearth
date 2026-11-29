@@ -7,3 +7,31 @@ tags: [family, stories]
 output: site
 # Gemini writes the chapters; the image model paints the panels (admin only).
 capabilities: [llm, image]
+# What API keys granted this app may read from outside the house.
+api:
+  summary: Graphic-novel stories written in Storyboard. Each has a world bible, a cast and an outline of parts; each part has beats, comic pages, a screenplay and a shot list.
+  data:
+    stories:
+      description: Index of every story. Use a story's id to fetch it (story-{id}) and its parts (ch-{id}-{n}, n from 1).
+      schema:
+        type: object
+        properties:
+          list:
+            type: array
+            items:
+              type: object
+              required: [id, title]
+              properties:
+                id: {type: string}
+                title: {type: string}
+                by: {type: string, description: Who wrote it.}
+                tagline: {type: string}
+                updated: {type: integer, description: "Last change, in milliseconds since 1970."}
+    story-*:
+      name: story
+      description: One story, keyed story-{storyId}. Holds its title, gist, world bible, cast and the outline of its parts.
+      schema: {type: object}
+    ch-*:
+      name: chapter
+      description: One part of a story, keyed ch-{storyId}-{partNumber} (for example ch-kalki-1). Holds its title, logline, beats, comic pages with panels, screenplay and shot list.
+      schema: {type: object}

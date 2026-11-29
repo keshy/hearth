@@ -238,6 +238,55 @@ devices it can see. `apps/naal` uses this for its "Connect to a device"
 button. It is for family listening at home; YouTube's terms don't cover
 playing videos outside its own players.
 
+### Letting AI agents read apps from outside the house (API gateway)
+
+Everything above trusts the home network. The API gateway is a separate way
+in for programs outside the house, such as an AI agent, through a tunnel like
+[ngrok](https://ngrok.com). Every request needs an API key, each key reads
+only the apps you granted it, and everything is read-only for now.
+
+The gateway is its own listener (`gateway_listen` in config, default
+`127.0.0.1:7080`), and the tunnel points at it and nothing else. It serves its
+own `/v1` routes and nothing more: **no admin console (including key
+management), builder, portal, `/_internal` or app pages**, whatever Host header
+or app header a request carries. It never accepts the admin password, and it
+doesn't send CORS headers, so web pages on other sites can't call it. From
+inside the house the same gateway is at `https://api.apps.home`.
+
+An app offers data by listing it in its `app.yaml`. Apps without an `api:`
+section can't be granted to a key at all, and private, link and builder-made
+apps can't have one:
+
+```yaml
+api:
+  summary: The house's shared shopping list.
+  data:
+    items:                    # a /_api/data key, or a prefix like story-*
+      name: list              # operation name: groceries_getList
+      description: Everything on the shopping list ...
+      schema: {type: array, items: {type: object, properties: {text: {type: string}}}}
+```
+
+Keys live on **admin.apps.home → API access**: switch the gateway on, enter
+the tunnel's public URL, create a key (name, expiry, which apps it can read),
+copy it (it's shown once; only a hash is stored in `<data>/apikeys.json`),
+and download the key's **OpenAPI spec** to give the agent. The spec lists only
+that key's apps, with each app's descriptions and schemas. Revoking a key or
+switching the gateway off takes effect at once. The page also shows recent
+requests, which are logged to `<data>/logs/api.log`.
+
+```sh
+ngrok http 127.0.0.1:7080 --url=hearth-xyz.ngrok.app      # on the home Mac
+
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/groceries/data
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/groceries/data/items
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/openapi.json
+```
+
+Limits: 60 requests a minute per key. An address that sends 10 bad keys in
+10 minutes is locked out for 15. Keys are never accepted in the URL.
+`GET /v1/health` needs no key, so you can check the tunnel is up.
+
 ### The apps in this repo
 
 | App | What it is |

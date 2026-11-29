@@ -3,3 +3,19 @@ description: One shared shopping list for the whole house.
 kind: static
 icon: /icon.svg
 tags: [family, food]
+# What API keys granted this app may read from outside the house.
+api:
+  summary: The house's shared shopping list.
+  data:
+    items:
+      name: list
+      description: Everything on the shopping list, in the order it was added. Items with done set to true are already bought and waiting to be cleared.
+      schema:
+        type: array
+        items:
+          type: object
+          required: [id, text, done]
+          properties:
+            id: {type: string, description: Unique id of the item.}
+            text: {type: string, description: "What to buy, as someone typed it (may include a quantity, like \"2 litres milk\")."}
+            done: {type: boolean, description: True once someone has bought it.}

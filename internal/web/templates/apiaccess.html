@@ -1,0 +1,115 @@
+{{template "head" .}}
+<header class="top">
+  <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="26" height="26">Hearth <span class="sub" style="font-family:var(--font-sans)">API access</span></a>
+  <div class="spacer"></div>
+  <button class="theme-toggle" data-hearth-theme-toggle></button>
+  <a class="btn ghost" href="/">Deploys</a>
+  <a class="btn ghost" href="/feedback">Feedback</a>
+  <a class="btn ghost" href="{{.PortalURL}}">Open portal</a>
+</header>
+<main class="api-access">
+  <h1>API access</h1>
+  <p class="sub">Let AI agents and other programs outside the house read selected apps, with a key you create here. Everything is read-only for now. Keys never reach this console, the builder or any app's pages.</p>
+
+  {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
+  {{if .NewToken}}
+  <div class="notice new-key">
+    <b>Key for “{{.NewKey.Name}}” created.</b> Copy it now; it won't be shown again.
+    <div class="token-row">
+      <input id="new-token" class="token" readonly value="{{.NewToken}}" aria-label="New API key" onfocus="this.select()">
+      <button class="btn small" type="button" onclick="navigator.clipboard.writeText(document.getElementById('new-token').value).then(() => { this.textContent = 'Copied' })">Copy</button>
+      <a class="btn small ghost" href="/api-access/keys/{{.NewKey.ID}}/openapi.json">Download OpenAPI spec</a>
+    </div>
+  </div>
+  {{end}}
+
+  <h2>Gateway</h2>
+  <form class="form gw-form panel" method="post" action="/api-access/settings">
+    <label class="check"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> Gateway on <small>(off refuses every request at once)</small></label>
+    <label>Public URL <small>the address your tunnel gives the gateway; goes into the OpenAPI specs</small>
+      <input name="public_url" value="{{.PublicURL}}" placeholder="https://hearth-xyz.ngrok.app" inputmode="url" autocomplete="off">
+    </label>
+    <p class="help">Point the tunnel at <code>{{.Listen}}</code> and nothing else, e.g. <code>ngrok http {{.Listen}} --url=hearth-xyz.ngrok.app</code>. From home, the same gateway is at <code>{{.LocalURL}}</code>.</p>
+    <div class="form-actions"><button class="btn">Save</button>
+      <span class="gw-state {{if .Enabled}}on{{end}}">{{if .Enabled}}On{{else}}Off{{end}}</span></div>
+  </form>
+
+  <h2>Keys</h2>
+  {{if .Keys}}
+  <table class="list keys">
+    <thead><tr><th></th><th>Key</th><th>Apps</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {{range .Keys}}
+      <tr class="{{.Status}}">
+        <td><span class="dot {{if eq .Status "active"}}up{{end}}" title="{{.Status}}"></span></td>
+        <td><b>{{.Name}}</b>{{if ne .Status "active"}} <span class="chip">{{.Status}}</span>{{end}}
+          <div class="sub"><code>hth_{{.ID}}_…</code> · created {{ago .Created}}{{if not .Expires.IsZero}} · expires {{.Expires.Format "Jan 2, 2006"}}{{end}}</div></td>
+        <td>{{range .Apps}}<div>{{.}}</div>{{end}}</td>
+        <td class="sub">{{if .LastUsed.IsZero}}never{{else}}{{ago .LastUsed}}{{if .LastIP}}<div>{{.LastIP}}</div>{{end}}{{end}}</td>
+        <td class="row-actions">
+          <a class="btn small ghost" href="/api-access/keys/{{.ID}}/openapi.json">OpenAPI spec</a>
+          {{if eq .Status "active"}}<form method="post" action="/api-access/keys/{{.ID}}/revoke" onsubmit="return confirm('Revoke {{.Name}}? Anything using it stops working at once.')"><button class="btn small danger">Revoke</button></form>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty">No keys yet.</p>
+  {{end}}
+
+  <h2>New key</h2>
+  {{if .Apps}}
+  <form class="form panel" method="post" action="/api-access/keys">
+    <div class="two">
+      <label>Name <small>who or what will use it</small>
+        <input name="name" required maxlength="60" placeholder="Claude desktop" autocomplete="off">
+      </label>
+      <label>Expires
+        <select name="expires">
+          <option value="30">in 30 days</option>
+          <option value="90" selected>in 90 days</option>
+          <option value="365">in a year</option>
+          <option value="0">never</option>
+        </select>
+      </label>
+    </div>
+    <fieldset class="grant-list">
+      <legend>Apps this key can read</legend>
+      {{range .Apps}}
+      <label class="check grant">
+        <input type="checkbox" name="app" value="{{.Name}}">
+        <span><span><b>{{.Title}}</b> <span class="chip">read</span></span>
+          <span class="sub">{{.Summary}}</span>
+          <span class="sub">Data: {{range $i, $e := .Entries}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}</span></span>
+      </label>
+      {{end}}
+    </fieldset>
+    <div class="form-actions"><button class="btn">Create key</button></div>
+  </form>
+  {{else}}
+  <p class="empty">No app offers an API yet. An app opts in with an <code>api:</code> section in its <code>app.yaml</code>.</p>
+  {{end}}
+
+  <h2>Recent requests</h2>
+  {{if .Activity}}
+  <table class="list activity">
+    <thead><tr><th></th><th>When</th><th>Key</th><th>Request</th><th>From</th></tr></thead>
+    <tbody>
+    {{range .Activity}}
+      <tr>
+        <td><span class="dot {{if lt .Status 400}}up{{else}}down{{end}}" title="{{.Status}}"></span></td>
+        <td class="sub">{{ago .At}}</td>
+        <td>{{if .Key}}{{.Key}}{{else if eq .Status 401}}<span class="sub">no valid key</span>{{else}}<span class="sub">—</span>{{end}}</td>
+        <td><code class="wrap">{{.Method}} {{.Path}}</code> <span class="sub">{{.Status}}</span></td>
+        <td class="sub">{{.IP}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty">No requests since Hearth last started.</p>
+  {{end}}
+</main>
+</body>
+</html>

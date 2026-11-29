@@ -68,18 +68,26 @@ func cmdServe(args []string) error {
 	go hub.Run(ctx)
 
 	hs := &http.Server{Addr: cfg.AppListen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	gs := &http.Server{Addr: cfg.GatewayListen, Handler: srv.GatewayHandler(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 	go func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		gs.Shutdown(shut)
 		hs.Shutdown(shut)
+	}()
+	go func() {
+		if err := gs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			logger.Printf("API gateway on %s: %v", cfg.GatewayListen, err)
+		}
 	}()
 
 	source := cfg.RepoPath() + " (local)"
 	if cfg.GitMode() {
 		source = cfg.RepoURL + " @ " + cfg.Branch
 	}
-	logger.Printf("portal %s, admin %s, apps from %s (listening on %s)", cfg.PortalURL(), cfg.AdminURL(), source, cfg.AppListen)
+	logger.Printf("portal %s, admin %s, apps from %s (listening on %s, API gateway on %s)", cfg.PortalURL(), cfg.AdminURL(), source, cfg.AppListen, cfg.GatewayListen)
 	if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -74,6 +74,10 @@ type App struct {
 	Generated    bool     `yaml:"generated,omitempty" json:"generated,omitempty"`
 	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 
+	// What the API gateway may offer callers outside the house, to keys the
+	// admin grants this app. Apps without it can't be granted at all.
+	API *API `yaml:"api,omitempty" json:"api,omitempty"`
+
 	// From git history, not the manifest.
 	Created time.Time `yaml:"-" json:"created"`
 	Updated time.Time `yaml:"-" json:"updated"`
@@ -236,6 +240,14 @@ func (a *App) Clean() error {
 	}
 	if a.Icon != "" && !validIcon(a.Icon) {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")
+	}
+	if a.API != nil {
+		if a.Private || a.Generated || a.Kind == KindLink {
+			return errors.New("private, generated and link apps can't offer an api")
+		}
+		if err := a.API.clean(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

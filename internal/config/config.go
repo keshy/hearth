@@ -27,6 +27,8 @@ type Config struct {
 	HTTPSPort  int    `json:"https_port"`
 	AppListen  string `json:"app_listen"`
 	CaddyAdmin string `json:"caddy_admin"`
+	// The API gateway: the only address a tunnel such as ngrok should point at.
+	GatewayListen string `json:"gateway_listen"`
 
 	// Where apps come from. With RepoURL set, the host keeps a clone in
 	// RepoDir (default <data>/repo) and deploys new commits on Branch.
@@ -59,6 +61,7 @@ func Defaults(dataDir string) Config {
 		HTTPSPort:      443,
 		AppListen:      "127.0.0.1:7070",
 		CaddyAdmin:     "localhost:2019",
+		GatewayListen:  "127.0.0.1:7080",
 		Branch:         "main",
 		PollSeconds:    60,
 		GCPLocation:    "global",
@@ -111,6 +114,9 @@ func Load(dataDir string) (Config, error) {
 	if c.CaddyAdmin == "" {
 		c.CaddyAdmin = d.CaddyAdmin
 	}
+	if c.GatewayListen == "" {
+		c.GatewayListen = d.GatewayListen
+	}
 	if c.Branch == "" {
 		c.Branch = d.Branch
 	}
@@ -162,6 +168,7 @@ func (c Config) AppDataDir() string      { return filepath.Join(c.DataDir, "appd
 func (c Config) ToolsDir() string        { return filepath.Join(c.DataDir, "tools") }
 func (c Config) StatePath() string       { return filepath.Join(c.DataDir, "state.json") }
 func (c Config) BuilderRepoDir() string  { return filepath.Join(c.DataDir, "builder-repo") }
+func (c Config) APIKeysPath() string     { return filepath.Join(c.DataDir, "apikeys.json") }
 
 // GitMode reports whether apps are deployed from a remote repository.
 func (c Config) GitMode() bool { return c.RepoURL != "" }
@@ -191,6 +198,8 @@ func (c Config) httpSuffix() string {
 }
 
 func (c Config) AdminHost() string          { return "admin." + c.Domain }
+func (c Config) GatewayHost() string        { return "api." + c.Domain }
+func (c Config) GatewayURL() string         { return "https://" + c.GatewayHost() + c.HTTPSSuffix() }
 func (c Config) AppHost(name string) string { return name + "." + c.Domain }
 func (c Config) PortalURL() string          { return "https://" + c.Domain + c.HTTPSSuffix() }
 func (c Config) AdminURL() string           { return "https://" + c.AdminHost() + c.HTTPSSuffix() }

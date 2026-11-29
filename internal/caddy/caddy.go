@@ -57,6 +57,9 @@ func Render(in Input) string {
 
 	fmt.Fprintf(&b, "%s, %s {\n\treverse_proxy %s {\n\t\theader_up -%s\n\t}\n}\n\n", d, cfg.AdminHost(), cfg.AppListen, AppHeader)
 
+	// The API gateway from inside the house; tunnels reach it directly.
+	fmt.Fprintf(&b, "%s {\n\treverse_proxy %s {\n\t\theader_up -%s\n\t}\n}\n\n", cfg.GatewayHost(), cfg.GatewayListen, AppHeader)
+
 	// The trust page must work over plain HTTP, before the device trusts the CA.
 	fmt.Fprintf(&b, "http://%s {\n\t@plain path /trust /trust/* /static/* /_hearth/*\n\thandle @plain {\n\t\treverse_proxy %s {\n\t\t\theader_up -%s\n\t\t}\n\t}\n\thandle {\n\t\tredir https://{host}%s{uri}\n\t}\n}\n\n",
 		d, cfg.AppListen, AppHeader, cfg.HTTPSSuffix())
