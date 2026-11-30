@@ -224,18 +224,76 @@ func Load(root, entry string) (*Program, error) {
 // ErrTimeout means the function ran longer than allowed.
 var ErrTimeout = errors.New("the app's code took too long")
 
-// Call runs the entry module's exported function fn with args (a JSON-able
-// value) and returns its result as JSON. globals are set before the bundle
-// runs, for browser APIs the app's modules expect.
-func (p *Program) Call(fn string, args any, globals map[string]any, timeout time.Duration) ([]byte, error) {
+// Error is an error the app's code threw on purpose with a status, as in
+// throw Object.assign(new Error("no profile x"), { status: 404 }).
+type Error struct {
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Env is what a call runs with.
+type Env struct {
+	// Globals are set before the bundle runs, for browser APIs the app's
+	// modules expect (localStorage, say).
+	Globals map[string]any
+	// Zone is the IANA zone Intl.DateTimeFormat reports as the device's;
+	// Dates themselves use the process's time.Local.
+	Zone    string
+	Timeout time.Duration
+}
+
+// intlJS is the part of Intl.DateTimeFormat the apps use: the device's zone,
+// and a date's numeric parts in any zone (from Go's time zone database).
+const intlJS = `(() => {
+  function DateTimeFormat(locale, opts) {
+    if (!(this instanceof DateTimeFormat)) return new DateTimeFormat(locale, opts);
+    this.tz = (opts && opts.timeZone) || __hearthZone.local;
+    __hearthZone.parts(0, this.tz);
+  }
+  DateTimeFormat.prototype.resolvedOptions = function () {
+    return { locale: "en-US", calendar: "gregory", numberingSystem: "latn", timeZone: this.tz };
+  };
+  DateTimeFormat.prototype.formatToParts = function (d) {
+    const p = __hearthZone.parts(d === undefined ? Date.now() : +d, this.tz);
+    const two = (n) => String(n).padStart(2, "0");
+    const lit = (value) => ({ type: "literal", value });
+    return [{ type: "month", value: two(p[1]) }, lit("/"), { type: "day", value: two(p[2]) }, lit("/"), { type: "year", value: String(p[0]) },
+      lit(", "), { type: "hour", value: two(p[3]) }, lit(":"), { type: "minute", value: two(p[4]) }, lit(":"), { type: "second", value: two(p[5]) }];
+  };
+  DateTimeFormat.prototype.format = function (d) { return this.formatToParts(d).map((p) => p.value).join(""); };
+  globalThis.Intl = { DateTimeFormat };
+})();`
+
+func zoneParts(ms float64, tz string) ([]int, error) {
+	loc, err := time.LoadLocation(tz)
+	if err != nil || tz == "" || tz == "Local" {
+		return nil, fmt.Errorf("RangeError: invalid time zone %q", tz)
+	}
+	t := time.UnixMilli(int64(ms)).In(loc)
+	return []int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second()}, nil
+}
+
+// Call runs the entry module's exported function fn with args (JSON-able
+// values, passed in order) and returns its result as JSON.
+func (p *Program) Call(fn string, args []any, env Env) ([]byte, error) {
 	vm := goja.New()
 	vm.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
-	for k, v := range globals {
+	zone := env.Zone
+	if zone == "" {
+		zone = "UTC"
+	}
+	vm.Set("__hearthZone", map[string]any{"local": zone, "parts": zoneParts})
+	if _, err := vm.RunString(intlJS); err != nil {
+		return nil, err
+	}
+	for k, v := range env.Globals {
 		if err := vm.Set(k, v); err != nil {
 			return nil, err
 		}
 	}
-	timer := time.AfterFunc(timeout, func() { vm.Interrupt(ErrTimeout) })
+	timer := time.AfterFunc(env.Timeout, func() { vm.Interrupt(ErrTimeout) })
 	defer timer.Stop()
 
 	if _, err := vm.RunProgram(p.prog); err != nil {
@@ -246,16 +304,18 @@ func (p *Program) Call(fn string, args any, globals map[string]any, timeout time
 	if !ok {
 		return nil, fmt.Errorf("the module doesn't export a function %s", fn)
 	}
-	argJSON, err := json.Marshal(args)
-	if err != nil {
-		return nil, err
-	}
 	parse, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("parse"))
-	arg, err := parse(goja.Undefined(), vm.ToValue(string(argJSON)))
-	if err != nil {
-		return nil, unwrap(err)
+	vals := make([]goja.Value, len(args))
+	for i, a := range args {
+		b, err := json.Marshal(a)
+		if err != nil {
+			return nil, err
+		}
+		if vals[i], err = parse(goja.Undefined(), vm.ToValue(string(b))); err != nil {
+			return nil, unwrap(err)
+		}
 	}
-	res, err := f(goja.Undefined(), arg)
+	res, err := f(goja.Undefined(), vals...)
 	if err != nil {
 		return nil, unwrap(err)
 	}
@@ -275,6 +335,14 @@ func unwrap(err error) error {
 	if errors.As(err, &ie) {
 		if e, ok := ie.Value().(error); ok {
 			return e
+		}
+	}
+	var ex *goja.Exception
+	if errors.As(err, &ex) {
+		if o, ok := ex.Value().(*goja.Object); ok {
+			if st := o.Get("status"); st != nil && (st.ToInteger() == 400 || st.ToInteger() == 404) {
+				return &Error{Status: int(st.ToInteger()), Message: o.Get("message").String()}
+			}
 		}
 	}
 	return err

@@ -282,9 +282,15 @@ api:
 A computed answer runs the app's own JavaScript modules on the server
 (`internal/jsmod`, an embedded interpreter): relative `import { … }` only, no
 network, files, timers or storage, in the server's time zone, for at most 5
-seconds. Query parameters must match their patterns. Naal uses this to answer
-`today` with the same code its page runs. Builder-made apps can't add computed
-answers.
+seconds. `Intl.DateTimeFormat` works for any zone, from Go's time zone
+database. Query parameters must match their patterns, and `required: true`
+ones must be given. `data: <key>` hands the function one of the app's stored
+data entries as its second argument, so it can work on saved data without
+reading anything itself. Code can refuse with a status, as in
+`throw Object.assign(new Error("no profile x"), { status: 404 })` (400 or 404).
+Naal answers `today` and Astroscience answers `chart` for a saved profile
+(its chart, dasha periods and reading) with the same code their pages run.
+Builder-made apps can't add computed answers.
 
 Keys live on **admin.apps.home → API access**: switch the gateway on, enter
 the tunnel's public URL, create a key (name, expiry, and the apps it can read, chosen one per row from
@@ -302,6 +308,7 @@ curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/gro
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/groceries/data/items
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/games/rooms
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/naal/compute/today
+curl -H "Authorization: Bearer hth_..." "https://hearth-xyz.ngrok.app/v1/apps/astroscience/compute/chart?profile=modi"
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/openapi.json
 ```
 

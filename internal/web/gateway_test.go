@@ -55,6 +55,9 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 					"date": {Description: "A day.", Pattern: `\d{4}-\d{2}-\d{2}`},
 				}},
 				"broken": {Description: "Throws.", Module: "js/api.js"},
+				"note": {Description: "A note.", Module: "js/api.js", Data: "notes", Params: map[string]registry.APIParam{
+					"id": {Description: "Which.", Pattern: `[a-z]+`, Required: true},
+				}},
 			},
 		}}, Release: "r1"},
 	}}
@@ -69,6 +72,7 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 		"storyboard/story-kalki.json": `{"id":"kalki"}`,
 		"storyboard/drafts.json":      `{"private":true}`,
 		"astroscience/profiles.json":  `{"birth":"1950"}`,
+		"almanac/notes.json":          `{"pongal":"Thai 1"}`,
 		"games/rooms/ABCD.json": `{"id":"ABCD","game":"chess","title":"Chess","status":"playing","max":2,"host":"p1",
 			"players":[{"id":"p1","name":"Amma"},{"id":"p2","name":"Kavi"}],"state":{"board":"rnbqkbnr"},
 			"private":{"p1":{"fleet":"hidden"}},"tokens":{"abc":"p1"},"version":3,"updated":"` + time.Now().Format(time.RFC3339) + `"}`,
@@ -84,7 +88,11 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 	os.WriteFile(filepath.Join(filepath.Dir(module), "lib.js"), []byte(`export const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;`), 0o644)
 	os.WriteFile(module, []byte(`import { tz } from "./lib.js";
 export function today({ date }) { return { date: date || "now", tz: tz(), stored: localStorage.getItem("x") }; }
-export function broken() { throw new Error("bad day"); }`), 0o644)
+export function broken() { throw new Error("bad day"); }
+export function note({ id }, notes) {
+  if (!(id in notes)) throw Object.assign(new Error("no note " + id), { status: 404 });
+  return { id, note: notes[id] };
+}`), 0o644)
 	os.MkdirAll(cfg.LogsDir(), 0o755)
 	logger := log.New(io.Discard, "", 0)
 	s, err := New(context.Background(), cfg, deploy.New(cfg, logger, nil), nil, nil, nil, logger)
@@ -429,6 +437,15 @@ func TestGatewayCompute(t *testing.T) {
 	if rec := gw(s, "GET", "/v1/apps/almanac/compute/broken", token, nil); rec.Code != 500 || !strings.Contains(rec.Body.String(), "bad day") {
 		t.Errorf("thrown error: %d %s", rec.Code, rec.Body)
 	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/note?id=pongal", token, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Thai 1") {
+		t.Errorf("stored data passed in: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/note", token, nil); rec.Code != 400 || !strings.Contains(rec.Body.String(), "id is required") {
+		t.Errorf("missing required parameter: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/note?id=diwali", token, nil); rec.Code != 404 || !strings.Contains(rec.Body.String(), "no note diwali") {
+		t.Errorf("not found from the app's code: %d %s", rec.Code, rec.Body)
+	}
 	if rec := gw(s, "GET", "/v1/apps/almanac/compute/nothing", token, nil); rec.Code != 404 {
 		t.Errorf("unknown compute: %d", rec.Code)
 	}
@@ -478,6 +495,7 @@ func TestGatewayOpenAPI(t *testing.T) {
 		"/v1/apps/almanac/data/{key}":         "almanac_getData",
 		"/v1/apps/almanac/compute/today":      "almanac_today",
 		"/v1/apps/almanac/compute/broken":     "almanac_broken",
+		"/v1/apps/almanac/compute/note":       "almanac_note",
 	}
 	if len(spec.Paths) != len(want) {
 		t.Errorf("paths: %v", spec.Paths)
@@ -519,7 +537,7 @@ func TestAPIAccessPage(t *testing.T) {
 	}
 	rec := adminReq(s, "GET", "/api-access", nil, true)
 	page := rec.Body.String()
-	for _, want := range []string{`<select name="app"`, `value="groceries"`, `value="astroscience"`, `value="games"`, `value="almanac"`, "Add another app", "its game rooms", "computed: broken, today"} {
+	for _, want := range []string{`<select name="app"`, `value="groceries"`, `value="astroscience"`, `value="games"`, `value="almanac"`, "Add another app", "its game rooms", "computed: broken, note, today"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

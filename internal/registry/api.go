@@ -45,13 +45,18 @@ type APICompute struct {
 	Description string              `yaml:"description" json:"description"`
 	Module      string              `yaml:"module" json:"module"`
 	Params      map[string]APIParam `yaml:"params,omitempty" json:"params,omitempty"`
-	Schema      map[string]any      `yaml:"schema,omitempty" json:"schema,omitempty"`
+	// Data is one of the app's stored data keys, read by the gateway and
+	// passed to the function as its second argument (null when unset), so
+	// the code itself never touches files.
+	Data   string         `yaml:"data,omitempty" json:"data,omitempty"`
+	Schema map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
 }
 
 type APIParam struct {
 	Description string `yaml:"description" json:"description"`
 	// Go regular expression the whole value must match.
-	Pattern string `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+	Pattern  string `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+	Required bool   `yaml:"required,omitempty" json:"required,omitempty"`
 }
 
 type APIRooms struct {
@@ -106,6 +111,14 @@ func (api *API) clean(a *App) error {
 			return fmt.Errorf("api.compute %s: module must be a .js file in the published site", name)
 		}
 		c.Module = m
+		if c.Data != "" {
+			if !apiKeyRE.MatchString(c.Data) {
+				return fmt.Errorf("api.compute %s: data must be one of the app's data keys", name)
+			}
+			if _, _, ok := api.Lookup(c.Data); !ok {
+				return fmt.Errorf("api.compute %s: data %s isn't among the data the app offers", name, c.Data)
+			}
+		}
 		for p, prm := range c.Params {
 			if !apiParamRE.MatchString(p) {
 				return fmt.Errorf("api.compute %s: parameter %q must be a short camelCase word", name, p)

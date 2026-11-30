@@ -9,7 +9,7 @@ output: site
 capabilities: [llm]
 # What API keys granted this app may read.
 api:
-  summary: Saved birth profiles used for Tamil astrology charts.
+  summary: Saved birth profiles and their Tamil astrology charts, dasha periods and readings.
   data:
     profiles:
       description: The saved birth profiles. d is the birth date (YYYY-MM-DD), t the local birth time (HH:MM), place the birth place.
@@ -26,5 +26,19 @@ api:
                 name: {type: string}
                 d: {type: string, description: "Birth date, YYYY-MM-DD."}
                 t: {type: string, description: "Birth time, HH:MM local."}
-                place: {type: string, description: Birth place.}
+                place: {description: "Birth place: a city name the app knows, or {name, lat, lon, tz}."}
                 saved: {type: integer, description: "When it was saved, in milliseconds since 1970."}
+  compute:
+    chart:
+      module: js/api.js
+      data: profiles
+      description: >-
+        A saved profile's Tamil (sidereal, Lahiri) birth chart, worked out the way the app does it: lagnam
+        (ascendant), Moon sign and birth star, each graha's sign, degree, house, star, dignity and strength,
+        the houses with their lords and occupants, the yogas present, the Vimshottari dasha periods with the
+        ones running now, and the app's plain-English reading (takeaways with their evidence, and life areas
+        ranked by support). Get profile ids from the profiles data. The built-in examples modi, vivekananda,
+        rama and krishna work too (rama and krishna are traditional charts without dasha periods). Dates are UTC.
+      params:
+        profile: {description: "The profile's id.", pattern: '[a-z0-9]{1,16}', required: true}
+        on: {description: "Date the current dasha period is for, YYYY-MM-DD. Defaults to today.", pattern: '\d{4}-\d{2}-\d{2}'}

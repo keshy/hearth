@@ -364,6 +364,10 @@ func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, k apikeys.Key
 	for p, prm := range c.Params {
 		v := q.Get(p)
 		if v == "" {
+			if prm.Required {
+				writeErr(w, http.StatusBadRequest, p+" is required")
+				return
+			}
 			continue
 		}
 		if len(v) > 200 || (prm.Pattern != "" && !regexp.MustCompile(`^(?:`+prm.Pattern+`)$`).MatchString(v)) {
@@ -384,7 +388,20 @@ func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, k apikeys.Key
 		writeErr(w, http.StatusInternalServerError, a.Name+"'s code couldn't be loaded")
 		return
 	}
-	out, err := prog.Call(name, args, s.jsGlobals(), computeTimeout)
+	var data any
+	if c.Data != "" {
+		if b, err := os.ReadFile(s.dataPath(a.Name, c.Data)); err == nil {
+			if err := json.Unmarshal(b, &data); err != nil {
+				data = nil
+			}
+		}
+	}
+	out, err := prog.Call(name, []any{args, data}, jsmod.Env{Globals: jsGlobals, Zone: localZoneName(), Timeout: computeTimeout})
+	var jerr *jsmod.Error
+	if errors.As(err, &jerr) {
+		writeErr(w, jerr.Status, jsErrLine(jerr))
+		return
+	}
 	if err != nil {
 		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
 		writeErr(w, http.StatusInternalServerError, a.Name+" couldn't answer: "+jsErrLine(err))
@@ -405,22 +422,14 @@ func jsErrLine(err error) string {
 	return msg
 }
 
-// jsGlobals stands in for the few browser APIs app modules touch at the top
-// level or for defaults: the time zone (the server's) and empty storage.
-func (s *Server) jsGlobals() map[string]any {
-	zone := localZoneName()
-	return map[string]any{
-		"Intl": map[string]any{
-			"DateTimeFormat": func() map[string]any {
-				return map[string]any{"resolvedOptions": func() map[string]any { return map[string]any{"timeZone": zone} }}
-			},
-		},
-		"localStorage": map[string]any{
-			"getItem":    func(string) any { return nil },
-			"setItem":    func(string, string) {},
-			"removeItem": func(string) {},
-		},
-	}
+// jsGlobals stands in for browser storage, which app modules may read for
+// preferences: always empty on the server.
+var jsGlobals = map[string]any{
+	"localStorage": map[string]any{
+		"getItem":    func(string) any { return nil },
+		"setItem":    func(string, string) {},
+		"removeItem": func(string) {},
+	},
 }
 
 // localZoneName is the IANA name of the server's time zone, which Go reports

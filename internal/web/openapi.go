@@ -178,7 +178,7 @@ func (s *Server) openAPI(k apikeys.Key) map[string]any {
 					if prm.Pattern != "" {
 						schema["pattern"] = "^(?:" + prm.Pattern + ")$"
 					}
-					params = append(params, map[string]any{"name": p, "in": "query", "required": false, "description": prm.Description, "schema": schema})
+					params = append(params, map[string]any{"name": p, "in": "query", "required": prm.Required, "description": prm.Description, "schema": schema})
 				}
 				schema := c.Schema
 				if schema == nil {

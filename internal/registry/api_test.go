@@ -126,6 +126,8 @@ func TestAPIManifestRejects(t *testing.T) {
 		"escape":     {"title: X\nkind: static\napi: {compute: {f: {module: ../x.js, description: d}}}\n", ".js file"},
 		"no cdesc":   {"title: X\nkind: static\napi: {compute: {f: {module: a.js}}}\n", "description is required"},
 		"bad param":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, params: {\"a b\": {description: d}}}}}\n", "camelCase"},
+		"data off":   {"title: X\nkind: static\napi: {data: {a: {description: d}}, compute: {f: {module: a.js, description: d, data: b}}}\n", "isn't among"},
+		"data path":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, data: ../x}}}\n", "data keys"},
 		"bad regex":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, params: {a: {description: d, pattern: \"(\"}}}}}\n", "pattern"},
 		"bad key":    {"title: X\nkind: static\napi: {summary: s, data: {\"a/b\": {description: d}}}\n", "prefix ending in *"},
 		"mid star":   {"title: X\nkind: static\napi: {summary: s, data: {\"a*b\": {description: d}}}\n", "prefix ending in *"},
@@ -159,5 +161,8 @@ func TestRepoManifestsLoad(t *testing.T) {
 	}
 	if c, ok := byName["naal"].API.Compute["today"]; !ok || c.Module != "js/api.js" {
 		t.Error("naal should offer today")
+	}
+	if c, ok := byName["astroscience"].API.Compute["chart"]; !ok || c.Data != "profiles" || !c.Params["profile"].Required {
+		t.Error("astroscience should offer chart over its profiles")
 	}
 }
