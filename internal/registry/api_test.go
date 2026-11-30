@@ -38,8 +38,8 @@ api:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Exposable() {
-		t.Fatal("app with an api should be exposable")
+	if !a.Grantable() || a.API.AllData() {
+		t.Fatal("app with declared data should be grantable and limited to it")
 	}
 	if got := a.API.Data["items"].Access; got != AccessRead {
 		t.Fatalf("access defaults to read, got %q", got)
@@ -62,13 +62,71 @@ api:
 	}
 }
 
+func TestAppsWithoutAnAPIOfferAllData(t *testing.T) {
+	a, err := loadManifest(t, "title: Demo\nkind: static\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Grantable() || !a.API.AllData() || a.OffersRooms() || len(a.API.ComputeNames()) != 0 {
+		t.Fatal("a plain app is grantable with all its stored data and nothing else")
+	}
+	if _, d, ok := a.API.Lookup("anything"); !ok || d.Access != AccessRead {
+		t.Fatalf("any key is readable, got %v %v", d, ok)
+	}
+	if a.APISummary() != a.Description {
+		t.Error("summary falls back to the description")
+	}
+	for _, yaml := range []string{
+		"title: X\nkind: static\nprivate: true\n",
+		"title: X\nkind: link\nurl: https://example.com\n",
+	} {
+		if a, err := loadManifest(t, yaml); err != nil || a.Grantable() {
+			t.Errorf("%q: private and link apps aren't grantable (%v)", yaml, err)
+		}
+	}
+	g, err := loadManifest(t, "title: X\nkind: static\ngenerated: true\napi: {data: {a: {description: d}}}\n")
+	if err != nil || !g.Grantable() {
+		t.Errorf("generated apps can describe their data: %v", err)
+	}
+}
+
+func TestAPICompute(t *testing.T) {
+	a, err := loadManifest(t, `
+title: Demo
+kind: static
+capabilities: [rooms]
+api:
+  rooms: {description: Games.}
+  compute:
+    today:
+      module: js/api.js
+      description: The day.
+      params:
+        date: {description: A day., pattern: '\d{4}-\d{2}-\d{2}'}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.OffersRooms() || !a.API.AllData() {
+		t.Error("rooms and all data expected")
+	}
+	if names := a.API.ComputeNames(); len(names) != 1 || names[0] != "today" {
+		t.Errorf("compute names %v", names)
+	}
+}
+
 func TestAPIManifestRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"private":    {"title: X\nkind: static\nprivate: true\napi: {summary: s, data: {a: {description: d}}}\n", "can't offer an api"},
 		"link":       {"title: X\nkind: link\nurl: https://example.com\napi: {summary: s, data: {a: {description: d}}}\n", "can't offer an api"},
-		"generated":  {"title: X\nkind: static\ngenerated: true\napi: {summary: s, data: {a: {description: d}}}\n", "can't offer an api"},
-		"no data":    {"title: X\nkind: static\napi: {summary: s}\n", "at least one key"},
-		"no summary": {"title: X\nkind: static\napi: {data: {a: {description: d}}}\n", "summary"},
+		"generated":  {"title: X\nkind: static\ngenerated: true\napi: {compute: {f: {module: a.js, description: d}}}\n", "computed answers"},
+		"empty data": {"title: X\nkind: static\napi: {summary: s, data: {}}\n", "leave it out"},
+		"no rooms":   {"title: X\nkind: static\napi: {rooms: {description: d}}\n", "rooms capability"},
+		"no module":  {"title: X\nkind: static\napi: {compute: {f: {description: d}}}\n", ".js file"},
+		"escape":     {"title: X\nkind: static\napi: {compute: {f: {module: ../x.js, description: d}}}\n", ".js file"},
+		"no cdesc":   {"title: X\nkind: static\napi: {compute: {f: {module: a.js}}}\n", "description is required"},
+		"bad param":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, params: {\"a b\": {description: d}}}}}\n", "camelCase"},
+		"bad regex":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, params: {a: {description: d, pattern: \"(\"}}}}}\n", "pattern"},
 		"bad key":    {"title: X\nkind: static\napi: {summary: s, data: {\"a/b\": {description: d}}}\n", "prefix ending in *"},
 		"mid star":   {"title: X\nkind: static\napi: {summary: s, data: {\"a*b\": {description: d}}}\n", "prefix ending in *"},
 		"no desc":    {"title: X\nkind: static\napi: {summary: s, data: {a: {}}}\n", "description"},
@@ -87,18 +145,19 @@ func TestRepoManifestsLoad(t *testing.T) {
 	if len(problems) > 0 {
 		t.Fatalf("manifest problems: %v", problems)
 	}
-	offered := map[string]bool{}
+	byName := map[string]App{}
 	for _, a := range apps {
-		if a.Exposable() {
-			offered[a.Name] = true
+		byName[a.Name] = a
+	}
+	for _, name := range []string{"groceries", "storyboard", "astroscience", "games", "naal"} {
+		if !byName[name].Grantable() {
+			t.Errorf("%s should be grantable", name)
 		}
 	}
-	for _, name := range []string{"groceries", "storyboard"} {
-		if !offered[name] {
-			t.Errorf("%s should offer an API", name)
-		}
+	if !byName["games"].OffersRooms() {
+		t.Error("games should offer its rooms")
 	}
-	if offered["astroscience"] || offered["builder"] {
-		t.Error("astroscience and builder must not offer an API")
+	if c, ok := byName["naal"].API.Compute["today"]; !ok || c.Module != "js/api.js" {
+		t.Error("naal should offer today")
 	}
 }

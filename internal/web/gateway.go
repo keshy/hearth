@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"appshome/internal/apikeys"
+	"appshome/internal/jsmod"
 	"appshome/internal/registry"
 )
 
@@ -37,6 +39,9 @@ func (s *Server) GatewayHandler() http.Handler {
 	mux.HandleFunc("GET /v1/openapi.json", s.withKey(s.gwOpenAPI))
 	mux.HandleFunc("GET /v1/apps/{app}/data", s.withKey(s.gwDataList))
 	mux.HandleFunc("GET /v1/apps/{app}/data/{key}", s.withKey(s.gwDataGet))
+	mux.HandleFunc("GET /v1/apps/{app}/rooms", s.withKey(s.gwRoomList))
+	mux.HandleFunc("GET /v1/apps/{app}/rooms/{id}", s.withKey(s.gwRoomGet))
+	mux.HandleFunc("GET /v1/apps/{app}/compute/{name}", s.withKey(s.gwCompute))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.gwRefuse(w, r, http.StatusNotFound, "not found")
 	})
@@ -244,7 +249,8 @@ func (s *Server) gwHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// gwApp finds the app in the URL if the key may read it and it offers an API.
+// gwApp finds the app in the URL if the key may read it. A grant for an app
+// that has since become private (or a link) no longer works.
 func (s *Server) gwApp(w http.ResponseWriter, r *http.Request, k apikeys.Key) (registry.App, bool) {
 	name := r.PathValue("app")
 	if !k.Can(name, apikeys.Read) {
@@ -252,11 +258,11 @@ func (s *Server) gwApp(w http.ResponseWriter, r *http.Request, k apikeys.Key) (r
 		return registry.App{}, false
 	}
 	for _, a := range s.engine.Apps() {
-		if a.Name == name && a.Exposable() {
+		if a.Name == name && a.Grantable() {
 			return a, true
 		}
 	}
-	writeErr(w, http.StatusNotFound, name+" doesn't offer an API")
+	writeErr(w, http.StatusNotFound, "there's no app called "+name)
 	return registry.App{}, false
 }
 
@@ -282,7 +288,156 @@ func (s *Server) gwDataList(w http.ResponseWriter, r *http.Request, k apikeys.Ke
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	writeJSON(w, http.StatusOK, map[string]any{"app": a.Name, "title": a.Title, "summary": a.API.Summary, "data": out})
+	writeJSON(w, http.StatusOK, map[string]any{"app": a.Name, "title": a.Title, "summary": a.APISummary(), "data": out})
+}
+
+// gwRooms admits apps whose grant includes their game rooms.
+func (s *Server) gwRooms(w http.ResponseWriter, r *http.Request, k apikeys.Key) (registry.App, bool) {
+	a, ok := s.gwApp(w, r, k)
+	if ok && !a.OffersRooms() {
+		writeErr(w, http.StatusNotFound, a.Name+" has no game rooms")
+		return a, false
+	}
+	return a, ok
+}
+
+func (s *Server) gwRoomList(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
+	a, ok := s.gwRooms(w, r, k)
+	if !ok {
+		return
+	}
+	s.rooms.mu.Lock()
+	defer s.rooms.mu.Unlock()
+	list := []*room{}
+	for _, rm := range s.roomsFor(a.Name) {
+		if time.Since(rm.Updated) <= roomIdle {
+			list = append(list, rm)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Updated.After(list[j].Updated) })
+	out := make([]map[string]any, 0, len(list))
+	for _, rm := range list {
+		out = append(out, rm.summary())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rooms": out})
+}
+
+// gwRoomGet shows a room as a spectator would: the shared state, never any
+// player's private values (hidden fleets, a spymaster's key).
+func (s *Server) gwRoomGet(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
+	a, ok := s.gwRooms(w, r, k)
+	if !ok {
+		return
+	}
+	s.rooms.mu.Lock()
+	defer s.rooms.mu.Unlock()
+	rm := s.roomsFor(a.Name)[strings.ToUpper(r.PathValue("id"))]
+	if rm == nil || time.Since(rm.Updated) > roomIdle {
+		writeErr(w, http.StatusNotFound, "no such room")
+		return
+	}
+	v := rm.summary()
+	v["state"] = rm.State
+	writeJSON(w, http.StatusOK, v)
+}
+
+const computeTimeout = 5 * time.Second
+
+func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
+	a, ok := s.gwApp(w, r, k)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	var c registry.APICompute
+	if a.API != nil {
+		c, ok = a.API.Compute[name]
+	} else {
+		ok = false
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, a.Name+" has no computed answer called "+name)
+		return
+	}
+	args := map[string]string{}
+	q := r.URL.Query()
+	for p, prm := range c.Params {
+		v := q.Get(p)
+		if v == "" {
+			continue
+		}
+		if len(v) > 200 || (prm.Pattern != "" && !regexp.MustCompile(`^(?:`+prm.Pattern+`)$`).MatchString(v)) {
+			writeErr(w, http.StatusBadRequest, "bad value for "+p)
+			return
+		}
+		args[p] = v
+	}
+	for p := range q {
+		if _, known := c.Params[p]; !known {
+			writeErr(w, http.StatusBadRequest, "unknown parameter "+p)
+			return
+		}
+	}
+	prog, err := jsmod.Load(s.engine.LiveDir(a.Name), c.Module)
+	if err != nil {
+		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+		writeErr(w, http.StatusInternalServerError, a.Name+"'s code couldn't be loaded")
+		return
+	}
+	out, err := prog.Call(name, args, s.jsGlobals(), computeTimeout)
+	if err != nil {
+		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+		writeErr(w, http.StatusInternalServerError, a.Name+" couldn't answer: "+jsErrLine(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(out)
+}
+
+// jsErrLine keeps an error from an app's code to its first line, without the
+// stack trace.
+func jsErrLine(err error) string {
+	msg, _, _ := strings.Cut(err.Error(), "\n")
+	msg, _, _ = strings.Cut(msg, " at ")
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
+}
+
+// jsGlobals stands in for the few browser APIs app modules touch at the top
+// level or for defaults: the time zone (the server's) and empty storage.
+func (s *Server) jsGlobals() map[string]any {
+	zone := localZoneName()
+	return map[string]any{
+		"Intl": map[string]any{
+			"DateTimeFormat": func() map[string]any {
+				return map[string]any{"resolvedOptions": func() map[string]any { return map[string]any{"timeZone": zone} }}
+			},
+		},
+		"localStorage": map[string]any{
+			"getItem":    func(string) any { return nil },
+			"setItem":    func(string, string) {},
+			"removeItem": func(string) {},
+		},
+	}
+}
+
+// localZoneName is the IANA name of the server's time zone, which Go reports
+// only as "Local" when it comes from /etc/localtime.
+func localZoneName() string {
+	if tz := os.Getenv("TZ"); tz != "" && !strings.HasPrefix(tz, ":") {
+		return tz
+	}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, ok := strings.Cut(target, "zoneinfo/"); ok {
+			return name
+		}
+	}
+	if n := time.Local.String(); n != "Local" {
+		return n
+	}
+	return "UTC"
 }
 
 func (s *Server) gwDataGet(w http.ResponseWriter, r *http.Request, k apikeys.Key) {

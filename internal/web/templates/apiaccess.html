@@ -48,7 +48,17 @@
         <td class="sub">{{if .LastUsed.IsZero}}never{{else}}{{ago .LastUsed}}{{if .LastIP}}<div>{{.LastIP}}</div>{{end}}{{end}}</td>
         <td class="row-actions">
           <a class="btn small ghost" href="/api-access/keys/{{.ID}}/openapi.json">OpenAPI spec</a>
-          {{if eq .Status "active"}}<form method="post" action="/api-access/keys/{{.ID}}/revoke" onsubmit="return confirm('Revoke {{.Name}}? Anything using it stops working at once.')"><button class="btn small danger">Revoke</button></form>{{end}}
+          {{if eq .Status "active"}}<details class="edit-grants">
+            <summary class="btn small ghost">Change apps</summary>
+            <form class="form" method="post" action="/api-access/keys/{{.ID}}/grants">
+              <div class="grants" data-grants>
+                {{range .Grants}}{{template "grantrow" (rowArgs $.Apps .App)}}{{end}}
+              </div>
+              <button type="button" class="btn small ghost" data-add-grant>+ Add another app</button>
+              <button class="btn small">Save</button>
+            </form>
+          </details>
+          <form method="post" action="/api-access/keys/{{.ID}}/revoke" onsubmit="return confirm('Revoke {{.Name}}? Anything using it stops working at once.')"><button class="btn small danger">Revoke</button></form>{{end}}
         </td>
       </tr>
     {{end}}
@@ -76,19 +86,15 @@
     </div>
     <fieldset class="grant-list">
       <legend>Apps this key can read</legend>
-      {{range .Apps}}
-      <label class="check grant">
-        <input type="checkbox" name="app" value="{{.Name}}">
-        <span><span><b>{{.Title}}</b> <span class="chip">read</span></span>
-          <span class="sub">{{.Summary}}</span>
-          <span class="sub">Data: {{range $i, $e := .Entries}}{{if $i}}, {{end}}<code>{{$e}}</code>{{end}}</span></span>
-      </label>
-      {{end}}
+      <div class="grants" data-grants>
+        {{template "grantrow" (rowArgs .Apps "")}}
+      </div>
+      <button type="button" class="btn small ghost" data-add-grant>+ Add another app</button>
     </fieldset>
     <div class="form-actions"><button class="btn">Create key</button></div>
   </form>
   {{else}}
-  <p class="empty">No app offers an API yet. An app opts in with an <code>api:</code> section in its <code>app.yaml</code>.</p>
+  <p class="empty">No apps can be shared yet.</p>
   {{end}}
 
   <h2>Recent requests</h2>
@@ -111,5 +117,18 @@
   <p class="empty">No requests since Hearth last started.</p>
   {{end}}
 </main>
+<script src="/static/apiaccess.js" defer></script>
 </body>
 </html>
+
+{{define "grantrow"}}
+<div class="grant-row">
+  <select name="app" aria-label="App">
+    <option value="">Choose an app…</option>
+    {{range .Apps}}<option value="{{.Name}}" data-offers="{{.Offers}}"{{if eq .Name $.Selected}} selected{{end}}>{{.Title}}</option>{{end}}
+  </select>
+  <span class="chip">read</span>
+  <button type="button" class="btn small ghost" data-remove-grant aria-label="Remove this app">Remove</button>
+  <div class="sub offers" data-offers-for></div>
+</div>
+{{end}}

@@ -47,6 +47,16 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 		"storyboard":   {App: registry.App{Name: "storyboard", Title: "Storyboard", Kind: registry.KindStatic, API: storyboard}, Release: "r1"},
 		"astroscience": {App: registry.App{Name: "astroscience", Title: "Astroscience", Kind: registry.KindStatic}, Release: "r1"},
 		"builder":      {App: registry.App{Name: "builder", Title: "Builder", Kind: registry.KindStatic, Private: true, Capabilities: []string{registry.CapBuilder}}, Release: "r1"},
+		"games":        {App: registry.App{Name: "games", Title: "Game Room", Kind: registry.KindStatic, Capabilities: []string{registry.CapRooms}}, Release: "r1"},
+		"almanac": {App: registry.App{Name: "almanac", Title: "Almanac", Kind: registry.KindStatic, API: &registry.API{
+			Summary: "Days.",
+			Compute: map[string]registry.APICompute{
+				"today": {Description: "The day.", Module: "js/api.js", Params: map[string]registry.APIParam{
+					"date": {Description: "A day.", Pattern: `\d{4}-\d{2}-\d{2}`},
+				}},
+				"broken": {Description: "Throws.", Module: "js/api.js"},
+			},
+		}}, Release: "r1"},
 	}}
 	b, _ := json.Marshal(state)
 	if err := os.WriteFile(cfg.StatePath(), b, 0o644); err != nil {
@@ -58,7 +68,10 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 		"storyboard/stories.json":     `{"list":[{"id":"kalki","title":"Kalki"}]}`,
 		"storyboard/story-kalki.json": `{"id":"kalki"}`,
 		"storyboard/drafts.json":      `{"private":true}`,
-		"astroscience/profiles.json":  `{"birth":"secret"}`,
+		"astroscience/profiles.json":  `{"birth":"1950"}`,
+		"games/rooms/ABCD.json": `{"id":"ABCD","game":"chess","title":"Chess","status":"playing","max":2,"host":"p1",
+			"players":[{"id":"p1","name":"Amma"},{"id":"p2","name":"Kavi"}],"state":{"board":"rnbqkbnr"},
+			"private":{"p1":{"fleet":"hidden"}},"tokens":{"abc":"p1"},"version":3,"updated":"` + time.Now().Format(time.RFC3339) + `"}`,
 	} {
 		p := filepath.Join(cfg.AppDataDir(), path)
 		os.MkdirAll(filepath.Dir(p), 0o755)
@@ -66,6 +79,12 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 			t.Fatal(err)
 		}
 	}
+	module := filepath.Join(cfg.LiveDir(), "almanac", "js", "api.js")
+	os.MkdirAll(filepath.Dir(module), 0o755)
+	os.WriteFile(filepath.Join(filepath.Dir(module), "lib.js"), []byte(`export const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;`), 0o644)
+	os.WriteFile(module, []byte(`import { tz } from "./lib.js";
+export function today({ date }) { return { date: date || "now", tz: tz(), stored: localStorage.getItem("x") }; }
+export function broken() { throw new Error("bad day"); }`), 0o644)
 	os.MkdirAll(cfg.LogsDir(), 0o755)
 	logger := log.New(io.Discard, "", 0)
 	s, err := New(context.Background(), cfg, deploy.New(cfg, logger, nil), nil, nil, nil, logger)
@@ -172,8 +191,15 @@ func TestGatewayCannotReachTheAdminConsole(t *testing.T) {
 		}
 	}
 
+	_, builder, err := s.keys.Create("x", []apikeys.Grant{read("builder")}, time.Time{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rec := gw(s, "GET", "/v1/apps/builder/data", token, nil); rec.Code != http.StatusForbidden {
-		t.Errorf("builder via /v1: got %d, want 403", rec.Code)
+		t.Errorf("builder via /v1 without a grant: got %d, want 403", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/builder/data", builder, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("builder via /v1 with a forged grant: got %d, want 404", rec.Code)
 	}
 }
 
@@ -239,6 +265,7 @@ func TestGatewayScopesKeysToApps(t *testing.T) {
 	}{
 		{groceries, "/v1/apps/groceries/data/items", 200, "milk"},
 		{groceries, "/v1/apps/groceries/data/secret", 404, ""},
+		{groceries, "/v1/apps/groceries/rooms", 404, ""},
 		{groceries, "/v1/apps/groceries/data/nothing", 404, ""},
 		{groceries, "/v1/apps/groceries/data/..%2Fastroscience%2Fprofiles", 404, ""},
 		{groceries, "/v1/apps/storyboard/data/stories", 403, ""},
@@ -248,16 +275,18 @@ func TestGatewayScopesKeysToApps(t *testing.T) {
 		{stories, "/v1/apps/storyboard/data/story-nobody", 404, ""},
 		{stories, "/v1/apps/storyboard/data/drafts", 404, ""},
 		{stories, "/v1/apps/groceries/data/items", 403, ""},
-		// Granted, but the app doesn't offer an API.
-		{astro, "/v1/apps/astroscience/data/profiles", 404, ""},
-		{astro, "/v1/apps/astroscience/data", 404, ""},
+		// No api block: all its stored data, read-only.
+		{astro, "/v1/apps/astroscience/data/profiles", 200, "1950"},
+		{astro, "/v1/apps/astroscience/data", 200, `"profiles"`},
+		{astro, "/v1/apps/builder/data", 403, ""},
+		{astro, "/v1/apps/nonesuch/data", 403, ""},
 	}
 	for _, c := range cases {
 		rec := gw(s, "GET", c.path, c.token, nil)
 		if rec.Code != c.code || !strings.Contains(rec.Body.String(), c.body) {
 			t.Errorf("GET %s: %d %s, want %d containing %q", c.path, rec.Code, rec.Body, c.code, c.body)
 		}
-		if b := rec.Body.String(); strings.Contains(b, "hidden") || strings.Contains(b, "birth") || strings.Contains(b, "private") {
+		if b := rec.Body.String(); strings.Contains(b, "hidden") || (c.token != astro && strings.Contains(b, "1950")) || strings.Contains(b, "private") {
 			t.Errorf("GET %s leaked stored data: %s", c.path, rec.Body)
 		}
 	}
@@ -343,9 +372,77 @@ func TestGatewayLimits(t *testing.T) {
 	}
 }
 
+func TestGatewayRooms(t *testing.T) {
+	s, _ := gatewayServer(t)
+	games := newKey(t, s, read("games"))
+	other := newKey(t, s, read("groceries"))
+
+	rec := gw(s, "GET", "/v1/apps/games/rooms", games, nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ABCD"`) || !strings.Contains(rec.Body.String(), "Amma") {
+		t.Fatalf("rooms: %d %s", rec.Code, rec.Body)
+	}
+	rec = gw(s, "GET", "/v1/apps/games/rooms/abcd", games, nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "rnbqkbnr") {
+		t.Fatalf("room: %d %s", rec.Code, rec.Body)
+	}
+	for _, path := range []string{"/v1/apps/games/rooms", "/v1/apps/games/rooms/ABCD"} {
+		b := gw(s, "GET", path, games, nil).Body.String()
+		if strings.Contains(b, "hidden") || strings.Contains(b, "private") || strings.Contains(b, "tokens") || strings.Contains(b, `"abc"`) {
+			t.Errorf("%s shows private values: %s", path, b)
+		}
+	}
+	if rec := gw(s, "GET", "/v1/apps/games/rooms/ZZZZ", games, nil); rec.Code != 404 {
+		t.Errorf("missing room: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/games/rooms", other, nil); rec.Code != 403 {
+		t.Errorf("rooms without the grant: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/games/data/rooms", games, nil); rec.Code != 404 {
+		t.Errorf("room files through data: %d", rec.Code)
+	}
+}
+
+func TestGatewayCompute(t *testing.T) {
+	s, _ := gatewayServer(t)
+	token := newKey(t, s, read("almanac"))
+	other := newKey(t, s, read("groceries"))
+
+	rec := gw(s, "GET", "/v1/apps/almanac/compute/today?date=2026-01-14", token, nil)
+	var day map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &day)
+	if rec.Code != 200 || day["date"] != "2026-01-14" || day["tz"] == "" || day["tz"] == nil || day["stored"] != nil {
+		t.Fatalf("today: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/today", token, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"now"`) {
+		t.Errorf("without params: %d %s", rec.Code, rec.Body)
+	}
+	for q, code := range map[string]int{
+		"?date=yesterday":                   400,
+		"?date=2026-01-14x":                 400,
+		"?date=2026-01-14&evil=1":           400,
+		"?date=" + strings.Repeat("1", 300): 400,
+	} {
+		if rec := gw(s, "GET", "/v1/apps/almanac/compute/today"+q, token, nil); rec.Code != code {
+			t.Errorf("%s: %d %s, want %d", q, rec.Code, rec.Body, code)
+		}
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/broken", token, nil); rec.Code != 500 || !strings.Contains(rec.Body.String(), "bad day") {
+		t.Errorf("thrown error: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/nothing", token, nil); rec.Code != 404 {
+		t.Errorf("unknown compute: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/compute/today", other, nil); rec.Code != 404 {
+		t.Errorf("app without compute: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/almanac/compute/today", other, nil); rec.Code != 403 {
+		t.Errorf("compute without the grant: %d", rec.Code)
+	}
+}
+
 func TestGatewayOpenAPI(t *testing.T) {
 	s, _ := gatewayServer(t)
-	token := newKey(t, s, read("groceries"), read("storyboard"), read("astroscience"))
+	token := newKey(t, s, read("groceries"), read("storyboard"), read("astroscience"), read("games"), read("almanac"))
 	rec := gw(s, "GET", "/v1/openapi.json", token, nil)
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -371,6 +468,16 @@ func TestGatewayOpenAPI(t *testing.T) {
 		"/v1/apps/storyboard/data":            "storyboard_listData",
 		"/v1/apps/storyboard/data/stories":    "storyboard_getStories",
 		"/v1/apps/storyboard/data/story-{id}": "storyboard_getStory",
+		"/v1/apps/astroscience/data":          "astroscience_listData",
+		"/v1/apps/astroscience/data/{key}":    "astroscience_getData",
+		"/v1/apps/games/data":                 "games_listData",
+		"/v1/apps/games/data/{key}":           "games_getData",
+		"/v1/apps/games/rooms":                "games_listRooms",
+		"/v1/apps/games/rooms/{id}":           "games_getRoom",
+		"/v1/apps/almanac/data":               "almanac_listData",
+		"/v1/apps/almanac/data/{key}":         "almanac_getData",
+		"/v1/apps/almanac/compute/today":      "almanac_today",
+		"/v1/apps/almanac/compute/broken":     "almanac_broken",
 	}
 	if len(spec.Paths) != len(want) {
 		t.Errorf("paths: %v", spec.Paths)
@@ -386,8 +493,15 @@ func TestGatewayOpenAPI(t *testing.T) {
 	if !strings.Contains(string(spec.Paths["/v1/apps/groceries/data/items"]["get"].Responses["200"]), `"array"`) {
 		t.Error("the app's schema should be in the spec")
 	}
-	if strings.Contains(rec.Body.String(), token) || strings.Contains(rec.Body.String(), "astroscience") {
-		t.Error("the spec must not contain the key or apps that offer no API")
+	if ps := spec.Paths["/v1/apps/almanac/compute/today"]["get"].Parameters; len(ps) != 1 || ps[0].Name != "date" || ps[0].In != "query" {
+		t.Errorf("compute parameters: %+v", ps)
+	}
+	if strings.Contains(rec.Body.String(), token) || strings.Contains(rec.Body.String(), "builder") || strings.Contains(rec.Body.String(), "1950") {
+		t.Error("the spec must not contain the key, ungranted apps or stored data")
+	}
+	only := newKey(t, s, read("groceries"))
+	if b := gw(s, "GET", "/v1/openapi.json", only, nil).Body.String(); strings.Contains(b, "storyboard") || strings.Contains(b, "games") {
+		t.Error("a key's spec covers only its own apps")
 	}
 
 	s.keys.SetSettings(true, "")
@@ -404,12 +518,14 @@ func TestAPIAccessPage(t *testing.T) {
 		t.Fatalf("without the password: %d", rec.Code)
 	}
 	rec := adminReq(s, "GET", "/api-access", nil, true)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Groceries") || strings.Contains(rec.Body.String(), `value="astroscience"`) {
-		t.Fatalf("page: %d", rec.Code)
+	page := rec.Body.String()
+	for _, want := range []string{`<select name="app"`, `value="groceries"`, `value="astroscience"`, `value="games"`, `value="almanac"`, "Add another app", "its game rooms", "computed: broken, today"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
-
-	if rec := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"x"}, "app": {"astroscience"}}, true); rec.Code != 400 {
-		t.Fatalf("granting an app with no API: %d", rec.Code)
+	if rec.Code != 200 || strings.Contains(page, `value="builder"`) {
+		t.Fatalf("page: %d", rec.Code)
 	}
 	if rec := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"x"}, "app": {"builder"}}, true); rec.Code != 400 {
 		t.Fatalf("granting the builder: %d", rec.Code)
@@ -427,13 +543,37 @@ func TestAPIAccessPage(t *testing.T) {
 	if k.Expires.IsZero() || k.Can("groceries", apikeys.Write) {
 		t.Fatalf("key from the form: %+v", k)
 	}
-	if strings.Contains(adminReq(s, "GET", "/api-access", nil, true).Body.String(), token) {
+	page = adminReq(s, "GET", "/api-access", nil, true).Body.String()
+	if strings.Contains(page, token) {
 		t.Fatal("the key must only be shown once")
+	}
+	if !strings.Contains(page, "/api-access/keys/"+k.ID+"/grants") || !strings.Contains(page, "Change apps") {
+		t.Fatal("active keys can change their apps")
+	}
+
+	if r := adminReq(s, "POST", "/api-access/keys/"+k.ID+"/grants", url.Values{"app": {"games", "", "naal-nope"}}, true); r.Code != 400 {
+		t.Fatalf("unknown app in a change: %d", r.Code)
+	}
+	if r := adminReq(s, "POST", "/api-access/keys/"+k.ID+"/grants", url.Values{"app": {"", ""}}, true); r.Code != 400 {
+		t.Fatalf("no apps in a change: %d", r.Code)
+	}
+	if r := adminReq(s, "POST", "/api-access/keys/"+k.ID+"/grants", url.Values{"app": {"games", "astroscience", "games"}}, true); r.Code != http.StatusSeeOther {
+		t.Fatalf("change apps: %d", r.Code)
+	}
+	if r := gw(s, "GET", "/v1/apps/groceries/data/items", token, nil); r.Code != 403 {
+		t.Fatalf("groceries after the change: %d", r.Code)
+	}
+	if r := gw(s, "GET", "/v1/apps/games/rooms", token, nil); r.Code != 200 {
+		t.Fatalf("games after the change: %d", r.Code)
+	}
+	k, _ = s.keys.Verify(token, time.Now())
+	if len(k.Grants) != 2 {
+		t.Fatalf("duplicates should collapse: %+v", k.Grants)
 	}
 
 	spec := adminReq(s, "GET", "/api-access/keys/"+k.ID+"/openapi.json", nil, true)
 	if spec.Code != 200 || !strings.Contains(spec.Header().Get("Content-Disposition"), "hearth-claude-desktop.openapi.json") ||
-		!strings.Contains(spec.Body.String(), "groceries_getList") {
+		!strings.Contains(spec.Body.String(), "games_listRooms") {
 		t.Fatalf("spec download: %d %v", spec.Code, spec.Header())
 	}
 
@@ -444,7 +584,7 @@ func TestAPIAccessPage(t *testing.T) {
 	if r := adminReq(s, "POST", "/api-access/keys/"+k.ID+"/revoke", url.Values{}, true); r.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: %d", r.Code)
 	}
-	if r := gw(s, "GET", "/v1/apps/groceries/data/items", token, nil); r.Code != 401 {
+	if r := gw(s, "GET", "/v1/apps/games/rooms", token, nil); r.Code != 401 {
 		t.Fatalf("revoked key on the gateway: %d", r.Code)
 	}
 }

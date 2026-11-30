@@ -3,6 +3,7 @@ package registry
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,12 +14,18 @@ const (
 	AccessWrite = "write"
 )
 
-// API lists the stored data an app lets outside callers read. Data is keyed
-// by the app's /_api/data key, or by a prefix ending in * ("story-*") for
-// keys the app creates as it goes.
+// API optionally describes what an app offers keys that are granted it. Any
+// non-private app can be granted; without this section a grant covers all of
+// the app's stored data (and its game rooms, if it has them), described
+// generically. With it, the app can describe and narrow its data, and offer
+// computed answers from its own JavaScript.
 type API struct {
-	Summary string             `yaml:"summary" json:"summary"`
-	Data    map[string]APIData `yaml:"data" json:"data"`
+	Summary string `yaml:"summary,omitempty" json:"summary,omitempty"`
+	// Data keys (or prefixes ending in *, like story-*) the app offers. Nil
+	// means all of them.
+	Data    map[string]APIData    `yaml:"data,omitempty" json:"data,omitempty"`
+	Compute map[string]APICompute `yaml:"compute,omitempty" json:"compute,omitempty"`
+	Rooms   *APIRooms             `yaml:"rooms,omitempty" json:"rooms,omitempty"`
 }
 
 type APIData struct {
@@ -32,19 +39,39 @@ type APIData struct {
 	Schema map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
 }
 
+// APICompute is a function exported by one of the app's published modules,
+// run on the server (see package jsmod) with the query parameters as an object.
+type APICompute struct {
+	Description string              `yaml:"description" json:"description"`
+	Module      string              `yaml:"module" json:"module"`
+	Params      map[string]APIParam `yaml:"params,omitempty" json:"params,omitempty"`
+	Schema      map[string]any      `yaml:"schema,omitempty" json:"schema,omitempty"`
+}
+
+type APIParam struct {
+	Description string `yaml:"description" json:"description"`
+	// Go regular expression the whole value must match.
+	Pattern string `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+}
+
+type APIRooms struct {
+	Description string `yaml:"description" json:"description"`
+}
+
 var (
 	apiKeyRE    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	apiPrefixRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}\*$`)
 	apiNameRE   = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,39}$`)
+	apiParamRE  = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,19}$`)
 )
 
-func (api *API) clean() error {
+func (api *API) clean(a *App) error {
 	api.Summary = strings.TrimSpace(api.Summary)
-	if api.Summary == "" || len(api.Summary) > 300 {
-		return errors.New("api.summary is required, 300 characters or fewer")
+	if len(api.Summary) > 300 {
+		return errors.New("api.summary must be 300 characters or fewer")
 	}
-	if len(api.Data) == 0 {
-		return errors.New("api.data must list at least one key")
+	if api.Data != nil && len(api.Data) == 0 {
+		return errors.New("api.data is empty; leave it out to offer all stored data")
 	}
 	for k, d := range api.Data {
 		if !apiKeyRE.MatchString(k) && !apiPrefixRE.MatchString(k) {
@@ -66,11 +93,45 @@ func (api *API) clean() error {
 		}
 		api.Data[k] = d
 	}
+	for name, c := range api.Compute {
+		if !apiNameRE.MatchString(name) {
+			return fmt.Errorf("api.compute %q: name must be a short camelCase word", name)
+		}
+		c.Description = strings.TrimSpace(c.Description)
+		if c.Description == "" || len(c.Description) > 1000 {
+			return fmt.Errorf("api.compute %s: description is required, 1000 characters or fewer", name)
+		}
+		m := path.Clean(strings.TrimPrefix(c.Module, "/"))
+		if !strings.HasSuffix(m, ".js") || strings.HasPrefix(m, "../") || m == "." {
+			return fmt.Errorf("api.compute %s: module must be a .js file in the published site", name)
+		}
+		c.Module = m
+		for p, prm := range c.Params {
+			if !apiParamRE.MatchString(p) {
+				return fmt.Errorf("api.compute %s: parameter %q must be a short camelCase word", name, p)
+			}
+			if strings.TrimSpace(prm.Description) == "" {
+				return fmt.Errorf("api.compute %s: parameter %s needs a description", name, p)
+			}
+			if prm.Pattern != "" {
+				if _, err := regexp.Compile(prm.Pattern); err != nil {
+					return fmt.Errorf("api.compute %s: parameter %s pattern: %v", name, p, err)
+				}
+			}
+		}
+		api.Compute[name] = c
+	}
+	if api.Rooms != nil && !a.Has(CapRooms) {
+		return errors.New("api.rooms needs the rooms capability")
+	}
 	return nil
 }
 
-// Entries returns the data keys and prefixes in a stable order.
+// Entries returns the declared data keys and prefixes in a stable order.
 func (api *API) Entries() []string {
+	if api == nil {
+		return nil
+	}
 	keys := make([]string, 0, len(api.Data))
 	for k := range api.Data {
 		keys = append(keys, k)
@@ -79,11 +140,27 @@ func (api *API) Entries() []string {
 	return keys
 }
 
-// Lookup finds what covers a stored key: the exact entry, else the longest
-// matching prefix.
-func (api *API) Lookup(key string) (string, APIData, bool) {
+// ComputeNames returns the computed answers in a stable order.
+func (api *API) ComputeNames() []string {
 	if api == nil {
-		return "", APIData{}, false
+		return nil
+	}
+	names := make([]string, 0, len(api.Compute))
+	for k := range api.Compute {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// AllData reports whether a grant covers every stored data key.
+func (api *API) AllData() bool { return api == nil || api.Data == nil }
+
+// Lookup finds what covers a stored key: the exact entry, else the longest
+// matching prefix. When the app doesn't list its data, every key is covered.
+func (api *API) Lookup(key string) (string, APIData, bool) {
+	if api.AllData() {
+		return key, APIData{Description: "Stored data.", Access: AccessRead}, true
 	}
 	if d, ok := api.Data[key]; ok && !strings.HasSuffix(key, "*") {
 		return key, d, true
@@ -101,7 +178,19 @@ func (api *API) Lookup(key string) (string, APIData, bool) {
 	return best, api.Data[best], true
 }
 
-// Exposable reports whether the gateway may offer this app to a key.
-func (a App) Exposable() bool {
-	return a.API != nil && !a.Private && !a.Generated && a.Kind != KindLink
+// Grantable reports whether an API key may be given access to this app.
+// Private apps (the builder) and links never can.
+func (a App) Grantable() bool {
+	return !a.Private && a.Kind != KindLink
+}
+
+// OffersRooms reports whether a grant includes the app's game rooms.
+func (a App) OffersRooms() bool { return a.Has(CapRooms) }
+
+// APISummary is one line on what a grant gives.
+func (a App) APISummary() string {
+	if a.API != nil && a.API.Summary != "" {
+		return a.API.Summary
+	}
+	return a.Description
 }

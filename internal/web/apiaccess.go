@@ -18,36 +18,53 @@ import (
 
 type keyView struct {
 	apikeys.Key
-	Apps   []string
-	Status string
+	Apps    []string
+	Granted map[string]bool
+	Status  string
 }
 
 type apiAppView struct {
-	Name, Title, Summary string
-	Entries              []string
+	Name, Title, Offers string
 }
 
-func (s *Server) exposableApps() []registry.App {
+func (s *Server) grantableApps() []registry.App {
 	var out []registry.App
 	for _, a := range s.engine.Apps() {
-		if a.Exposable() {
+		if a.Grantable() {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
+// offers says in a few words what a grant for the app gives.
+func offers(a registry.App) string {
+	var parts []string
+	if a.API.AllData() {
+		parts = append(parts, "all its stored data")
+	} else {
+		parts = append(parts, "data: "+strings.Join(a.API.Entries(), ", "))
+	}
+	if a.OffersRooms() {
+		parts = append(parts, "its game rooms (no private values)")
+	}
+	if names := a.API.ComputeNames(); len(names) > 0 {
+		parts = append(parts, "computed: "+strings.Join(names, ", "))
+	}
+	return "Read " + strings.Join(parts, "; ")
+}
+
 func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[string]any) {
 	now := time.Now()
 	titles := map[string]string{}
 	var apps []apiAppView
-	for _, a := range s.exposableApps() {
+	for _, a := range s.grantableApps() {
 		titles[a.Name] = a.Title
-		apps = append(apps, apiAppView{Name: a.Name, Title: a.Title, Summary: a.API.Summary, Entries: a.API.Entries()})
+		apps = append(apps, apiAppView{Name: a.Name, Title: a.Title, Offers: offers(a)})
 	}
 	var keys []keyView
 	for _, k := range s.keys.Keys() {
-		v := keyView{Key: k, Status: "active"}
+		v := keyView{Key: k, Status: "active", Granted: map[string]bool{}}
 		switch {
 		case !k.Revoked.IsZero():
 			v.Status = "revoked"
@@ -55,9 +72,10 @@ func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[st
 			v.Status = "expired"
 		}
 		for _, g := range k.Grants {
+			v.Granted[g.App] = true
 			t := titles[g.App]
 			if t == "" {
-				t = g.App + " (no longer offered)"
+				t = g.App + " (not available)"
 			}
 			v.Apps = append(v.Apps, t+" · "+g.Access)
 		}
@@ -93,23 +111,36 @@ func (s *Server) apiAccessSettings(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/api-access", http.StatusSeeOther)
 }
 
-func (s *Server) apiAccessCreate(w http.ResponseWriter, r *http.Request) {
+// formGrants reads the app dropdowns. Only reads can be granted for now;
+// writes come later.
+func (s *Server) formGrants(r *http.Request) ([]apikeys.Grant, string) {
 	if err := r.ParseForm(); err != nil {
-		s.renderAPIAccess(w, http.StatusBadRequest, map[string]any{"Error": err.Error()})
-		return
+		return nil, err.Error()
 	}
-	offered := map[string]bool{}
-	for _, a := range s.exposableApps() {
-		offered[a.Name] = true
+	grantable := map[string]bool{}
+	for _, a := range s.grantableApps() {
+		grantable[a.Name] = true
 	}
 	var grants []apikeys.Grant
+	seen := map[string]bool{}
 	for _, name := range r.Form["app"] {
-		if !offered[name] {
-			s.renderAPIAccess(w, http.StatusBadRequest, map[string]any{"Error": name + " doesn't offer an API"})
-			return
+		if name == "" || seen[name] {
+			continue
 		}
-		// Only reads can be granted for now; writes come later.
+		if !grantable[name] {
+			return nil, name + " can't be shared"
+		}
+		seen[name] = true
 		grants = append(grants, apikeys.Grant{App: name, Access: apikeys.Read})
+	}
+	return grants, ""
+}
+
+func (s *Server) apiAccessCreate(w http.ResponseWriter, r *http.Request) {
+	grants, msg := s.formGrants(r)
+	if msg != "" {
+		s.renderAPIAccess(w, http.StatusBadRequest, map[string]any{"Error": msg})
+		return
 	}
 	var expires time.Time
 	if days, err := strconv.Atoi(r.FormValue("expires")); err == nil && days > 0 && days <= 3650 {
@@ -122,6 +153,20 @@ func (s *Server) apiAccessCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.renderAPIAccess(w, http.StatusOK, map[string]any{"NewToken": token, "NewKey": k})
+}
+
+func (s *Server) apiAccessGrants(w http.ResponseWriter, r *http.Request) {
+	grants, msg := s.formGrants(r)
+	if msg == "" {
+		if err := s.keys.SetGrants(r.PathValue("id"), grants); err != nil {
+			msg = err.Error()
+		}
+	}
+	if msg != "" {
+		s.renderAPIAccess(w, http.StatusBadRequest, map[string]any{"Error": msg})
+		return
+	}
+	http.Redirect(w, r, "/api-access", http.StatusSeeOther)
 }
 
 func (s *Server) apiAccessRevoke(w http.ResponseWriter, r *http.Request) {

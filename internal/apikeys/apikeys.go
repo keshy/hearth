@@ -158,18 +158,8 @@ func (s *Store) Create(name string, grants []Grant, expires time.Time, now time.
 	if name == "" || len([]rune(name)) > 60 {
 		return Key{}, "", errors.New("give the key a name of up to 60 characters, like the agent it's for")
 	}
-	if len(grants) == 0 {
-		return Key{}, "", errors.New("pick at least one app")
-	}
-	seen := map[string]bool{}
-	for _, g := range grants {
-		if g.Access != Read && g.Access != Write {
-			return Key{}, "", fmt.Errorf("unknown access %q", g.Access)
-		}
-		if seen[g.App] {
-			return Key{}, "", fmt.Errorf("%s is listed twice", g.App)
-		}
-		seen[g.App] = true
+	if err := checkGrants(grants); err != nil {
+		return Key{}, "", err
 	}
 	id, err := randomID()
 	if err != nil {
@@ -191,6 +181,49 @@ func (s *Store) Create(name string, grants []Grant, expires time.Time, now time.
 		return Key{}, "", err
 	}
 	return k, prefix + "_" + id + "_" + sec, nil
+}
+
+func checkGrants(grants []Grant) error {
+	if len(grants) == 0 {
+		return errors.New("pick at least one app")
+	}
+	seen := map[string]bool{}
+	for _, g := range grants {
+		if g.Access != Read && g.Access != Write {
+			return fmt.Errorf("unknown access %q", g.Access)
+		}
+		if seen[g.App] {
+			return fmt.Errorf("%s is listed twice", g.App)
+		}
+		seen[g.App] = true
+	}
+	return nil
+}
+
+// SetGrants replaces which apps a key can use; it takes effect on the next
+// request.
+func (s *Store) SetGrants(id string, grants []Grant) error {
+	if err := checkGrants(grants); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	for i := range s.f.Keys {
+		if s.f.Keys[i].ID == id {
+			if !s.f.Keys[i].Revoked.IsZero() {
+				return errors.New("that key is revoked")
+			}
+			old := s.f.Keys[i].Grants
+			s.f.Keys[i].Grants = append([]Grant(nil), grants...)
+			if err := s.save(); err != nil {
+				s.f.Keys[i].Grants = old
+				return err
+			}
+			return nil
+		}
+	}
+	return errors.New("no such key")
 }
 
 func (s *Store) Revoke(id string, now time.Time) error {

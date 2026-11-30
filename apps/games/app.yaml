@@ -7,3 +7,8 @@ tags: [family, games]
 output: site
 # Shared rooms: everyone's moves reach everyone's screens at once.
 capabilities: [rooms]
+# What API keys granted this app see: games in progress, as a spectator would.
+api:
+  summary: Board games the family is playing together — chess, Codenames, Battleship, tic-tac-toe, snakes and ladders and ludo.
+  rooms:
+    description: Games started in the Game Room, with their players and board state. Hidden information (Battleship fleets, the Codenames key) is never included.

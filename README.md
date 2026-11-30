@@ -253,22 +253,42 @@ or app header a request carries. It never accepts the admin password, and it
 doesn't send CORS headers, so web pages on other sites can't call it. From
 inside the house the same gateway is at `https://api.apps.home`.
 
-An app offers data by listing it in its `app.yaml`. Apps without an `api:`
-section can't be granted to a key at all, and private, link and builder-made
-apps can't have one:
+Every deployed app can be granted to a key except private apps (the builder)
+and links, so new apps show up on the admin page by themselves. By default a
+grant reads all of the app's stored data (its `/_api/data` keys). An app with
+game rooms also offers them, as a spectator sees them: players and board, never
+anyone's private values. An optional `api:` section in `app.yaml` describes
+the app for agents, narrows which data keys are offered, and can add computed
+answers:
 
 ```yaml
 api:
   summary: The house's shared shopping list.
-  data:
+  data:                       # leave out to offer all stored data
     items:                    # a /_api/data key, or a prefix like story-*
       name: list              # operation name: groceries_getList
       description: Everything on the shopping list ...
       schema: {type: array, items: {type: object, properties: {text: {type: string}}}}
+  rooms:                      # needs capabilities: [rooms]; only adds a description
+    description: Games in progress.
+  compute:
+    today:                    # GET /v1/apps/naal/compute/today?date=2026-01-14
+      module: js/api.js       # in the published site; exports function today(params)
+      description: The panchangam for a day at home ...
+      params:
+        date: {description: "A day, YYYY-MM-DD.", pattern: '\d{4}-\d{2}-\d{2}'}
 ```
 
+A computed answer runs the app's own JavaScript modules on the server
+(`internal/jsmod`, an embedded interpreter): relative `import { … }` only, no
+network, files, timers or storage, in the server's time zone, for at most 5
+seconds. Query parameters must match their patterns. Naal uses this to answer
+`today` with the same code its page runs. Builder-made apps can't add computed
+answers.
+
 Keys live on **admin.apps.home → API access**: switch the gateway on, enter
-the tunnel's public URL, create a key (name, expiry, which apps it can read),
+the tunnel's public URL, create a key (name, expiry, and the apps it can read, chosen one per row from
+a list of every grantable app), change an existing key's apps later,
 copy it (it's shown once; only a hash is stored in `<data>/apikeys.json`),
 and download the key's **OpenAPI spec** to give the agent. The spec lists only
 that key's apps, with each app's descriptions and schemas. Revoking a key or
@@ -280,6 +300,8 @@ ngrok http 127.0.0.1:7080 --url=hearth-xyz.ngrok.app      # on the home Mac
 
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/groceries/data
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/groceries/data/items
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/games/rooms
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/naal/compute/today
 curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/openapi.json
 ```
 

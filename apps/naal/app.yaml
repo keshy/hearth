@@ -6,3 +6,17 @@ tags: [family]
 # Only site/ is published; test/ holds the Swiss Ephemeris reference checks.
 output: site
 capabilities: [connect]
+# Computed answers for API keys granted this app (see README, API gateway).
+api:
+  summary: Today in a Tamil home — panchangam, festivals and vratams, and the day's deity and significance.
+  compute:
+    today:
+      module: js/api.js
+      description: >-
+        The panchangam for a day at home: Tamil date and year, lunar month, weekday and
+        its deity, sunrise and sunset, each thithi and nakshatram in effect from sunrise to the next
+        sunrise with start and end times, Rahu kalam, Yamagandam, Kuligai, Abhijit and Brahma muhurtham,
+        the moon's phase, the day's festivals and vratams (with what to do and eat), and notable ones in
+        the next 14 days. Times are local, with their UTC offset.
+      params:
+        date: {description: "Day to describe, YYYY-MM-DD. Defaults to today.", pattern: '\d{4}-\d{2}-\d{2}'}

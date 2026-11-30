@@ -59,6 +59,9 @@ func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *
 		"join":  strings.Join,
 		"lower": strings.ToLower,
 		"ago":   ago,
+		"rowArgs": func(apps []apiAppView, selected string) map[string]any {
+			return map[string]any{"Apps": apps, "Selected": selected}
+		},
 	}
 	t, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/*.html")
 	if err != nil {
@@ -93,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("POST /api-access/settings", s.apiAccessSettings)
 	admin.HandleFunc("POST /api-access/keys", s.apiAccessCreate)
 	admin.HandleFunc("POST /api-access/keys/{id}/revoke", s.apiAccessRevoke)
+	admin.HandleFunc("POST /api-access/keys/{id}/grants", s.apiAccessGrants)
 	admin.HandleFunc("GET /api-access/keys/{id}/openapi.json", s.apiAccessSpec)
 	adminH := s.requireAdmin(sameOrigin(admin))
 

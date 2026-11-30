@@ -130,7 +130,7 @@ main.feedback { max-width: 820px; }
 /* API access */
 main.api-access { max-width: 980px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 18px 18px; box-shadow: var(--shadow-1); }
-.form select { display: block; width: 100%; margin-top: 6px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); color: var(--fg); font: inherit; }
+.form select, .grant-row select { display: block; width: 100%; margin-top: 6px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); color: var(--fg); font: inherit; }
 .gw-form .form-actions { align-items: center; }
 .gw-state { font-size: 13px; font-weight: 600; color: var(--muted); }
 .gw-state.on { color: var(--ok); }
@@ -138,8 +138,15 @@ main.api-access { max-width: 980px; }
 .new-key .token { flex: 1 1 320px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--card); color: var(--fg); font: 13px var(--font-mono, ui-monospace, monospace); }
 .grant-list { border: 0; padding: 0; margin: 14px 0 0; }
 .grant-list legend { font-weight: 500; padding: 0; }
-.form .check.grant { align-items: flex-start; margin: 10px 0; }
-.check.grant input { margin-top: 4px; }
-.check.grant > span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.grants { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grant-row select { flex: 1 1 220px; width: auto; margin-top: 0; }
+.grant-row .offers { flex-basis: 100%; }
+.grant-row .offers:empty { display: none; }
+.edit-grants { display: inline-block; margin-right: 6px; text-align: left; }
+.edit-grants summary { list-style: none; }
+.edit-grants summary::-webkit-details-marker { display: none; }
+.edit-grants[open] { display: block; margin: 8px 0; }
+.edit-grants form { margin-top: 8px; min-width: 280px; }
 .list.keys tr.revoked, .list.keys tr.expired { opacity: .6; }
 code.wrap { word-break: break-all; }

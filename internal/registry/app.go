@@ -74,8 +74,8 @@ type App struct {
 	Generated    bool     `yaml:"generated,omitempty" json:"generated,omitempty"`
 	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 
-	// What the API gateway may offer callers outside the house, to keys the
-	// admin grants this app. Apps without it can't be granted at all.
+	// Optional: how the API gateway describes, narrows or adds to what keys
+	// granted this app can read. See API.
 	API *API `yaml:"api,omitempty" json:"api,omitempty"`
 
 	// From git history, not the manifest.
@@ -242,10 +242,13 @@ func (a *App) Clean() error {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")
 	}
 	if a.API != nil {
-		if a.Private || a.Generated || a.Kind == KindLink {
-			return errors.New("private, generated and link apps can't offer an api")
+		if a.Private || a.Kind == KindLink {
+			return errors.New("private and link apps can't offer an api")
 		}
-		if err := a.API.clean(); err != nil {
+		if a.Generated && len(a.API.Compute) > 0 {
+			return errors.New("generated apps can't offer computed answers")
+		}
+		if err := a.API.clean(a); err != nil {
 			return err
 		}
 	}

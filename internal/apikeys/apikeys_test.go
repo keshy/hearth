@@ -94,3 +94,33 @@ func TestSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestSetGrants(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "apikeys.json")
+	s := Open(path)
+	now := time.Now()
+	k, token, err := s.Create("agent", []Grant{{App: "groceries", Access: Read}}, time.Time{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGrants(k.ID, []Grant{{App: "naal", Access: Read}, {App: "games", Access: Read}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(path).Verify(token, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Can("groceries", Read) || !got.Can("naal", Read) || !got.Can("games", Read) {
+		t.Fatalf("grants not replaced: %+v", got.Grants)
+	}
+	if err := s.SetGrants(k.ID, nil); err == nil {
+		t.Error("a key needs at least one app")
+	}
+	if err := s.SetGrants("nope", []Grant{{App: "a", Access: Read}}); err == nil {
+		t.Error("unknown key")
+	}
+	s.Revoke(k.ID, now)
+	if err := s.SetGrants(k.ID, []Grant{{App: "a", Access: Read}}); err == nil {
+		t.Error("revoked keys can't change")
+	}
+}

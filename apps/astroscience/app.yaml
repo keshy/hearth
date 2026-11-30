@@ -7,3 +7,24 @@ tags: [family, learning]
 output: site
 # The reverse search asks Gemini to turn a description into chart conditions.
 capabilities: [llm]
+# What API keys granted this app may read.
+api:
+  summary: Saved birth profiles used for Tamil astrology charts.
+  data:
+    profiles:
+      description: The saved birth profiles. d is the birth date (YYYY-MM-DD), t the local birth time (HH:MM), place the birth place.
+      schema:
+        type: object
+        properties:
+          v: {type: integer, description: Format version.}
+          profiles:
+            type: array
+            items:
+              type: object
+              properties:
+                id: {type: string}
+                name: {type: string}
+                d: {type: string, description: "Birth date, YYYY-MM-DD."}
+                t: {type: string, description: "Birth time, HH:MM local."}
+                place: {type: string, description: Birth place.}
+                saved: {type: integer, description: "When it was saved, in milliseconds since 1970."}
