@@ -238,12 +238,12 @@ devices it can see. `apps/naal` uses this for its "Connect to a device"
 button. It is for family listening at home; YouTube's terms don't cover
 playing videos outside its own players.
 
-### Letting AI agents read apps from outside the house (API gateway)
+### Letting AI agents use apps from outside the house (API gateway)
 
 Everything above trusts the home network. The API gateway is a separate way
 in for programs outside the house, such as an AI agent, through a tunnel like
-[ngrok](https://ngrok.com). Every request needs an API key, each key reads
-only the apps you granted it, and everything is read-only for now.
+[ngrok](https://ngrok.com). Every request needs an API key, and each key
+reaches only the apps you granted it, at the access level you chose.
 
 The gateway is its own listener (`gateway_listen` in config, default
 `127.0.0.1:7080`), and the tunnel points at it and nothing else. It serves its
@@ -292,9 +292,38 @@ Naal answers `today` and Astroscience answers `chart` for a saved profile
 (its chart, dasha periods and reading) with the same code their pages run.
 Builder-made apps can't add computed answers.
 
+**Access levels.** A key's grant for an app is one of:
+
+- **read**: look at what the app offers (its data, game rooms and computed
+  answers). Nothing changes.
+- **read + action**: also take the app's actions, things done in the house
+  through platform services. Actions never change stored data. Today the one
+  action is playing songs on the home's speakers and TVs (Hearth Connect), for
+  apps with the `connect` capability, such as Naal.
+
+Everything a key can reach is one entry in the gateway's resource table
+(`internal/web/gwops.go`): a platform service with the permission it needs and
+the apps that offer it. One check (grant, app, resource offered, permission)
+runs before every handler, and the same table produces the OpenAPI spec and
+what the admin page says each level gives, so apps never carry authorization
+code of their own. Actions are the only POST routes and all live under
+`/v1/apps/{app}/actions/`, so the gateway, and the tunnel's edge policy if you
+like, allow POST there and nowhere else.
+
+```sh
+curl -H "Authorization: Bearer hth_..." https://hearth-xyz.ngrok.app/v1/apps/naal/actions/speakers
+curl -X POST -H "Authorization: Bearer hth_..." -H "Content-Type: application/json" \
+  -d '{"songs":[{"id":"AzTnnAfiqMg","title":"Lingashtakam"}]}' \
+  "https://hearth-xyz.ngrok.app/v1/apps/naal/actions/speakers/Living%20Room%20speaker/play"
+```
+
+Speakers can be named by id or by name; besides `play` there are `pause`,
+`resume`, `next`, `prev`, `stop` and `volume` (`{"level": 0.4}`).
+
 Keys live on **admin.apps.home → API access**: switch the gateway on, enter
-the tunnel's public URL, create a key (name, expiry, and the apps it can read, chosen one per row from
-a list of every grantable app), change an existing key's apps later,
+the tunnel's public URL, create a key (name, expiry, and its apps, one row each: the app from a list of
+every grantable app, and read or read + action), change an existing key's
+apps later,
 copy it (it's shown once; only a hash is stored in `<data>/apikeys.json`),
 and download the key's **OpenAPI spec** to give the agent. The spec lists only
 that key's apps, with each app's descriptions and schemas. Revoking a key or

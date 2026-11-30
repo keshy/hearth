@@ -124,3 +124,20 @@ func TestSetGrants(t *testing.T) {
 		t.Error("revoked keys can't change")
 	}
 }
+
+func TestAccessLevels(t *testing.T) {
+	k := Key{Grants: []Grant{{App: "naal", Access: Act}, {App: "groceries", Access: Read}}}
+	if !k.Can("naal", Read) || !k.Can("naal", Act) || k.Can("naal", Write) {
+		t.Error("act includes read, not write")
+	}
+	if !k.Can("groceries", Read) || k.Can("groceries", Act) || k.Can("astro", Read) {
+		t.Error("read is only read, and only for its app")
+	}
+	s := Open(filepath.Join(t.TempDir(), "apikeys.json"))
+	if _, _, err := s.Create("x", []Grant{{App: "naal", Access: Act}}, time.Time{}, time.Now()); err != nil {
+		t.Error(err)
+	}
+	if _, _, err := s.Create("x", []Grant{{App: "naal", Access: "admin"}}, time.Time{}, time.Now()); err == nil {
+		t.Error("unknown access level")
+	}
+}

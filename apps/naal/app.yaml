@@ -8,15 +8,19 @@ output: site
 capabilities: [connect]
 # Computed answers for API keys granted this app (see README, API gateway).
 api:
-  summary: Today in a Tamil home — panchangam, festivals and vratams, and the day's deity and significance.
+  summary: Today in a Tamil home — panchangam, festivals and vratams, the day's story, food, pooja and songs.
   compute:
     today:
       module: js/api.js
       description: >-
-        The panchangam for a day at home: Tamil date and year, lunar month, weekday and
-        its deity, sunrise and sunset, each thithi and nakshatram in effect from sunrise to the next
-        sunrise with start and end times, Rahu kalam, Yamagandam, Kuligai, Abhijit and Brahma muhurtham,
-        the moon's phase, the day's festivals and vratams (with what to do and eat), and notable ones in
-        the next 14 days. Times are local, with their UTC offset.
+        Everything Naal shows for a day at home. The panchangam: Tamil date and year, lunar month,
+        sunrise, sunset and moonrise, each thithi and nakshatram from sunrise to the next sunrise with
+        start and end times, Rahu kalam, Yamagandam, Kuligai, Abhijit and Brahma muhurtham, and the
+        moon's phase. The weekday: its graha, deity, significance, history, a fact, colour, gem, grain,
+        flower and ways to celebrate. The day's festivals and vratams with when and how to keep them,
+        what to eat, and their songs. The story of the day with its moral. The kitchen (festive dishes,
+        naivedyam, meals for the family). Pooja steps and mantras (Devanagari, transliteration and
+        meaning). The day's playlist, each song with its YouTube id (keys allowed to act can play these
+        on the home's speakers). And the festivals in the coming weeks. Times are local, with their UTC offset.
       params:
         date: {description: "Day to describe, YYYY-MM-DD. Defaults to today.", pattern: '\d{4}-\d{2}-\d{2}'}

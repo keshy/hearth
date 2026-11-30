@@ -59,8 +59,8 @@ func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *
 		"join":  strings.Join,
 		"lower": strings.ToLower,
 		"ago":   ago,
-		"rowArgs": func(apps []apiAppView, selected string) map[string]any {
-			return map[string]any{"Apps": apps, "Selected": selected}
+		"rowArgs": func(apps []apiAppView, selected, access string) map[string]any {
+			return map[string]any{"Apps": apps, "Selected": selected, "Access": access}
 		},
 	}
 	t, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/*.html")

@@ -32,16 +32,16 @@ const (
 // console, key management, builder, portal or app sites. It never accepts the
 // admin password and never looks at Host or Caddy's app header, so a request
 // here can't pass for one from inside the house. Every route but /v1/health
-// needs an API key, and for now everything is read-only.
+// needs an API key; see gwResources for what a key's grant allows.
 func (s *Server) GatewayHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.gwHealth)
 	mux.HandleFunc("GET /v1/openapi.json", s.withKey(s.gwOpenAPI))
-	mux.HandleFunc("GET /v1/apps/{app}/data", s.withKey(s.gwDataList))
-	mux.HandleFunc("GET /v1/apps/{app}/data/{key}", s.withKey(s.gwDataGet))
-	mux.HandleFunc("GET /v1/apps/{app}/rooms", s.withKey(s.gwRoomList))
-	mux.HandleFunc("GET /v1/apps/{app}/rooms/{id}", s.withKey(s.gwRoomGet))
-	mux.HandleFunc("GET /v1/apps/{app}/compute/{name}", s.withKey(s.gwCompute))
+	for _, res := range s.gwResources() {
+		for _, rt := range res.Routes {
+			mux.HandleFunc(rt.Method+" "+gwAppBase+rt.Path, s.withKey(s.authorize(res, rt.Handle)))
+		}
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.gwRefuse(w, r, http.StatusNotFound, "not found")
 	})
@@ -55,8 +55,9 @@ func (s *Server) GatewayHandler() http.Handler {
 			writeErr(w, http.StatusServiceUnavailable, "the API gateway is switched off")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/v1/") {
-			s.gwRefuse(w, r, http.StatusForbidden, "this API is read-only")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/v1/") &&
+			!(r.Method == http.MethodPost && gwActionPathRE.MatchString(r.URL.Path)) {
+			s.gwRefuse(w, r, http.StatusForbidden, "only actions (POST /v1/apps/{app}/actions/...) change anything; everything else is read-only")
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -249,33 +250,13 @@ func (s *Server) gwHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// gwApp finds the app in the URL if the key may read it. A grant for an app
-// that has since become private (or a link) no longer works.
-func (s *Server) gwApp(w http.ResponseWriter, r *http.Request, k apikeys.Key) (registry.App, bool) {
-	name := r.PathValue("app")
-	if !k.Can(name, apikeys.Read) {
-		writeErr(w, http.StatusForbidden, "this key can't read "+name)
-		return registry.App{}, false
-	}
-	for _, a := range s.engine.Apps() {
-		if a.Name == name && a.Grantable() {
-			return a, true
-		}
-	}
-	writeErr(w, http.StatusNotFound, "there's no app called "+name)
-	return registry.App{}, false
-}
-
 type gwEntry struct {
 	Key         string `json:"key"`
 	Description string `json:"description"`
 }
 
-func (s *Server) gwDataList(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
-	a, ok := s.gwApp(w, r, k)
-	if !ok {
-		return
-	}
+func (s *Server) gwDataList(w http.ResponseWriter, r *http.Request, c gwCall) {
+	a := c.App
 	entries, _ := os.ReadDir(filepath.Join(s.cfg.AppDataDir(), a.Name))
 	out := []gwEntry{}
 	for _, e := range entries {
@@ -291,21 +272,8 @@ func (s *Server) gwDataList(w http.ResponseWriter, r *http.Request, k apikeys.Ke
 	writeJSON(w, http.StatusOK, map[string]any{"app": a.Name, "title": a.Title, "summary": a.APISummary(), "data": out})
 }
 
-// gwRooms admits apps whose grant includes their game rooms.
-func (s *Server) gwRooms(w http.ResponseWriter, r *http.Request, k apikeys.Key) (registry.App, bool) {
-	a, ok := s.gwApp(w, r, k)
-	if ok && !a.OffersRooms() {
-		writeErr(w, http.StatusNotFound, a.Name+" has no game rooms")
-		return a, false
-	}
-	return a, ok
-}
-
-func (s *Server) gwRoomList(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
-	a, ok := s.gwRooms(w, r, k)
-	if !ok {
-		return
-	}
+func (s *Server) gwRoomList(w http.ResponseWriter, r *http.Request, c gwCall) {
+	a := c.App
 	s.rooms.mu.Lock()
 	defer s.rooms.mu.Unlock()
 	list := []*room{}
@@ -324,11 +292,8 @@ func (s *Server) gwRoomList(w http.ResponseWriter, r *http.Request, k apikeys.Ke
 
 // gwRoomGet shows a room as a spectator would: the shared state, never any
 // player's private values (hidden fleets, a spymaster's key).
-func (s *Server) gwRoomGet(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
-	a, ok := s.gwRooms(w, r, k)
-	if !ok {
-		return
-	}
+func (s *Server) gwRoomGet(w http.ResponseWriter, r *http.Request, c gwCall) {
+	a := c.App
 	s.rooms.mu.Lock()
 	defer s.rooms.mu.Unlock()
 	rm := s.roomsFor(a.Name)[strings.ToUpper(r.PathValue("id"))]
@@ -343,11 +308,9 @@ func (s *Server) gwRoomGet(w http.ResponseWriter, r *http.Request, k apikeys.Key
 
 const computeTimeout = 5 * time.Second
 
-func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
-	a, ok := s.gwApp(w, r, k)
-	if !ok {
-		return
-	}
+func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, call gwCall) {
+	a := call.App
+	var ok bool
 	name := r.PathValue("name")
 	var c registry.APICompute
 	if a.API != nil {
@@ -449,11 +412,8 @@ func localZoneName() string {
 	return "UTC"
 }
 
-func (s *Server) gwDataGet(w http.ResponseWriter, r *http.Request, k apikeys.Key) {
-	a, ok := s.gwApp(w, r, k)
-	if !ok {
-		return
-	}
+func (s *Server) gwDataGet(w http.ResponseWriter, r *http.Request, c gwCall) {
+	a := c.App
 	key := r.PathValue("key")
 	// Undeclared keys look the same as missing ones, so callers can't probe
 	// for data the app doesn't offer.

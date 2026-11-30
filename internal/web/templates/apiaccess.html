@@ -9,7 +9,7 @@
 </header>
 <main class="api-access">
   <h1>API access</h1>
-  <p class="sub">Let AI agents and other programs outside the house read selected apps, with a key you create here. Everything is read-only for now. Keys never reach this console, the builder or any app's pages.</p>
+  <p class="sub">Let AI agents and other programs outside the house use selected apps, with a key you create here. Each app on a key is <b>read</b> (look, change nothing) or <b>read + action</b> (also do things in the house, like playing a song on a speaker; stored data never changes). Keys never reach this console, the builder or any app's pages.</p>
 
   {{if .Error}}<div class="notice error">{{.Error}}</div>{{end}}
   {{if .NewToken}}
@@ -52,7 +52,7 @@
             <summary class="btn small ghost">Change apps</summary>
             <form class="form" method="post" action="/api-access/keys/{{.ID}}/grants">
               <div class="grants" data-grants>
-                {{range .Grants}}{{template "grantrow" (rowArgs $.Apps .App)}}{{end}}
+                {{range .Grants}}{{template "grantrow" (rowArgs $.Apps .App .Access)}}{{end}}
               </div>
               <button type="button" class="btn small ghost" data-add-grant>+ Add another app</button>
               <button class="btn small">Save</button>
@@ -85,9 +85,9 @@
       </label>
     </div>
     <fieldset class="grant-list">
-      <legend>Apps this key can read</legend>
+      <legend>Apps this key can use</legend>
       <div class="grants" data-grants>
-        {{template "grantrow" (rowArgs .Apps "")}}
+        {{template "grantrow" (rowArgs .Apps "" "read")}}
       </div>
       <button type="button" class="btn small ghost" data-add-grant>+ Add another app</button>
     </fieldset>
@@ -125,9 +125,12 @@
 <div class="grant-row">
   <select name="app" aria-label="App">
     <option value="">Choose an app…</option>
-    {{range .Apps}}<option value="{{.Name}}" data-offers="{{.Offers}}"{{if eq .Name $.Selected}} selected{{end}}>{{.Title}}</option>{{end}}
+    {{range .Apps}}<option value="{{.Name}}" data-reads="{{.Reads}}" data-acts="{{.Acts}}"{{if eq .Name $.Selected}} selected{{end}}>{{.Title}}</option>{{end}}
   </select>
-  <span class="chip">read</span>
+  <select name="access" aria-label="Access" class="access">
+    <option value="read"{{if eq .Access "read"}} selected{{end}}>read</option>
+    <option value="act"{{if eq .Access "act"}} selected{{end}}>read + action</option>
+  </select>
   <button type="button" class="btn small ghost" data-remove-grant aria-label="Remove this app">Remove</button>
   <div class="sub offers" data-offers-for></div>
 </div>

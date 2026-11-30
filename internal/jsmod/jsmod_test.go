@@ -152,7 +152,20 @@ func TestNaalToday(t *testing.T) {
 		Nakshatras  []struct{ Name string }
 		Times       map[string]*struct{ Start, End string }
 		Observances []struct{ ID, Name string }
-		Upcoming    []struct{ Date, Name string }
+		Upcoming    []struct {
+			Date        string
+			Observances []struct{ Name string }
+		}
+		Story   struct{ Title, Text, Moral string }
+		Kitchen struct {
+			Festive   []struct{ For, Food string }
+			Naivedyam []string
+		}
+		Pooja struct {
+			Steps   []string
+			Mantras []struct{ Name, Devanagari string }
+		}
+		Songs []struct{ ID, Title, For, YoutubeMusic string }
 	}
 	if err := json.Unmarshal(out, &day); err != nil {
 		t.Fatal(err)
@@ -173,8 +186,19 @@ func TestNaalToday(t *testing.T) {
 	if !found || day.TamilDate.Month != "Thai" || day.TamilDate.Day != 1 {
 		t.Errorf("Pongal on Thai 1 expected, got %+v in %s %d", day.Observances, day.TamilDate.Month, day.TamilDate.Day)
 	}
-	if len(day.Upcoming) == 0 || !strings.HasPrefix(day.Upcoming[0].Name, "Maattu Pongal") || day.Upcoming[0].Date != "2026-01-15" {
+	if len(day.Upcoming) == 0 || day.Upcoming[0].Date != "2026-01-15" || !strings.HasPrefix(day.Upcoming[0].Observances[0].Name, "Maattu Pongal") {
 		t.Errorf("upcoming: %+v", day.Upcoming)
+	}
+	// January 14, 2026 is a Wednesday: Budhan's day.
+	if day.Story.Title == "" || day.Story.Moral == "" || len(day.Pooja.Steps) == 0 || len(day.Pooja.Mantras) < 2 ||
+		day.Pooja.Mantras[0].Name != "Begin with Pillaiyar" || len(day.Kitchen.Naivedyam) == 0 {
+		t.Errorf("page sections missing: %+v %+v %+v", day.Story, day.Pooja, day.Kitchen)
+	}
+	if len(day.Songs) < 3 || day.Songs[0].For != "Thai Pongal" || !strings.HasPrefix(day.Songs[0].YoutubeMusic, "https://music.youtube.com/watch?v=") {
+		t.Errorf("songs: %+v", day.Songs)
+	}
+	if len(day.Kitchen.Festive) == 0 || day.Kitchen.Festive[0].For != "Thai Pongal" {
+		t.Errorf("festive food: %+v", day.Kitchen.Festive)
 	}
 	if _, err := p.Call("today", []any{map[string]string{"date": "yesterday"}}, env); err == nil {
 		t.Error("a bad date should be refused")

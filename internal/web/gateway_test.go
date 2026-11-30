@@ -19,7 +19,10 @@ import (
 
 	"appshome/internal/apikeys"
 	"appshome/internal/caddy"
+	"appshome/internal/cast"
+	"appshome/internal/cast/casttest"
 	"appshome/internal/config"
+	"appshome/internal/connect"
 	"appshome/internal/deploy"
 	"appshome/internal/registry"
 )
@@ -48,6 +51,7 @@ func gatewayServer(t *testing.T) (*Server, config.Config) {
 		"astroscience": {App: registry.App{Name: "astroscience", Title: "Astroscience", Kind: registry.KindStatic}, Release: "r1"},
 		"builder":      {App: registry.App{Name: "builder", Title: "Builder", Kind: registry.KindStatic, Private: true, Capabilities: []string{registry.CapBuilder}}, Release: "r1"},
 		"games":        {App: registry.App{Name: "games", Title: "Game Room", Kind: registry.KindStatic, Capabilities: []string{registry.CapRooms}}, Release: "r1"},
+		"radio":        {App: registry.App{Name: "radio", Title: "Radio", Kind: registry.KindStatic, Capabilities: []string{registry.CapConnect}}, Release: "r1"},
 		"almanac": {App: registry.App{Name: "almanac", Title: "Almanac", Kind: registry.KindStatic, API: &registry.API{
 			Summary: "Days.",
 			Compute: map[string]registry.APICompute{
@@ -604,5 +608,137 @@ func TestAPIAccessPage(t *testing.T) {
 	}
 	if r := gw(s, "GET", "/v1/apps/games/rooms", token, nil); r.Code != 401 {
 		t.Fatalf("revoked key on the gateway: %d", r.Code)
+	}
+}
+
+const gwFakeYtdlp = `#!/bin/sh
+for a; do last=$a; done
+echo "m4a https://example.test/${last##*v=}?expire=4102444800"
+`
+
+func withSpeaker(t *testing.T, s *Server) *casttest.Device {
+	t.Helper()
+	dev, err := casttest.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dev.Close)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "yt-dlp"), []byte(gwFakeYtdlp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s.SetConnect(connect.NewHubWith(ctx, dir, log.New(io.Discard, "", 0), []cast.Device{
+		{ID: "spk", Name: "Living Room speaker", Model: "Google Home Mini", Addr: dev.Addr(), AudioOnly: true},
+	}))
+	return dev
+}
+
+func gwBody(s *Server, method, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.GatewayHandler().ServeHTTP(rec, req)
+	return rec
+}
+
+func act(app string) apikeys.Grant { return apikeys.Grant{App: app, Access: apikeys.Act} }
+
+func TestGatewayActions(t *testing.T) {
+	s, _ := gatewayServer(t)
+	reader := newKey(t, s, read("radio"))
+	actor := newKey(t, s, act("radio"), act("groceries"))
+	speakers := "/v1/apps/radio/actions/speakers"
+
+	if rec := gw(s, "GET", speakers, actor, nil); rec.Code != 404 {
+		t.Errorf("without Connect on this host: %d", rec.Code)
+	}
+	dev := withSpeaker(t, s)
+
+	if rec := gw(s, "GET", speakers, reader, nil); rec.Code != 403 || !strings.Contains(rec.Body.String(), "read + action") {
+		t.Errorf("a read grant can't act: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gwBody(s, "POST", speakers+"/spk/play", reader, `{"songs":[{"id":"AzTnnAfiqMg","title":"x"}]}`); rec.Code != 403 {
+		t.Errorf("a read grant can't play: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/radio/data", actor, nil); rec.Code != 200 {
+		t.Errorf("act includes read: %d", rec.Code)
+	}
+	if rec := gw(s, "GET", "/v1/apps/groceries/actions/speakers", actor, nil); rec.Code != 404 {
+		t.Errorf("an app without Connect has no speakers, whatever the grant: %d", rec.Code)
+	}
+	if rec := gwBody(s, "POST", "/v1/apps/radio/data/items", actor, `[]`); rec.Code != 403 {
+		t.Errorf("POST outside actions: %d", rec.Code)
+	}
+	if rec := gwBody(s, "PUT", speakers+"/spk/play", actor, `{}`); rec.Code != 403 {
+		t.Errorf("PUT on an action: %d", rec.Code)
+	}
+
+	rec := gw(s, "GET", speakers, actor, nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Living Room speaker") || strings.Contains(rec.Body.String(), dev.Addr()) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	rec = gwBody(s, "POST", speakers+"/living%20room%20SPEAKER/play", actor,
+		`{"songs":[{"id":"AzTnnAfiqMg","title":"Lingashtakam","by":"SPB"},{"id":"YPcocVXkuCA","title":"Bilvashtakam"}],"index":1}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Bilvashtakam") {
+		t.Fatalf("play by name: %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(dev.Loads()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if loads := dev.Loads(); len(loads) == 0 || !strings.Contains(loads[0], "YPcocVXkuCA") {
+		t.Fatalf("the speaker should load the second song: %v", loads)
+	}
+	if rec := gw(s, "GET", speakers+"/spk", actor, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status"`) {
+		t.Errorf("status: %d %s", rec.Code, rec.Body)
+	}
+	for path, code := range map[string]int{
+		speakers + "/spk/explode": 404,
+		speakers + "/nobody/play": 404,
+		speakers + "/spk/volume":  400,
+	} {
+		if rec := gwBody(s, "POST", path, actor, `{"songs":[{"id":"AzTnnAfiqMg","title":"x"}],"level":7}`); rec.Code != code {
+			t.Errorf("%s: %d %s, want %d", path, rec.Code, rec.Body, code)
+		}
+	}
+	if rec := gwBody(s, "POST", speakers+"/spk/play", actor, `{"songs":[{"id":"../../etc","title":"x"}]}`); rec.Code != 400 {
+		t.Errorf("not a video id: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gwBody(s, "POST", speakers+"/spk/stop", actor, ``); rec.Code != 200 {
+		t.Errorf("stop: %d %s", rec.Code, rec.Body)
+	}
+	if last := s.gw.Recent(1); len(last) != 1 || last[0].Method != "POST" || last[0].Key != "test agent" {
+		t.Errorf("actions show on the admin page: %+v", last)
+	}
+
+	// The spec offers actions only to keys allowed to take them.
+	if b := gw(s, "GET", "/v1/openapi.json", actor, nil).Body.String(); !strings.Contains(b, "radio_playOnSpeaker") || strings.Contains(b, "groceries_playOnSpeaker") {
+		t.Error("actor's spec should have radio's speaker actions only")
+	}
+	if b := gw(s, "GET", "/v1/openapi.json", reader, nil).Body.String(); strings.Contains(b, "playOnSpeaker") || !strings.Contains(b, "radio_listData") {
+		t.Error("reader's spec has no actions")
+	}
+
+	// The admin page offers read + action only where there's an action.
+	page := adminReq(s, "GET", "/api-access", nil, true).Body.String()
+	if !strings.Contains(page, `value="radio" data-reads="Read all its stored data" data-acts="play songs on the home&#39;s speakers and TVs"`) ||
+		!strings.Contains(page, `value="groceries" data-reads="Read its data: items" data-acts=""`) {
+		t.Errorf("admin rows don't say what each level gives")
+	}
+	if r := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"x"}, "app": {"groceries"}, "access": {"act"}}, true); r.Code != 400 {
+		t.Errorf("read + action for an app without actions: %d", r.Code)
+	}
+	r := adminReq(s, "POST", "/api-access/keys", url.Values{"name": {"speaker agent"}, "app": {"groceries", "radio"}, "access": {"read", "act"}}, true)
+	token := regexp.MustCompile(`hth_[a-z0-9]{8}_[A-Za-z0-9_-]{43}`).FindString(r.Body.String())
+	k, err := s.keys.Verify(token, time.Now())
+	if err != nil || len(k.Grants) != 2 || k.Grants[0].Access != apikeys.Read || k.Grants[1].Access != apikeys.Act {
+		t.Fatalf("form grants: %+v %v", k.Grants, err)
+	}
+	if !strings.Contains(adminReq(s, "GET", "/api-access", nil, true).Body.String(), "Radio · read &#43; action") {
+		t.Error("the key list should name the access level")
 	}
 }

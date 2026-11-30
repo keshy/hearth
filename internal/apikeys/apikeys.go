@@ -26,6 +26,9 @@ import (
 const (
 	Read  = "read"
 	Write = "write"
+	// Act is read plus the actions an app offers, such as playing a song
+	// on a speaker. It never changes stored data.
+	Act = "act"
 
 	prefix = "hth"
 )
@@ -51,11 +54,11 @@ type Key struct {
 	LastIP   string    `json:"last_ip,omitempty"`
 }
 
-// Can reports whether the key may use app at the given access level; write
-// access includes read.
+// Can reports whether the key may use app at the given access level; act
+// and write each include read.
 func (k Key) Can(app, access string) bool {
 	for _, g := range k.Grants {
-		if g.App == app && (g.Access == access || g.Access == Write) {
+		if g.App == app && (g.Access == access || (access == Read && (g.Access == Act || g.Access == Write))) {
 			return true
 		}
 	}
@@ -189,7 +192,7 @@ func checkGrants(grants []Grant) error {
 	}
 	seen := map[string]bool{}
 	for _, g := range grants {
-		if g.Access != Read && g.Access != Write {
+		if g.Access != Read && g.Access != Act && g.Access != Write {
 			return fmt.Errorf("unknown access %q", g.Access)
 		}
 		if seen[g.App] {

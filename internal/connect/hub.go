@@ -249,3 +249,13 @@ func (h *Hub) Volume(ctx context.Context, id string, level float64) (Status, err
 	}
 	return s.status(), nil
 }
+
+// NewHubWith is NewHub with a fixed list of devices instead of looking around
+// the network, trusting the yt-dlp already in toolsDir. For tests in other
+// packages, which drive a casttest device.
+func NewHubWith(ctx context.Context, toolsDir string, log *log.Logger, devices []cast.Device) *Hub {
+	h := NewHub(ctx, toolsDir, log)
+	h.Tools.ready = true
+	h.discover = func(context.Context, time.Duration) ([]cast.Device, error) { return devices, nil }
+	return h
+}

@@ -24,7 +24,9 @@ type keyView struct {
 }
 
 type apiAppView struct {
-	Name, Title, Offers string
+	Name, Title string
+	Reads       string // what read gives, in a few words
+	Acts        string // what read + action adds; empty if the app has no actions
 }
 
 func (s *Server) grantableApps() []registry.App {
@@ -37,21 +39,12 @@ func (s *Server) grantableApps() []registry.App {
 	return out
 }
 
-// offers says in a few words what a grant for the app gives.
-func offers(a registry.App) string {
-	var parts []string
-	if a.API.AllData() {
-		parts = append(parts, "all its stored data")
-	} else {
-		parts = append(parts, "data: "+strings.Join(a.API.Entries(), ", "))
+// accessLabel is how the admin page names an access level.
+func accessLabel(access string) string {
+	if access == apikeys.Act {
+		return "read + action"
 	}
-	if a.OffersRooms() {
-		parts = append(parts, "its game rooms (no private values)")
-	}
-	if names := a.API.ComputeNames(); len(names) > 0 {
-		parts = append(parts, "computed: "+strings.Join(names, ", "))
-	}
-	return "Read " + strings.Join(parts, "; ")
+	return access
 }
 
 func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[string]any) {
@@ -60,7 +53,9 @@ func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[st
 	var apps []apiAppView
 	for _, a := range s.grantableApps() {
 		titles[a.Name] = a.Title
-		apps = append(apps, apiAppView{Name: a.Name, Title: a.Title, Offers: offers(a)})
+		reads, acts := s.gwAccess(a)
+		apps = append(apps, apiAppView{Name: a.Name, Title: a.Title,
+			Reads: "Read " + strings.Join(reads, "; "), Acts: strings.Join(acts, "; ")})
 	}
 	var keys []keyView
 	for _, k := range s.keys.Keys() {
@@ -77,7 +72,7 @@ func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[st
 			if t == "" {
 				t = g.App + " (not available)"
 			}
-			v.Apps = append(v.Apps, t+" · "+g.Access)
+			v.Apps = append(v.Apps, t+" · "+accessLabel(g.Access))
 		}
 		keys = append(keys, v)
 	}
@@ -111,27 +106,42 @@ func (s *Server) apiAccessSettings(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/api-access", http.StatusSeeOther)
 }
 
-// formGrants reads the app dropdowns. Only reads can be granted for now;
-// writes come later.
+// formGrants reads the rows of app and access dropdowns. Read + action is
+// only for apps that offer an action; write isn't offered yet.
 func (s *Server) formGrants(r *http.Request) ([]apikeys.Grant, string) {
 	if err := r.ParseForm(); err != nil {
 		return nil, err.Error()
 	}
-	grantable := map[string]bool{}
+	grantable := map[string]registry.App{}
 	for _, a := range s.grantableApps() {
-		grantable[a.Name] = true
+		grantable[a.Name] = a
 	}
+	access := r.Form["access"]
 	var grants []apikeys.Grant
 	seen := map[string]bool{}
-	for _, name := range r.Form["app"] {
+	for i, name := range r.Form["app"] {
 		if name == "" || seen[name] {
 			continue
 		}
-		if !grantable[name] {
+		a, ok := grantable[name]
+		if !ok {
 			return nil, name + " can't be shared"
 		}
+		level := apikeys.Read
+		if i < len(access) && access[i] != "" {
+			level = access[i]
+		}
+		switch level {
+		case apikeys.Read:
+		case apikeys.Act:
+			if _, acts := s.gwAccess(a); len(acts) == 0 {
+				return nil, a.Title + " has no actions to allow"
+			}
+		default:
+			return nil, "unknown access " + level
+		}
 		seen[name] = true
-		grants = append(grants, apikeys.Grant{App: name, Access: apikeys.Read})
+		grants = append(grants, apikeys.Grant{App: name, Access: level})
 	}
 	return grants, ""
 }

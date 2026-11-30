@@ -141,6 +141,7 @@ main.api-access { max-width: 980px; }
 .grants { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 .grant-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .grant-row select { flex: 1 1 220px; width: auto; margin-top: 0; }
+.grant-row select.access { flex: 0 0 auto; }
 .grant-row .offers { flex-basis: 100%; }
 .grant-row .offers:empty { display: none; }
 .edit-grants { display: inline-block; margin-right: 6px; text-align: left; }
