@@ -159,6 +159,17 @@ if "$FW" --getglobalstate 2>/dev/null | grep -q enabled; then
     sudo "$FW" --add "$app" >/dev/null
     sudo "$FW" --unblockapp "$app" >/dev/null
   done
+  # The firewall approves one exact binary, so every upgrade must allow the
+  # new appshome again (or the house DNS stops answering the network) and
+  # restart the DNS daemon onto it. Let upgrades do just that without a password.
+  rule=$(mktemp)
+  cat > "$rule" <<EOF
+# Hearth upgrades: re-allow the new appshome binary through the firewall and
+# restart the house DNS. Nothing else.
+$(id -un) ALL=(root) NOPASSWD: $FW --add $BIN, $FW --unblockapp $BIN, /bin/launchctl kickstart -k system/com.appshome.dns
+EOF
+  sudo visudo -cf "$rule" >/dev/null && sudo install -m 0440 -o root -g wheel "$rule" /etc/sudoers.d/hearth
+  rm -f "$rule"
 fi
 
 keep_awake="${KEEP_AWAKE:-}"
