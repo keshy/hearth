@@ -7,6 +7,7 @@ import * as S from "../site/js/games/snakes.js";
 import * as B from "../site/js/games/battleship.js";
 import * as N from "../site/js/games/codenames.js";
 import * as T from "../site/js/games/tictactoe.js";
+import * as I from "../site/js/games/imposter.js";
 
 const sq = (n) => (8 - Number(n[1])) * 8 + C.FILES.indexOf(n[0]);
 function playSan(pos, ...moves) {
@@ -175,4 +176,74 @@ test("tic-tac-toe", () => {
   let blocks = 0;
   for (let i = 0; i < 40; i++) if (T.botMove({ board: [0, 0, null, null, 1, null, null, null, null], turn: 1 }) === 2) blocks++;
   assert.ok(blocks > 20);
+});
+
+test("imposter: deal hides the imposter, clues, votes and the last guess", () => {
+  const players = ["a", "b", "c", "d"].map((id) => ({ id }));
+  for (let i = 0; i < 30; i++) {
+    const { state, priv, answer } = I.deal(players, { category: "animals" });
+    assert.notEqual(state.order[0], answer.imposter, "imposter never goes first");
+    assert.equal(priv[answer.imposter].role, "imposter");
+    assert.equal(priv[answer.imposter].word, undefined);
+    assert.ok(!JSON.stringify(state).includes(answer.word), "the word isn't in the shared state");
+    assert.ok(!JSON.stringify(state).includes("imposter\":\"" + answer.imposter));
+  }
+  const host = I.default.start(players, { category: "tamil" }, "c");
+  assert.ok(host.private.c.answer, "the host keeps the answer");
+  assert.equal(Object.values(host.private).filter((p) => p.answer).length, 1);
+  assert.equal(host.state.category, "South Indian food");
+
+  // Fix the deal: imposter d, word elephant, order a b c d.
+  const answer = { imposter: "d", word: "elephant" };
+  let s = { ...I.deal(players).state, order: ["a", "b", "c", "d"] };
+  for (const p of ["a", "b", "c"]) s = I.seeCard(s, p);
+  assert.equal(s.phase, "look");
+  assert.equal(I.seeCard(s, "a"), null);
+  s = I.seeCard(s, "d");
+  assert.equal(s.phase, "clues");
+  assert.equal(I.giveClue(s, "b", "trunk"), null, "not b's turn");
+  for (const [p, c] of [["a", "trunk"], ["b", "grey"], ["c", "big"], ["d", ""]]) s = I.giveClue(s, p, c);
+  assert.equal(s.phase, "decide");
+  assert.equal(s.clues[3].text, "🗣️ said it out loud");
+  s = I.decide(s, true);
+  assert.equal(s.round, 2);
+  for (const p of s.order) s = I.giveClue(s, p, "x");
+  s = I.decide(s, false);
+  assert.equal(s.phase, "vote");
+  assert.equal(I.vote(s, "a", "a"), null, "no voting for yourself");
+  s = I.vote(s, "a", "d");
+  assert.equal(I.close(s, answer), null, "waits for every vote");
+  assert.equal(I.close(s, answer, true), null, "closing early needs half the votes");
+  s = I.vote(s, "b", "d");
+  const early = I.close(s, answer, true);
+  assert.equal(early.phase, "guess");
+  s = I.vote(I.vote(s, "c", "a"), "d", "a");
+  const tie = I.close(s, answer);
+  assert.equal(tie.winner, "imposter", "a tie lets the imposter go");
+  assert.equal(tie.word, "elephant");
+  s = I.vote(s, "c", "d");
+  s = I.close(s, answer);
+  assert.equal(s.phase, "guess");
+  assert.equal(s.imposter, "d");
+  assert.equal(s.word, null, "word stays hidden while the imposter guesses");
+  assert.equal(I.guessWord(s, "a", "x"), null);
+  const right = I.judge(I.guessWord(s, "d", " Elephants "), answer);
+  assert.equal(right.winner, "imposter");
+  const wrong = I.judge(I.guessWord(s, "d", "hippo"), answer);
+  assert.equal(wrong.winner, "crew");
+  assert.equal(I.default.status(wrong), "over");
+});
+
+test("imposter: three rounds then a vote, and two-word names stay whole", () => {
+  let s = { ...I.deal([{ id: "a" }, { id: "b" }, { id: "c" }]).state, order: ["a", "b", "c"], phase: "clues" };
+  for (let r = 0; r < 3; r++) {
+    for (const p of s.order) s = I.giveClue(s, p, "hm");
+    if (s.phase === "decide") s = I.decide(s, true);
+  }
+  assert.equal(s.phase, "vote");
+  assert.ok(I.CATEGORIES.tamil[1].includes("curd rice"));
+  const words = new Set();
+  for (let i = 0; i < 400; i++) words.add(I.deal([{ id: "a" }, { id: "b" }, { id: "c" }], { category: "vehicles" }).answer.word);
+  assert.ok(words.has("hot air balloon") && words.has("truck") && !words.has("air"));
+  assert.equal(I.tally({ a: "b", c: "b", b: "a" }).accused, "b");
 });

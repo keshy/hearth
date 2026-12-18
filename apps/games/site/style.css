@@ -246,6 +246,38 @@ body.my-turn .room-head { box-shadow: 0 3px 0 var(--pop); }
 .pick.red { background: var(--red); } .pick.blue { background: var(--blue); } .pick.green { background: var(--green); }
 .pick.neutral { background: #d4b483; } .pick.assassin { background: #111; }
 
+/* Imposter */
+.tile.t-imposter { background: linear-gradient(135deg, #7b2cbf, #ff006e); }
+.settings { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.settings label { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.settings select { font-family: var(--fun); min-height: 38px; }
+.imposter { max-width: 620px; margin: 0 auto; display: grid; gap: 12px; }
+.im-banner { text-align: center; padding: 10px 14px; border-radius: 12px; font-weight: 600; margin: 0; background: color-mix(in srgb, #7b2cbf 16%, var(--card)); }
+.im-card { display: grid; gap: 10px; justify-items: center; padding: 16px; border-radius: 18px; background: var(--card); border: 2px dashed color-mix(in srgb, #7b2cbf 45%, transparent); }
+.im-peek { font-size: 1.05rem; min-height: 46px; padding: 0 18px; border-radius: 99px; background: var(--bg-2); color: inherit; border: 0; }
+.im-face { display: grid; gap: 4px; justify-items: center; text-align: center; }
+.im-face[hidden] { display: none; }
+.im-face strong { font-size: 2rem; text-transform: capitalize; color: var(--accent); }
+.im-card.imp .im-face strong { color: #ff006e; font-size: 1.6rem; text-transform: none; }
+.im-face p { margin: 0; color: var(--muted); max-width: 30em; }
+.im-big { font-size: 3rem; line-height: 1; }
+.im-small { color: var(--muted); }
+.im-form { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.im-form input { font-size: 1.1rem; min-height: 46px; width: 14em; font-family: var(--fun); }
+.im-vote { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.im-player { min-height: 64px; font-size: 1.1rem; border-radius: 14px; background: var(--card); color: inherit; border: 2px solid var(--line); }
+.im-player.on { border-color: #ff006e; background: color-mix(in srgb, #ff006e 14%, var(--card)); }
+.im-reveal { text-align: center; padding: 18px; border-radius: 18px; background: color-mix(in srgb, var(--green) 18%, var(--card)); }
+.im-reveal.imposter { background: color-mix(in srgb, #ff006e 18%, var(--card)); }
+.im-reveal p { margin: 0; }
+.im-reveal strong { display: block; font-size: 2.2rem; text-transform: capitalize; margin: 4px 0 8px; }
+.im-cat { text-align: center; margin: 0; color: var(--muted); }
+.im-clues h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.im-clues ol { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; }
+.im-clues li.imp .im-clue { color: #ff006e; }
+.im-who { font-weight: 600; margin-right: 8px; }
+.im-log ul { margin: 6px 0 0; }
+
 @media (max-width: 560px) {
   .cn-grid { gap: 4px; }
   .cn-card { aspect-ratio: 1.2; }

@@ -6,11 +6,20 @@ import battleship from "./js/games/battleship.js";
 import tictactoe from "./js/games/tictactoe.js";
 import snakes from "./js/games/snakes.js";
 import ludo from "./js/games/ludo.js";
+import imposter from "./js/games/imposter.js";
 
-const GAMES = [chess, codenames, battleship, tictactoe, snakes, ludo];
+const GAMES = [chess, codenames, imposter, battleship, tictactoe, snakes, ludo];
 const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 const AVATARS = ["🦁", "🐯", "🐼", "🦊", "🐸", "🐵", "🦄", "🐙", "🐢", "🦖", "🐝", "🦉", "🐬", "🐧", "🐨", "🚀", "⚡", "🌟"];
 const BOTS = ["🤖 Robo", "🤖 Chip", "🤖 Bolt", "🤖 Pixel", "🤖 Gizmo"];
+
+// The host's choices for games with settings, remembered on this device.
+const settings = {
+  get(g) {
+    try { return JSON.parse(localStorage.getItem(`games.settings.${g.id}`)) || {}; } catch { return {}; }
+  },
+  set(g, k, v) { localStorage.setItem(`games.settings.${g.id}`, JSON.stringify({ ...settings.get(g), [k]: v })); },
+};
 
 const app = document.getElementById("app");
 let cleanup = [];
@@ -190,6 +199,9 @@ function roomView(id) {
           onclick: () => api.join(room.id, BOTS.find((b) => !room.players.some((p) => p.name === b)) || "🤖 Robo").then(apply, (e) => toast(e.message, true)),
         }, "🤖 Add computer player"),
         host && el("button", { type: "button", class: "primary big", disabled: !ready || !humans, onclick: start }, ready ? "Start game!" : `Need ${game.min > n ? game.min - n + " more" : "fewer players"}`)),
+      host && game.settings && el("div", { class: "settings" }, game.settings.map((opt) => el("label", {}, `${opt.label} `,
+        el("select", { onchange: (e) => settings.set(game, opt.id, e.target.value) },
+          opt.choices.map(([v, label]) => el("option", { value: v, selected: settings.get(game)[opt.id] === v }, label)))))),
       !host && seated() && el("p", { class: "muted" }, "Waiting for the host to start…"),
       seated() && el("button", {
         type: "button", class: "ghost small",
@@ -200,7 +212,7 @@ function roomView(id) {
 
   async function start() {
     const list = game.id === "codenames" ? room.players : shuffle(room.players);
-    const { state, private: priv } = game.start(list);
+    const { state, private: priv } = game.start(list, settings.get(game), room.host);
     try {
       apply(await api.put(room.id, room.version, { state, private: priv || {}, status: game.status(state) }));
     } catch (e) {
