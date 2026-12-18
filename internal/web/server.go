@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /_api/image/jobs", s.imageJobs)
 	api.HandleFunc("POST /_api/image/jobs", s.imagePaint)
 	api.HandleFunc("GET /_api/image/files/{key}", s.imageFile)
+	api.HandleFunc("PUT /_api/image/files/{key}", s.imageUpload)
 	api.HandleFunc("DELETE /_api/image/files/{key}", s.imageDelete)
 	api.HandleFunc("GET /_api/rooms", s.roomList)
 	api.HandleFunc("POST /_api/rooms", s.roomCreate)

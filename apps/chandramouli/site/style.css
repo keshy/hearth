@@ -80,7 +80,27 @@ button { font-family: var(--fun); cursor: pointer; }
 .thinking i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes dot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-5px); } }
 
+.shared { display: block; max-width: min(320px, 70vw); max-height: 320px; border-radius: 14px; margin: 2px 0 8px; cursor: zoom-in; }
+.art { display: block; width: min(520px, 100%); margin: 10px 0 4px; padding: 0; border: 0; background: none; border-radius: 16px; overflow: hidden; cursor: zoom-in; }
+.art img { display: block; width: 100%; height: auto; object-fit: cover; background: var(--bg-2); }
+.art.painting { display: grid; place-items: center; cursor: default; color: var(--moon); font-size: 1.15rem;
+  background: linear-gradient(110deg, var(--moon-soft) 30%, color-mix(in srgb, var(--sun) 35%, transparent) 50%, var(--moon-soft) 70%); background-size: 250% 100%; animation: shimmer 1.8s linear infinite; }
+@keyframes shimmer { to { background-position: -150% 0; } }
+.art-note { color: var(--muted); font-size: 1rem; }
+.sources { font-size: 0.85rem; color: var(--muted); margin-top: 8px !important; }
+.sources a { color: inherit; }
+.viewer { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96dvh; }
+.viewer::backdrop { background: rgb(0 0 0 / 0.85); }
+.viewer img { display: block; max-width: 96vw; max-height: 92dvh; border-radius: 14px; }
+
 /* ---------- composer ---------- */
+.tray { display: flex; align-items: center; gap: 12px; padding: 8px clamp(12px, 4vw, 48px); border-top: 1px solid var(--line); background: var(--bg-2); }
+.tray[hidden] { display: none; }
+.tray img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; }
+.tray span { flex: 1; color: var(--muted); }
+.attach { flex: none; width: 54px; height: 54px; border-radius: 50%; background: var(--bg-2); display: grid; place-items: center; font-size: 1.5rem; cursor: pointer; }
+.attach input { display: none; }
+.attach.disabled { opacity: 0.4; pointer-events: none; }
 .composer { display: flex; gap: 10px; align-items: flex-end; padding: 10px clamp(12px, 4vw, 48px) max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
 .composer textarea { flex: 1; resize: none; font: 1.2rem/1.4 var(--fun); padding: 13px 16px; border-radius: 24px; border: 2px solid var(--line); background: var(--card); color: var(--fg); max-height: 160px; min-height: 54px; }
 .composer textarea:focus { outline: none; border-color: var(--moon); }
@@ -92,10 +112,9 @@ button { font-family: var(--fun); cursor: pointer; }
 .mic[hidden] { display: none; }
 .mic-icon { font-size: 1.8rem; line-height: 1; }
 .mic-label { font-size: 0.8rem; }
-.mic.listening { background: var(--live); color: #fff; animation: pulse 1.2s infinite; }
+.mic.listening { background: var(--live); color: #fff; box-shadow: 0 0 0 calc(4px + var(--level, 0) * 22px) color-mix(in srgb, var(--live) 35%, transparent); transition: box-shadow 0.1s; }
 .mic.speaking { background: linear-gradient(135deg, var(--moon), var(--moon-2)); color: #fff; }
 .mic:disabled { opacity: 0.55; cursor: wait; }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 60%, transparent); } 100% { box-shadow: 0 0 0 22px transparent; } }
 
 /* ---------- settings ---------- */
 .settings { border: 0; border-radius: 22px; padding: 0; width: min(420px, calc(100vw - 24px)); background: var(--card); color: var(--fg); box-shadow: var(--shadow-2); }
@@ -122,4 +141,11 @@ button { font-family: var(--fun); cursor: pointer; }
   .brand span { font-size: 1.15rem; }
   .bubble { font-size: 1.12rem; }
   .chips.follow { padding-left: 0; }
+  .composer { gap: 8px; }
+  .attach, .send { width: 46px; height: 46px; }
+  .composer textarea { padding: 12px 14px; }
+}
+@media (max-width: 480px) {
+  .brand span { display: none; }
+  .mic { width: 66px; height: 66px; }
 }

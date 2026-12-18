@@ -33,6 +33,14 @@ func (f *fakeModel) Complete(_ context.Context, system, prompt string, opt build
 	f.opts = append(f.opts, opt)
 	return `{"ok":true}`, nil
 }
+func (f *fakeModel) Ask(ctx context.Context, system, prompt string, opt builder.Options) (builder.Reply, error) {
+	text, _ := f.Complete(ctx, system, prompt, opt)
+	r := builder.Reply{Text: text}
+	if opt.Search {
+		r.Sources = []builder.Source{{Title: "example.org", URL: "https://example.org/moon"}}
+	}
+	return r, nil
+}
 func (f *fakeModel) Speak(_ context.Context, text, voice, style string) ([]byte, error) {
 	f.said = append(f.said, voice+"|"+style+"|"+text)
 	return []byte("RIFFfake"), nil
@@ -163,6 +171,37 @@ func TestSpeech(t *testing.T) {
 	} {
 		if w := say(s, "tutor", body); w.Code != want {
 			t.Fatalf("%.40s: got %d, want %d", body, w.Code, want)
+		}
+	}
+}
+
+func TestLLMMediaAndSearch(t *testing.T) {
+	s, model := llmServer(t)
+	body := `{"system":"s","prompt":"what is this?","search":true,"media":[` +
+		`{"mime":"image/jpeg","data":"/9j/4AAQ"},{"mime":"audio/wav; codecs=1","data":"UklGRg=="}]}`
+	w := ask(s, "tutor", body, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("media: %d %s", w.Code, w.Body)
+	}
+	opt := model.opts[len(model.opts)-1]
+	if !opt.Search || len(opt.Media) != 2 || opt.Media[1].MIME != "audio/wav" || string(opt.Media[1].Data) != "RIFF" {
+		t.Fatalf("options %+v", opt)
+	}
+	var got struct {
+		Text    string
+		Sources []builder.Source
+	}
+	json.Unmarshal(w.Body.Bytes(), &got)
+	if got.Text != `{"ok":true}` || len(got.Sources) != 1 || got.Sources[0].URL != "https://example.org/moon" {
+		t.Fatalf("reply %s", w.Body)
+	}
+	for _, bad := range []string{
+		`{"prompt":"x","media":[{"mime":"application/pdf","data":"AAAA"}]}`,
+		`{"prompt":"x","media":[{"mime":"image/png","data":""}]}`,
+		`{"prompt":"x","media":[{"mime":"image/png","data":"not base64!"}]}`,
+	} {
+		if w := ask(s, "tutor", bad, nil); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", bad, w.Code)
 		}
 	}
 }

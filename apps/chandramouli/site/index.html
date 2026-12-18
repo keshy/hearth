@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Chandramouli</title>
-  <meta name="description" content="Adi's AI friend and tutor: ask anything, by typing or talking.">
+  <meta name="description" content="Adi's AI friend and tutor: ask anything by typing, talking or showing a picture, and he can draw too.">
   <meta name="theme-color" content="#4c3fd1">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <script src="/_hearth/hearth.js"></script>
@@ -43,12 +43,14 @@
 
       <main class="chat" id="chat" aria-live="polite"></main>
 
+      <div class="tray" id="tray" hidden></div>
       <form class="composer" id="composer">
         <button type="button" class="mic" id="mic" aria-label="Talk">
           <span class="mic-icon" aria-hidden="true">🎤</span>
           <span class="mic-label">Talk</span>
         </button>
-        <textarea id="input" rows="1" maxlength="1500" placeholder="Ask me anything…" aria-label="Your message"></textarea>
+        <label class="attach" id="attach" title="Show me a picture" aria-label="Show me a picture">📷<input type="file" id="photo-input" accept="image/*"></label>
+        <textarea id="input" rows="1" maxlength="1500" placeholder="Ask anything…" aria-label="Your message"></textarea>
         <button type="submit" class="send" id="send" aria-label="Send">➤</button>
       </form>
     </div>
@@ -67,18 +69,12 @@
       <label id="s-voice-row">Gemini voice <select id="s-voice"></select></label>
       <label id="s-device-row">Device voice <select id="s-device"></select></label>
       <button type="button" class="ghost" id="s-try">▶ Try the voice</button>
-      <label>Listen for
-        <select id="s-lang">
-          <option value="en-US">English (US)</option>
-          <option value="en-IN">English (India)</option>
-          <option value="en-GB">English (UK)</option>
-          <option value="ta-IN">தமிழ் Tamil</option>
-        </select>
-      </label>
-      <p class="note">Chats are saved on the home server, so they show up on every device at home.</p>
+      <p class="note">Chats, photos and drawings are saved on the home server, so they show up on every device at home. Chandramouli can draw 20 pictures a day.</p>
       <button class="primary" value="close">Done</button>
     </form>
   </dialog>
+
+  <dialog id="viewer" class="viewer" aria-label="Picture"><img id="viewer-img" alt=""></dialog>
 
   <script type="module" src="app.js"></script>
 </body>

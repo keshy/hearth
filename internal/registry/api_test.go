@@ -186,3 +186,19 @@ func TestLLMRateAndSpeech(t *testing.T) {
 		}
 	}
 }
+
+func TestImagePerDay(t *testing.T) {
+	a, err := loadManifest(t, "title: X\nkind: static\ncapabilities: [image]\nimage_per_day: 20\n")
+	if err != nil || a.ImagePerDay != 20 {
+		t.Fatalf("got %+v, %v", a, err)
+	}
+	for name, y := range map[string]string{
+		"no image": "title: X\nkind: static\ncapabilities: [llm]\nimage_per_day: 20\n",
+		"too high": "title: X\nkind: static\ncapabilities: [image]\nimage_per_day: 101\n",
+		"negative": "title: X\nkind: static\ncapabilities: [image]\nimage_per_day: -1\n",
+	} {
+		if _, err := loadManifest(t, y); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}

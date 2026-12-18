@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { chunks, parse, prompt, system } from "../site/js/tutor.js";
+import { chunks, parse, prompt, sources, system } from "../site/js/tutor.js";
 import { cleanIndex, upsertIndex } from "../site/js/threads.js";
-import { speakable } from "../site/js/voice.js";
+import { speakable, toBase64, wav } from "../site/js/voice.js";
 
 test("system prompt is about the child and the one rule", () => {
   const s = system({ name: "Adi" });
@@ -48,4 +48,38 @@ test("chats index is cleaned, sorted and updated in place", () => {
   assert.deepEqual(list.map((t) => t.id), ["a", "b"]);
   const next = upsertIndex(list, { id: "b", title: "Bees and honey", emoji: "🐝", updated: 9 });
   assert.deepEqual(next.map((t) => [t.id, t.title]), [["b", "Bees and honey"], ["a", "Apes"]]);
+});
+
+test("turns with a recording or picture say so, and history remembers pictures", () => {
+  const p = prompt([{ role: "kid", text: "look!", saw: "A crayon drawing of a cat." }, { role: "mouli", text: "Here it is!", drew: "a cat in space" }],
+    { text: "", audio: true, photo: true });
+  assert.match(p, /Adi: look! \[showed a picture: A crayon drawing of a cat\.\]/);
+  assert.match(p, /Chandramouli: Here it is! \[drew a picture: a cat in space\]/);
+  assert.match(p, /said something out loud \(the attached recording\)\.\nAdi shows you a picture \(attached\)\.$/);
+  const s = system({ name: "Adi" });
+  assert.match(s, /"heard"/);
+  assert.match(s, /use_photo/);
+  assert.match(s, /search Google/);
+});
+
+test("replies with search are found inside text, and pictures are checked", () => {
+  const r = parse('Sure!\n```json\n{"heard":"draw a whale","reply":"Here comes a whale!","picture":{"prompt":"a happy blue whale","aspect":"2:1","use_photo":"yes"}}\n```');
+  assert.equal(r.heard, "draw a whale");
+  assert.deepEqual(r.picture, { prompt: "a happy blue whale", aspect: "4:3", usePhoto: false });
+  assert.equal(parse('{"reply":"hi","picture":{"prompt":""}}').picture, null);
+  assert.equal(parse('{"reply":"hi","picture":null}').picture, null);
+  assert.deepEqual(sources([{ title: "nasa.gov", url: "https://vertexaisearch.cloud.google.com/x" }, { title: "nasa.gov", url: "https://b" }, { url: "javascript:alert(1)" }, { url: "https://kids.example.org/a" }]),
+    [{ title: "nasa.gov", url: "https://vertexaisearch.cloud.google.com/x" }, { title: "kids.example.org", url: "https://kids.example.org/a" }]);
+});
+
+test("recordings become 16 kHz mono WAV", () => {
+  const w = wav([new Float32Array(24000).fill(0.5), new Float32Array(24000).fill(-0.5)], 48000);
+  const v = new DataView(w.buffer);
+  assert.equal(new TextDecoder().decode(w.slice(0, 4)), "RIFF");
+  assert.equal(v.getUint32(24, true), 16000);
+  assert.equal(v.getUint16(22, true), 1);
+  assert.equal(v.getUint32(40, true), 16000 * 2);
+  assert.equal(v.getInt16(44, true), 16383);
+  assert.equal(v.getInt16(w.length - 2, true), -16384);
+  assert.equal(toBase64(new TextEncoder().encode("RIFF")), "UklGRg==");
 });

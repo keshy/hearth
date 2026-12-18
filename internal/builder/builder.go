@@ -111,6 +111,22 @@ func (b *Builder) CompleteWith(ctx context.Context, system, prompt string, opt O
 	return c.Complete(ctx, system, prompt, opt)
 }
 
+// Ask is CompleteWith that also passes media and search and returns sources.
+func (b *Builder) Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error) {
+	g, err := b.generator(ctx)
+	if err != nil {
+		return Reply{}, err
+	}
+	if a, ok := g.(Asker); ok {
+		return a.Ask(ctx, system, prompt, opt)
+	}
+	if len(opt.Media) > 0 || opt.Search {
+		return Reply{}, errors.New("the configured model client can't take pictures, audio or search")
+	}
+	text, err := b.CompleteWith(ctx, system, prompt, opt)
+	return Reply{Text: text}, err
+}
+
 // ModelFor names the model a completion with these options uses.
 func (b *Builder) ModelFor(opt Options) string {
 	if opt.Fast && b.cfg.FastModel != "" {

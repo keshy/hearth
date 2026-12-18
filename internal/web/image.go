@@ -26,7 +26,8 @@ import (
 
 // Apps with the image capability have pictures painted by the house's image
 // model. Painting costs money, so asking for pictures needs the admin
-// password; looking at them doesn't. Jobs run on the server, so a picture
+// password, unless the app's manifest sets image_per_day: then anyone using
+// the app may paint that many a day. Looking at pictures is always open. Jobs run on the server, so a picture
 // finishes even if the page that asked for it is closed.
 const (
 	imageWorkers     = 2
@@ -36,6 +37,9 @@ const (
 	imageMaxRefs     = 6
 	imageTimeout     = 3 * time.Minute
 	imageJPEGQuality = 88
+	imageMaxUpload   = 8 << 20
+	// Uploads (a photo to talk about or draw from) are cheap but still capped.
+	imageUploadsPerPaint = 5
 )
 
 var (
@@ -76,14 +80,14 @@ func (q *imageQueue) init() {
 	})
 }
 
-// take reserves n paintings from app's daily allowance.
-func (q *imageQueue) take(app string, n int) bool {
+// take reserves n from a daily allowance of limit.
+func (q *imageQueue) take(app string, n, limit int) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if d := time.Now().Format("2006-01-02"); d != q.day {
 		q.day, q.used = d, map[string]int{}
 	}
-	if q.used[app]+n > imagePerDay {
+	if q.used[app]+n > limit {
 		return false
 	}
 	q.used[app] += n
@@ -108,6 +112,15 @@ func (s *Server) imageApp(w http.ResponseWriter, r *http.Request) (registry.App,
 		return a, false
 	}
 	return a, true
+}
+
+// mayPaint says whether this request may paint, upload or delete pictures,
+// and the app's daily allowance.
+func (s *Server) mayPaint(a registry.App, r *http.Request) (bool, int) {
+	if a.ImagePerDay > 0 {
+		return true, a.ImagePerDay
+	}
+	return s.isEditor(r), imagePerDay
 }
 
 // isEditor checks the admin password, sent by apps as basic auth (user admin).
@@ -171,7 +184,8 @@ func (s *Server) imagePaint(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.isEditor(r) {
+	allowed, limit := s.mayPaint(a, r)
+	if !allowed {
 		writeErr(w, http.StatusUnauthorized, "painting pictures needs the admin password")
 		return
 	}
@@ -197,8 +211,8 @@ func (s *Server) imagePaint(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.images.init()
-	if !s.images.take(a.Name, len(req.Jobs)) {
-		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("this app has painted its %d pictures for today", imagePerDay))
+	if !s.images.take(a.Name, len(req.Jobs), limit) {
+		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("this app has painted its %d pictures for today", limit))
 		return
 	}
 	out := map[string]imageState{}
@@ -336,7 +350,7 @@ func rateLimited(err error) bool {
 func toJPEG(b []byte) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(b))
 	if err != nil {
-		return nil, fmt.Errorf("the model sent a picture we can't read: %w", err)
+		return nil, fmt.Errorf("can't read that picture: %w", err)
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: imageJPEGQuality}); err != nil {
@@ -369,11 +383,11 @@ func (s *Server) imageDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.isEditor(r) {
+	if ok, _ := s.mayPaint(a, r); !ok {
 		writeErr(w, http.StatusUnauthorized, "deleting pictures needs the admin password")
 		return
 	}
-	key := r.PathValue("key")
+	key := strings.TrimSuffix(r.PathValue("key"), ".jpg")
 	if !imageKeyRE.MatchString(key) {
 		writeErr(w, http.StatusBadRequest, "bad key")
 		return
@@ -383,4 +397,51 @@ func (s *Server) imageDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// imageUpload stores a picture the app was given (a photo, a child's
+// drawing) as a JPEG, so it can be shown later and used as a reference.
+func (s *Server) imageUpload(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.imageApp(w, r)
+	if !ok {
+		return
+	}
+	allowed, limit := s.mayPaint(a, r)
+	if !allowed {
+		writeErr(w, http.StatusUnauthorized, "adding pictures needs the admin password")
+		return
+	}
+	key := strings.TrimSuffix(r.PathValue("key"), ".jpg")
+	if !imageKeyRE.MatchString(key) {
+		writeErr(w, http.StatusBadRequest, "keys are lowercase letters, digits and dashes")
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, imageMaxUpload+1))
+	if err != nil || len(b) == 0 || len(b) > imageMaxUpload {
+		writeErr(w, http.StatusRequestEntityTooLarge, "send one picture of up to 8 MB")
+		return
+	}
+	data, err := toJPEG(b)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.images.init()
+	if !s.images.take(a.Name+"#upload", 1, limit*imageUploadsPerPaint) {
+		writeErr(w, http.StatusTooManyRequests, "this app has added all its pictures for today")
+		return
+	}
+	if err := os.MkdirAll(s.imageDir(a.Name), 0o755); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tmp := s.imagePath(a.Name, key) + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err == nil {
+		err = os.Rename(tmp, s.imagePath(a.Name, key))
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.imageStatus(a.Name, key))
 }

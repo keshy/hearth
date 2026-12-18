@@ -20,7 +20,17 @@ const (
 	llmWindow    = 10 * time.Minute
 	llmPerWindow = registry.LLMRateDefault
 	llmTimeout   = 180 * time.Second
+	// Pictures and audio sent with a prompt, decoded.
+	llmMaxMedia      = 12 << 20
+	llmMaxMediaParts = 8
 )
+
+// llmMediaTypes are what the model reads: photos and drawings, and recorded speech.
+var llmMediaTypes = map[string]bool{
+	"image/jpeg": true, "image/png": true, "image/webp": true, "image/heic": true,
+	"audio/wav": true, "audio/mpeg": true, "audio/mp3": true, "audio/aac": true,
+	"audio/ogg": true, "audio/flac": true, "audio/webm": true, "audio/mp4": true,
+}
 
 // llmLimiter allows each app a number of calls per sliding window, so a
 // busy page (or a stuck loop) can't run up the model bill.
@@ -60,6 +70,11 @@ type llmRequest struct {
 	MaxTokens   int32    `json:"maxTokens"`
 	Temperature *float32 `json:"temperature"`
 	Fast        bool     `json:"fast"`
+	Media       []struct {
+		MIME string `json:"mime"`
+		Data []byte `json:"data"` // base64 in JSON
+	} `json:"media"`
+	Search bool `json:"search"`
 }
 
 // llmAsk answers one prompt with JSON for apps that declare the llm
@@ -75,7 +90,7 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req llmRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, llmMaxSystem+llmMaxPrompt+1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, llmMaxSystem+llmMaxPrompt+1024+llmMaxMedia*4/3+4096)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "send JSON: {system, prompt}")
 		return
 	}
@@ -97,6 +112,11 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "system instructions are limited to 24 KB")
 		return
 	}
+	media, msg := llmMedia(req)
+	if msg != "" {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
 	if !s.llmLimit.allow(a.Name, a.PromptRate()) {
 		writeErr(w, http.StatusTooManyRequests, "too many prompts; try again in a few minutes")
 		return
@@ -107,12 +127,35 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
-	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast}
-	text, err := s.builder.CompleteWith(ctx, req.System, req.Prompt, opt)
+	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast, Media: media, Search: req.Search}
+	reply, err := s.builder.Ask(ctx, req.System, req.Prompt, opt)
 	if err != nil {
 		s.log.Printf("llm %s: %v", a.Name, err)
 		writeErr(w, http.StatusBadGateway, "the model call failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"text": text, "model": s.builder.ModelFor(opt)})
+	writeJSON(w, http.StatusOK, map[string]any{"text": reply.Text, "sources": reply.Sources, "model": s.builder.ModelFor(opt)})
+}
+
+func llmMedia(req llmRequest) ([]builder.Image, string) {
+	if len(req.Media) > llmMaxMediaParts {
+		return nil, "send at most 8 pictures or clips"
+	}
+	var out []builder.Image
+	total := 0
+	for _, m := range req.Media {
+		mime := strings.ToLower(strings.TrimSpace(strings.SplitN(m.MIME, ";", 2)[0]))
+		if !llmMediaTypes[mime] {
+			return nil, "media are JPEG, PNG, WebP or HEIC pictures, or WAV, MP3, AAC, OGG, FLAC, WebM or MP4 audio"
+		}
+		if len(m.Data) == 0 {
+			return nil, "a media part is empty"
+		}
+		total += len(m.Data)
+		out = append(out, builder.Image{MIME: mime, Data: m.Data})
+	}
+	if total > llmMaxMedia {
+		return nil, "pictures and audio are limited to 12 MB together"
+	}
+	return out, ""
 }

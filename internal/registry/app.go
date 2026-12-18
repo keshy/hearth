@@ -52,6 +52,7 @@ const (
 const (
 	LLMRateDefault = 20
 	LLMRateMax     = 120
+	ImagePerDayMax = 100
 )
 
 type App struct {
@@ -85,6 +86,9 @@ type App struct {
 	// Prompts allowed per 10 minutes for apps with llm (default 20, at most
 	// 120); a chat app needs more than one that asks now and then.
 	LLMRate int `yaml:"llm_per_10_minutes,omitempty" json:"llm_per_10_minutes,omitempty"`
+	// Apps with image that set this may paint (and upload pictures) without
+	// the admin password, up to this many pictures a day (at most 100).
+	ImagePerDay int `yaml:"image_per_day,omitempty" json:"image_per_day,omitempty"`
 
 	// Optional: how the API gateway describes, narrows or adds to what keys
 	// granted this app can read. See API.
@@ -260,6 +264,9 @@ func (a *App) Clean() error {
 	}
 	if a.LLMRate != 0 && (!a.Has(CapLLM) || a.LLMRate < 1 || a.LLMRate > LLMRateMax) {
 		return fmt.Errorf("llm_per_10_minutes needs the llm capability and is 1 to %d", LLMRateMax)
+	}
+	if a.ImagePerDay != 0 && (!a.Has(CapImage) || a.ImagePerDay < 1 || a.ImagePerDay > ImagePerDayMax) {
+		return fmt.Errorf("image_per_day needs the image capability and is 1 to %d", ImagePerDayMax)
 	}
 	if a.Icon != "" && !validIcon(a.Icon) {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")

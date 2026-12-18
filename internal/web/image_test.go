@@ -57,6 +57,7 @@ func imageServer(t *testing.T) (*Server, *fakePainter) {
 	state := deploy.State{Apps: map[string]deploy.AppState{
 		"story":     {App: registry.App{Name: "story", Kind: registry.KindLink, Capabilities: []string{registry.CapImage}}},
 		"groceries": {App: registry.App{Name: "groceries", Kind: registry.KindLink}},
+		"tutor":     {App: registry.App{Name: "tutor", Kind: registry.KindLink, Capabilities: []string{registry.CapImage}, ImagePerDay: 2}},
 	}}
 	b, _ := json.Marshal(state)
 	if err := os.WriteFile(cfg.StatePath(), b, 0o644); err != nil {
@@ -186,8 +187,46 @@ func TestImageRejects(t *testing.T) {
 		}
 	}
 	s.images.init()
-	s.images.take("story", imagePerDay)
+	s.images.take("story", imagePerDay, imagePerDay)
 	if w := imageReq(s, "POST", "story", "/_api/image/jobs", `{"jobs":[{"key":"a","prompt":"p"}]}`, "secret-pw"); w.Code != http.StatusTooManyRequests {
 		t.Errorf("over the daily cap: got %d", w.Code)
+	}
+}
+
+func TestImageWithoutPasswordIsCapped(t *testing.T) {
+	s, p := imageServer(t)
+	var photo bytes.Buffer
+	png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8)))
+	if w := imageReq(s, "PUT", "story", "/_api/image/files/photo-1.jpg", photo.String(), ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("upload without password on a password app: %d", w.Code)
+	}
+	if w := imageReq(s, "PUT", "tutor", "/_api/image/files/photo-1.jpg", "not a picture", ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad upload: %d", w.Code)
+	}
+	if w := imageReq(s, "PUT", "tutor", "/_api/image/files/photo-1.jpg", photo.String(), ""); w.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	if w := imageReq(s, "GET", "tutor", "/_api/image/files/photo-1.jpg", "", ""); w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("uploaded file: %d %v", w.Code, w.Header())
+	}
+
+	job := `{"jobs":[{"key":"pic-1","prompt":"Adi as an astronaut","refs":["photo-1"]}]}`
+	if w := imageReq(s, "POST", "tutor", "/_api/image/jobs", job, ""); w.Code != http.StatusAccepted {
+		t.Fatalf("paint without password: %d %s", w.Code, w.Body)
+	}
+	for end := time.Now().Add(3 * time.Second); s.imageStatus("tutor", "pic-1").State != "done"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("pic-1: %+v", s.imageStatus("tutor", "pic-1"))
+		}
+	}
+	if p.refs[0] != 1 {
+		t.Fatalf("refs %v", p.refs)
+	}
+	two := `{"jobs":[{"key":"pic-2","prompt":"a"},{"key":"pic-3","prompt":"b"}]}`
+	if w := imageReq(s, "POST", "tutor", "/_api/image/jobs", two, ""); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "2 pictures") {
+		t.Fatalf("over the cap: %d %s", w.Code, w.Body)
+	}
+	if w := imageReq(s, "DELETE", "tutor", "/_api/image/files/pic-1.jpg", "", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", w.Code)
 	}
 }

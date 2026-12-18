@@ -28,6 +28,27 @@ type Options struct {
 	Temperature *float32
 	// Fast picks the quicker model with as little thinking as it allows.
 	Fast bool
+	// Media are pictures or audio sent along with the prompt.
+	Media []Image
+	// Search lets the model look things up with Google Search. The reply is
+	// then plain text the app asked to be JSON, not enforced JSON.
+	Search bool
+}
+
+// Reply is a completion with the web pages a search drew on.
+type Reply struct {
+	Text    string   `json:"text"`
+	Sources []Source `json:"sources,omitempty"`
+}
+
+type Source struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// Asker is a Completer that also takes media and search and reports sources.
+type Asker interface {
+	Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error)
 }
 
 // Speaker reads text aloud and returns WAV audio.
@@ -40,7 +61,7 @@ type Completer interface {
 	Complete(ctx context.Context, system, prompt string, opt Options) (string, error)
 }
 
-// Image is a picture passed to or returned by a model.
+// Image is a picture (or audio clip) passed to or returned by a model.
 type Image struct {
 	Data []byte
 	MIME string
@@ -120,6 +141,13 @@ var outputSchema = &genai.Schema{
 
 // Complete answers one prompt with JSON, for apps with the llm capability.
 func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Options) (string, error) {
+	r, err := g.Ask(ctx, system, prompt, opt)
+	return r.Text, err
+}
+
+const maxSources = 6
+
+func (g *gemini) Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error) {
 	if opt.MaxTokens <= 0 {
 		opt.MaxTokens = 8192
 	}
@@ -129,9 +157,13 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 	model := g.model
 	conf := &genai.GenerateContentConfig{
 		SystemInstruction: genai.NewContentFromText(system, genai.RoleUser),
-		ResponseMIMEType:  "application/json",
 		Temperature:       opt.Temperature,
 		MaxOutputTokens:   opt.MaxTokens,
+	}
+	if opt.Search {
+		conf.Tools = []*genai.Tool{{GoogleSearch: &genai.GoogleSearch{}}}
+	} else {
+		conf.ResponseMIMEType = "application/json"
 	}
 	if opt.Fast {
 		if g.fast != "" {
@@ -139,20 +171,44 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 		}
 		conf.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelMinimal}
 	}
-	resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), conf)
+	parts := make([]*genai.Part, 0, len(opt.Media)+1)
+	for _, m := range opt.Media {
+		parts = append(parts, genai.NewPartFromBytes(m.Data, m.MIME))
+	}
+	parts = append(parts, genai.NewPartFromText(prompt))
+	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
+	resp, err := g.client.Models.GenerateContent(ctx, model, contents, conf)
 	if err != nil && conf.ThinkingConfig != nil && badRequest(err) {
 		// Not every model takes a thinking level; ask again without one.
 		conf.ThinkingConfig = nil
-		resp, err = g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), conf)
+		resp, err = g.client.Models.GenerateContent(ctx, model, contents, conf)
 	}
 	if err != nil {
-		return "", err
+		return Reply{}, err
 	}
 	text := resp.Text()
 	if text == "" {
-		return "", errors.New("the model returned an empty response")
+		return Reply{}, errors.New("the model returned an empty response")
 	}
-	return text, nil
+	return Reply{Text: text, Sources: sources(resp)}, nil
+}
+
+func sources(resp *genai.GenerateContentResponse) []Source {
+	var out []Source
+	seen := map[string]bool{}
+	for _, c := range resp.Candidates {
+		if c.GroundingMetadata == nil {
+			continue
+		}
+		for _, ch := range c.GroundingMetadata.GroundingChunks {
+			if ch.Web == nil || ch.Web.URI == "" || seen[ch.Web.URI] || len(out) == maxSources {
+				continue
+			}
+			seen[ch.Web.URI] = true
+			out = append(out, Source{Title: ch.Web.Title, URL: ch.Web.URI})
+		}
+	}
+	return out
 }
 
 func badRequest(err error) bool {

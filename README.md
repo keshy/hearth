@@ -142,6 +142,23 @@ default 0.3) go in the same body. `fast: true` asks for a quick answer: the
 `fast_model` from `config.json` (or `gemini_model` if that's unset) with as
 little thinking as the model allows, which suits chat.
 
+The model can also hear, see and look things up:
+
+```js
+body: JSON.stringify({
+  system, prompt,
+  media: [{ mime: "image/jpeg", data: base64Photo }, { mime: "audio/wav", data: base64Clip }],
+  search: true,
+});
+const { text, sources } = await res.json(); // sources: [{title, url}] when it searched
+```
+
+`media` holds up to 8 pictures (JPEG, PNG, WebP, HEIC) or audio clips (WAV,
+MP3, AAC, OGG, FLAC, WebM, MP4), 12 MB together, sent with the prompt.
+`search: true` lets Gemini use Google Search when it helps. With search on
+the reply isn't forced to be JSON, so ask for JSON in the system prompt and
+parse leniently (strip code fences); `apps/chandramouli` does both.
+
 It uses the same Vertex AI setup as the App Builder (below). Limits: prompt
 32 KB, system prompt 24 KB, 180 s timeout, and 20 calls per 10 minutes per app
 unless its `app.yaml` sets `llm_per_10_minutes` (up to 120) for a chattier app.
@@ -175,7 +192,9 @@ voice if the call fails.
 An app with `capabilities: [image]` can have pictures painted by Gemini's
 image models on Vertex AI (the same setup as the builder). Painting costs
 money, so starting it needs the admin password, sent as basic auth (user
-`admin`); anyone can look at the results. Jobs run on the server, so a picture
+`admin`); anyone can look at the results. An app whose `app.yaml` sets
+`image_per_day` (up to 100) needs no password: anyone using it may paint that
+many pictures a day, and add or delete pictures (`apps/chandramouli` sets 20). Jobs run on the server, so a picture
 finishes even if the page that asked for it closes.
 
 ```js
@@ -188,10 +207,12 @@ await fetch("/_api/image/jobs", {                           // up to 40 at a tim
 });
 await fetch("/_api/image/jobs?keys=hero-sheet,scene-1");    // {images: {key: {state, version, error}}}
 // <img src="/_api/image/files/scene-1.jpg?v=VERSION">      // DELETE the same URL (with auth) to remove
+await fetch("/_api/image/files/photo-1.jpg", { method: "PUT", headers: auth, body: jpegBlob }); // add a picture
 ```
 
 `refs` are earlier pictures passed to the model as references (up to 6), which
-keeps characters looking the same from picture to picture. `high` uses
+keeps characters looking the same from picture to picture; a picture added
+with PUT (a photo, a child's drawing, up to 8 MB) can be a reference too. `high` uses
 `image_model_high` (default `gemini-3-pro-image`, about 13 cents a picture)
 instead of `image_model` (default `gemini-3.1-flash-image`, about 4 cents);
 both are settings in `config.json`. Pictures are stored as JPEG in
@@ -377,8 +398,8 @@ Limits: 60 requests a minute per key. An address that sends 10 bad keys in
 | `naal` | Today in a Tamil home: panchangam computed in the browser, festivals, weekday prayers and music, played in the page or on a speaker or TV at home (Hearth Connect). |
 | `astroscience` | Learn Tamil astrology with a live chart. Opens on a step-by-step reading (each takeaway with its evidence and a link to the rule behind it), life areas ranked by support, the current dasha period, and an optional Gemini retelling. Once a chart is entered or a profile opened, a chat button at the bottom right opens the jothidar, an AI Vedic astrologer that gets the whole chart (placements, houses, yogas, dasha and bhukti dates, today's transits, the reading) and answers questions with the reasoning shown, including traditional pariharams (remedies) for the grahas and periods that need them, with honest caveats; conversations stay on the device, per chart. Then the mechanics (grahas, houses, aspects, yogas), a cheat sheet and a reverse search ("find a moment"). Up to 20 saved birth profiles live in the app's data on the server (`<data>/appdata/astroscience/profiles.json`), never in this repository; famous example charts (Rama, Krishna, Modi, Vivekananda) ship with the app. |
 | `storyboard` | Graphic novels from a gist: Gemini writes the story bible, each chapter as comic pages, and a screenplay; the image model paints character sheets, a cover and every panel, with the sheets as references so characters stay consistent. Read it as a comic, a screenplay or a production shot list. Writing and painting happen in the Studio, which needs the admin password. Stories live in the app's data on the server, not in this repository. |
-| `games` | Game Room: Chess, Codenames, Imposter, Battleship, Tic-Tac-Toe, Snakes & Ladders and Ludo, played together from everyone's own phone or tablet. Start a game, others see it in the lobby (or type its four-letter code) and join; the host can fill empty seats with computer players. Battleship fleets and the Codenames key stay on their owners' devices, which answer shots and guesses on their own. In Imposter (3–8 players) everyone but one gets the secret word; players give clues, vote, and a caught imposter gets one guess at the word. Each card is its owner's private value, the host picks the category, and the host's device counts the votes. |
-| `chandramouli` | Adi's AI friend and tutor: an open-ended chat tuned for a 6 to 8 year old (the one rule), using the fast model. Type or tap Talk to speak (browser speech recognition); replies can be read aloud in a Gemini voice, and a spoken question gets a spoken answer and listens again for the next one. Chats are threads kept in the app's data on the server, listed by topic, with a new chat as the default screen. |
+| `games` | Game Room: Chess, Codenames, Imposter, Battleship, Tic-Tac-Toe, Snakes & Ladders and Ludo, played together from everyone's own phone or tablet. Start a game, others see it in the lobby (or type its four-letter code) and join; the host can fill empty seats with computer players. Battleship fleets and the Codenames key stay on their owners' devices, which answer shots and guesses on their own. In Imposter (3–8 players) everyone but one gets the secret word; players give clues, vote, and a caught imposter gets one guess at the word. Each card is its owner's private value, the host picks the category, and the host's device counts the votes. Cricket (`site/cricket/`) is a single-player 3D game with its own page, a port of the Unity game in `cricket-game`: a deterministic ball-by-ball simulation (ball physics with swing, seam and spin, every shot and delivery type, umpiring and LBW, AI captains) drawn with three.js (vendored, no build step), broadcast cameras, T20/ODI/Test quick matches, practice nets, franchise league and World Cup tournaments, a squad portal, synthesised crowd and effects, and spoken commentary through the browser's speech engine. Settings, squads and tournaments stay on the device. |
+| `chandramouli` | Adi's AI friend and tutor: an open-ended chat tuned for a 6 to 8 year old (the one rule), using the fast model. Type, or tap Talk and speak: the recording goes to Gemini, which hears it (accents and Tamil too) and answers in one call. Show a photo or drawing with 📷; he looks things up with Google Search (sources shown) and draws pictures when asked or when it helps, including from Adi's own drawing (20 a day, no password). Replies can be read aloud in a Gemini voice, and a spoken question gets a spoken answer and listens again for the next one. Chats are threads kept in the app's data on the server, listed by topic, with a new chat as the default screen. |
 | `builder` | The App Builder: build, change, preview, troubleshoot and roll back apps. |
 | `router` | A link to the router's admin page. |
 

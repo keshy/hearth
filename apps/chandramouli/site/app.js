@@ -1,6 +1,7 @@
 import { ask, STARTERS } from "./js/tutor.js";
 import { newId, store } from "./js/threads.js";
-import { canListen, createSpeaker, GEMINI_VOICES, listen } from "./js/voice.js";
+import { canListen, createSpeaker, GEMINI_VOICES, record } from "./js/voice.js";
+import { finished, forget, paint, pictureKey, pictureURL, shrink, upload } from "./js/pictures.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -18,7 +19,7 @@ const el = (tag, attrs = {}, ...kids) => {
 
 // ---------- settings (this device) ----------
 const SETTINGS = "chandramouli.settings";
-const DEFAULTS = { name: "Adi", speak: true, engine: "gemini", voice: "Puck", deviceVoice: "", lang: "en-US" };
+const DEFAULTS = { name: "Adi", speak: true, engine: "gemini", voice: "Puck", deviceVoice: "" };
 let settings = { ...DEFAULTS };
 try { settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS)) }; } catch { /* first visit */ }
 const saveSettings = () => localStorage.setItem(SETTINGS, JSON.stringify(settings));
@@ -30,10 +31,9 @@ const state = {
   thinking: false,
   listening: false,
   speaking: false,
-  interim: "",
-  error: "",
+  photo: null, // waiting to be sent: {key, url, ready: Promise<{blob, data, mime}>}
 };
-let stopListening = null;
+let recorder = null;
 let talkLoop = false; // talking back and forth: listen again after each spoken reply
 
 const speaker = createSpeaker({
@@ -72,7 +72,12 @@ function when(ms) {
 async function removeThread(t) {
   if (!confirm(`Delete the chat “${t.title}”?`)) return;
   try {
+    const messages = state.thread?.id === t.id ? state.thread.messages : (await store.load(t.id)).messages;
     state.threads = await store.remove(t.id);
+    for (const m of messages) {
+      if (m.photo) forget(m.photo);
+      if (m.picture?.key) forget(m.picture.key);
+    }
     if (state.thread?.id === t.id) location.hash = "#/";
     renderThreads();
   } catch (e) {
@@ -95,24 +100,30 @@ function renderChat() {
     chat.append(el("div", { class: "welcome" },
       el("img", { src: "icon.svg", alt: "", class: "mascot" }),
       el("h1", { text: `Hi ${settings.name}!` }),
-      el("p", { text: canListen ? "I'm Chandramouli. Ask me anything! Type it, or tap Talk and say it." : "I'm Chandramouli. Ask me anything!" }),
-      el("div", { class: "chips" }, picks.map((q) => el("button", { type: "button", class: "chip", onclick: () => send(q) }, q)))));
+      el("p", { text: `I'm Chandramouli. Ask me anything! ${canListen ? "Type it or tap Talk and say it. " : ""}Show me a picture with 📷, or ask me to draw something.` }),
+      el("div", { class: "chips" }, picks.map((q) => el("button", { type: "button", class: "chip", onclick: () => send({ text: q }) }, q)))));
   }
   t.messages.forEach((m, i) => {
     const last = i === t.messages.length - 1;
     if (m.role === "kid") {
-      chat.append(el("div", { class: "msg kid" }, el("div", { class: "bubble" }, paragraphs(m.text))));
+      const src = m.local || (m.photo && pictureURL(m.photo));
+      chat.append(el("div", { class: `msg kid${m.pending ? " live" : ""}` }, el("div", { class: "bubble" },
+        src && el("img", { class: "shared", src, alt: m.saw || "My picture", onclick: () => view(src, m.saw) }),
+        m.text ? paragraphs(m.text) : null)));
       return;
     }
     chat.append(el("div", { class: `msg mouli${m.error ? " error" : ""}` },
       el("img", { src: "icon.svg", alt: "", class: "avatar" }),
       el("div", { class: "bubble" }, paragraphs(m.text),
+        m.picture && artwork(m.picture),
+        m.sources?.length && el("p", { class: "sources" }, "🔎 I looked it up: ",
+          m.sources.flatMap((x, j) => [j ? " · " : "", el("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", text: x.title })])),
         !m.error && el("button", { type: "button", class: "replay", title: "Read it again", "aria-label": "Read it again", onclick: () => { speaker.unlock(); speaker.speak(m.text); } }, "🔊"))));
     if (last && !state.thinking && m.suggestions?.length) {
-      chat.append(el("div", { class: "chips follow" }, m.suggestions.map((q) => el("button", { type: "button", class: "chip", onclick: () => send(q) }, q))));
+      chat.append(el("div", { class: "chips follow" }, m.suggestions.map((q) => el("button", { type: "button", class: "chip", onclick: () => send({ text: q }) }, q))));
     }
   });
-  if (state.listening && state.interim) chat.append(el("div", { class: "msg kid live" }, el("div", { class: "bubble" }, state.interim)));
+  if (state.listening) chat.append(el("div", { class: "msg kid live" }, el("div", { class: "bubble" }, "👂 I'm listening… tap the button when you're done.")));
   if (state.thinking) {
     chat.append(el("div", { class: "msg mouli" }, el("img", { src: "icon.svg", alt: "", class: "avatar" }),
       el("div", { class: "bubble thinking", "aria-label": "Thinking" }, el("i"), el("i"), el("i"))));
@@ -120,6 +131,52 @@ function renderChat() {
   chat.scrollTop = chat.scrollHeight;
   document.title = t.id ? `${t.meta.title} · Chandramouli` : "Chandramouli";
 }
+
+function artwork(p) {
+  const ratio = (p.aspect || "4:3").replace(":", " / ");
+  if (p.state === "done") {
+    const src = pictureURL(p.key, p.version);
+    return el("button", { type: "button", class: "art", title: "Make it big", onclick: () => view(src, p.prompt) },
+      el("img", { src, alt: p.prompt, style: `aspect-ratio: ${ratio}` }));
+  }
+  if (p.state === "error") return el("p", { class: "art-note", text: `🎨 ${p.error || "I couldn't finish this drawing."}` });
+  return el("div", { class: "art painting", style: `aspect-ratio: ${ratio}` }, el("span", { text: "🎨 Drawing…" }));
+}
+
+function view(src, alt) {
+  $("viewer-img").src = src;
+  $("viewer-img").alt = alt || "";
+  $("viewer").showModal();
+}
+$("viewer").addEventListener("click", () => $("viewer").close());
+
+function renderTray() {
+  const tray = $("tray");
+  tray.hidden = !state.photo;
+  tray.replaceChildren();
+  if (!state.photo) return;
+  tray.append(el("img", { src: state.photo.url, alt: "Picture to show" }),
+    el("span", { text: "I'll show this picture" }),
+    el("button", { type: "button", class: "icon-btn", "aria-label": "Don't show this picture", onclick: () => clearPhoto() }, "✕"));
+}
+
+function clearPhoto(revoke = true) {
+  if (revoke && state.photo) URL.revokeObjectURL(state.photo.url);
+  state.photo = null;
+  $("photo-input").value = "";
+  renderTray();
+}
+
+$("photo-input").addEventListener("change", () => {
+  const file = $("photo-input").files?.[0];
+  if (!file) return;
+  clearPhoto();
+  const photo = { key: pictureKey("photo"), url: URL.createObjectURL(file), ready: shrink(file) };
+  photo.ready.catch((e) => { if (state.photo === photo) { clearPhoto(); toast(e.message); } });
+  state.photo = photo;
+  renderTray();
+  $("input").focus({ preventScroll: true });
+});
 
 function renderMic() {
   const mic = $("mic");
@@ -131,19 +188,34 @@ function renderMic() {
   mic.querySelector(".mic-label").textContent = label;
   mic.disabled = state.thinking && !state.listening;
   $("send").disabled = state.thinking;
+  $("attach").classList.toggle("disabled", state.thinking);
   $("speak-toggle").textContent = settings.speak ? "🔊" : "🔈";
   $("speak-toggle").setAttribute("aria-pressed", String(settings.speak));
   $("speak-toggle").title = settings.speak ? "Reading answers aloud (tap to stop)" : "Not reading aloud (tap to turn on)";
 }
 
-async function send(text, { spoken = false } = {}) {
+const forHistory = (m) => ({ role: m.role, text: m.text, saw: m.saw, drew: m.picture?.state === "done" ? m.picture.prompt.slice(0, 300) : undefined });
+const forSaving = (messages) => messages.filter((m) => !m.error && !m.pending).map(({ local, ...m }) => m);
+
+function save(t) {
+  return store.save({ id: t.id, messages: forSaving(t.messages) }, t.meta)
+    .then((list) => { state.threads = list; renderThreads(); })
+    .catch((e) => toast(`Couldn't save this chat: ${e.message}`));
+}
+
+// send takes one turn: typed text and/or a recording, plus the photo waiting in the tray.
+async function send({ text = "", audio = null } = {}, { spoken = false } = {}) {
   const q = String(text || "").trim();
-  if (!q || state.thinking) return;
+  const photo = state.photo;
+  if ((!q && !audio && !photo) || state.thinking) return;
   speaker.unlock();
   speaker.stop();
   const t = state.thread;
-  const past = t.messages.filter((m) => !m.error).map(({ role, text }) => ({ role, text }));
-  t.messages.push({ role: "kid", text: q, at: Date.now() });
+  const past = t.messages.filter((m) => !m.error).map(forHistory);
+  const kid = { role: "kid", text: audio ? "🎤 …" : q, at: Date.now(), pending: !!audio };
+  if (photo) Object.assign(kid, { photo: photo.key, local: photo.url });
+  t.messages.push(kid);
+  if (photo) clearPhoto(false);
   $("input").value = "";
   grow();
   state.thinking = true;
@@ -151,23 +223,37 @@ async function send(text, { spoken = false } = {}) {
   renderMic();
   let reply;
   try {
-    const out = await ask(past, q, { name: settings.name });
+    const shrunk = photo ? await photo.ready : null;
+    const kept = shrunk ? upload(photo.key, shrunk.blob).then(() => true, (e) => { console.warn("photo not kept:", e.message); return false; }) : null;
+    const out = await ask(past, { text: q, audio, photo: shrunk && { mime: shrunk.mime, data: shrunk.data } }, { name: settings.name });
+    if (audio) {
+      kid.text = [q, out.heard].filter(Boolean).join(" ") || "🎤 (I couldn't hear that)";
+      kid.voice = true;
+      delete kid.pending;
+    }
+    if (out.saw) kid.saw = out.saw;
+    if (kept && !(await kept)) delete kid.photo;
     reply = { role: "mouli", text: out.reply, at: Date.now(), suggestions: out.suggestions };
+    if (out.sources.length) reply.sources = out.sources;
+    if (out.picture) {
+      const shown = [...t.messages].reverse().find((m) => m.role === "kid" && m.photo)?.photo;
+      reply.picture = { key: pictureKey("pic"), prompt: out.picture.prompt, aspect: out.picture.aspect, refs: out.picture.usePhoto && shown ? [shown] : [], state: "painting" };
+    }
     if (!t.id) {
       t.id = newId();
-      t.meta = { title: out.title || q.slice(0, 40), emoji: out.emoji || "💬", created: Date.now() };
+      t.meta = { title: out.title || q.slice(0, 40) || "A chat", emoji: out.emoji || "💬", created: Date.now() };
       history.replaceState(null, "", `#/t/${t.id}`);
     }
   } catch (e) {
+    if (kid.pending) { kid.text = "🎤"; delete kid.pending; }
     reply = { role: "mouli", text: e.message.startsWith("I need") ? e.message : `Oops, I couldn't think of an answer just now. (${e.message})`, error: true, at: Date.now() };
   }
   t.messages.push(reply);
   state.thinking = false;
   if (state.thread === t) { renderChat(); renderMic(); }
   if (!reply.error) {
-    store.save({ id: t.id, messages: t.messages.filter((m) => !m.error) }, t.meta)
-      .then((list) => { state.threads = list; renderThreads(); })
-      .catch((e) => toast(`Couldn't save this chat: ${e.message}`));
+    save(t);
+    if (reply.picture) draw(t, reply.picture, true);
   }
   if (state.thread !== t) return;
   if (spoken || settings.speak) {
@@ -176,29 +262,45 @@ async function send(text, { spoken = false } = {}) {
   }
 }
 
+// draw paints a picture Chandramouli asked for (or keeps waiting for one
+// that was still being painted when the chat was last open).
+async function draw(t, p, start = false) {
+  try {
+    if (start) await paint(p.key, p.prompt, p.aspect, p.refs);
+    const st = await finished(p.key, { alive: () => t.id && (state.thread === t || state.threads.some((x) => x.id === t.id)) });
+    if (st.state === "done") Object.assign(p, { state: "done", version: st.version });
+    else Object.assign(p, { state: "error", error: st.state === "missing" ? "This drawing got lost. Ask me again!" : "I couldn't finish this drawing." });
+  } catch (e) {
+    Object.assign(p, { state: "error", error: e.status === 429 ? "I've drawn all my pictures for today! I can draw more tomorrow." : `I couldn't draw it (${e.message}).` });
+  }
+  if (state.thread === t) renderChat();
+  save(t);
+}
+
 // ---------- listening ----------
 function startListening() {
   if (!canListen || state.listening || state.thinking) return;
   speaker.unlock();
   speaker.stop();
   state.listening = true;
-  state.interim = "";
   renderMic();
-  stopListening = listen({
-    lang: settings.lang,
-    onInterim: (t) => { state.interim = t; renderChat(); },
-    onFinal: (t) => { state.interim = ""; state.listening = false; renderMic(); send(t, { spoken: true }); },
-    onEnd: (heard) => {
-      stopListening = null;
-      if (!heard) talkLoop = false; // silence ends the back-and-forth
-      if (state.listening) { state.listening = false; state.interim = ""; renderMic(); renderChat(); }
+  renderChat();
+  recorder = record({
+    onLevel: (l) => $("mic").style.setProperty("--level", l.toFixed(2)),
+    onDone: (clip) => {
+      recorder = null;
+      state.listening = false;
+      $("mic").style.setProperty("--level", 0);
+      renderMic();
+      if (!clip) { talkLoop = false; renderChat(); return; } // silence ends the back-and-forth
+      send({ audio: clip }, { spoken: true });
     },
     onError: (msg) => { talkLoop = false; toast(msg); },
   });
 }
 
 $("mic").addEventListener("click", () => {
-  if (state.listening) { talkLoop = false; stopListening?.(); return; }
+  if (state.listening) { recorder?.stop(true); return; }
   if (state.speaking) { talkLoop = false; speaker.stop(); return; }
   talkLoop = true;
   startListening();
@@ -212,9 +314,9 @@ function grow() {
 }
 $("input").addEventListener("input", grow);
 $("input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send($("input").value); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send({ text: $("input").value }); }
 });
-$("composer").addEventListener("submit", (e) => { e.preventDefault(); talkLoop = false; send($("input").value); });
+$("composer").addEventListener("submit", (e) => { e.preventDefault(); talkLoop = false; send({ text: $("input").value }); });
 $("speak-toggle").addEventListener("click", () => {
   settings.speak = !settings.speak;
   saveSettings();
@@ -241,7 +343,6 @@ function syncSettingsForm() {
   $("s-name").value = settings.name;
   $("s-engine").value = settings.engine;
   $("s-voice").replaceChildren(...GEMINI_VOICES.map(([v, label]) => el("option", { value: v, selected: v === settings.voice }, label)));
-  $("s-lang").value = settings.lang;
   fillDeviceVoices();
   $("s-voice-row").hidden = settings.engine !== "gemini";
   $("s-device-row").hidden = settings.engine !== "device";
@@ -252,7 +353,6 @@ $("settings").addEventListener("change", () => {
   settings.engine = $("s-engine").value;
   settings.voice = $("s-voice").value;
   settings.deviceVoice = $("s-device").value;
-  settings.lang = $("s-lang").value;
   saveSettings();
   $("s-voice-row").hidden = settings.engine !== "gemini";
   $("s-device-row").hidden = settings.engine !== "device";
@@ -264,7 +364,7 @@ globalThis.speechSynthesis?.addEventListener?.("voiceschanged", fillDeviceVoices
 // ---------- routing ----------
 async function openThread(id) {
   talkLoop = false;
-  stopListening?.();
+  recorder?.stop(false);
   speaker.stop();
   if (!id) {
     state.thread = freshThread();
@@ -275,6 +375,8 @@ async function openThread(id) {
     return;
   }
   if (state.thread?.id === id) return;
+  // Opened from a link: the list gives the chat's title (saves write it back).
+  if (!state.threads.some((t) => t.id === id)) state.threads = await store.list().catch(() => state.threads);
   const meta = state.threads.find((t) => t.id === id);
   state.thread = { id, meta: meta ? { title: meta.title, emoji: meta.emoji, created: meta.created } : { title: "Chat", emoji: "💬", created: Date.now() }, messages: [] };
   renderThreads();
@@ -284,6 +386,7 @@ async function openThread(id) {
     if (state.thread?.id !== id) return;
     state.thread.messages = t.messages;
     renderChat();
+    for (const m of t.messages) if (m.picture?.state === "painting") draw(state.thread, m.picture);
   } catch (e) {
     $("chat").replaceChildren(el("p", { class: "loading", text: e.message }));
   }
