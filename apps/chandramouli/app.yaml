@@ -1,0 +1,11 @@
+title: Chandramouli
+description: Adi's AI friend and tutor. Ask anything by typing or talking, and get answers made for a 6 to 8 year old, read aloud if you like. Old chats stay in the list.
+kind: static
+icon: /icon.svg
+tags: [family, kids, learning]
+# Only site/ is published; test/ holds checks for the prompt and chat helpers.
+output: site
+# llm for the conversation (fast answers), speech for reading replies aloud.
+capabilities: [llm, speech]
+# A chatty seven year old asks a lot more than other apps do.
+llm_per_10_minutes: 90

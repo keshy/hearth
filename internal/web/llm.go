@@ -18,19 +18,19 @@ const (
 	llmMaxPrompt = 32 << 10
 	llmMaxTokens = 32768
 	llmWindow    = 10 * time.Minute
-	llmPerWindow = 20
+	llmPerWindow = registry.LLMRateDefault
 	llmTimeout   = 180 * time.Second
 )
 
-// llmLimiter allows each app a fixed number of prompts per sliding window,
-// so a busy page (or a stuck loop) can't run up the model bill.
+// llmLimiter allows each app a number of calls per sliding window, so a
+// busy page (or a stuck loop) can't run up the model bill.
 type llmLimiter struct {
 	mu    sync.Mutex
 	calls map[string][]time.Time
 	now   func() time.Time
 }
 
-func (l *llmLimiter) allow(app string) bool {
+func (l *llmLimiter) allow(app string, limit int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.calls == nil {
@@ -46,7 +46,7 @@ func (l *llmLimiter) allow(app string) bool {
 			kept = append(kept, t)
 		}
 	}
-	if len(kept) >= llmPerWindow {
+	if len(kept) >= limit {
 		l.calls[app] = kept
 		return false
 	}
@@ -59,6 +59,7 @@ type llmRequest struct {
 	Prompt      string   `json:"prompt"`
 	MaxTokens   int32    `json:"maxTokens"`
 	Temperature *float32 `json:"temperature"`
+	Fast        bool     `json:"fast"`
 }
 
 // llmAsk answers one prompt with JSON for apps that declare the llm
@@ -96,7 +97,7 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "system instructions are limited to 24 KB")
 		return
 	}
-	if !s.llmLimit.allow(a.Name) {
+	if !s.llmLimit.allow(a.Name, a.PromptRate()) {
 		writeErr(w, http.StatusTooManyRequests, "too many prompts; try again in a few minutes")
 		return
 	}
@@ -106,11 +107,12 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
-	text, err := s.builder.CompleteWith(ctx, req.System, req.Prompt, builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature})
+	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast}
+	text, err := s.builder.CompleteWith(ctx, req.System, req.Prompt, opt)
 	if err != nil {
 		s.log.Printf("llm %s: %v", a.Name, err)
 		writeErr(w, http.StatusBadGateway, "the model call failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"text": text, "model": s.builder.Model()})
+	writeJSON(w, http.StatusOK, map[string]string{"text": text, "model": s.builder.ModelFor(opt)})
 }

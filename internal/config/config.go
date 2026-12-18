@@ -46,6 +46,10 @@ type Config struct {
 	// pictures and a better one for the few that set a look (covers, sheets).
 	ImageModel     string `json:"image_model"`
 	ImageModelHigh string `json:"image_model_high"`
+	// A quicker model for chatty apps that ask for fast answers (empty means
+	// gemini_model), and the text-to-speech model for apps with speech.
+	FastModel string `json:"fast_model,omitempty"`
+	TTSModel  string `json:"tts_model"`
 
 	AdminPasswordHash string `json:"admin_password_hash,omitempty"`
 
@@ -68,6 +72,7 @@ func Defaults(dataDir string) Config {
 		GeminiModel:    "gemini-4-argon",
 		ImageModel:     "gemini-3.1-flash-image",
 		ImageModelHigh: "gemini-3-pro-image",
+		TTSModel:       "gemini-2.5-flash-tts",
 		DataDir:        dataDir,
 	}
 }

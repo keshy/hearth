@@ -26,6 +26,13 @@ type Generator interface {
 type Options struct {
 	MaxTokens   int32
 	Temperature *float32
+	// Fast picks the quicker model with as little thinking as it allows.
+	Fast bool
+}
+
+// Speaker reads text aloud and returns WAV audio.
+type Speaker interface {
+	Speak(ctx context.Context, text, voice, style string) ([]byte, error)
 }
 
 // Completer answers a single prompt with JSON text.
@@ -67,6 +74,8 @@ func ResolveProject(cfg config.Config) string {
 type gemini struct {
 	client *genai.Client
 	model  string
+	fast   string
+	tts    string
 }
 
 // NewGemini uses Vertex AI with Application Default Credentials
@@ -84,7 +93,7 @@ func NewGemini(ctx context.Context, cfg config.Config) (Generator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &gemini{client: client, model: cfg.GeminiModel}, nil
+	return &gemini{client: client, model: cfg.GeminiModel, fast: cfg.FastModel, tts: cfg.TTSModel}, nil
 }
 
 var outputSchema = &genai.Schema{
@@ -117,12 +126,25 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 	if opt.Temperature == nil {
 		opt.Temperature = genai.Ptr[float32](0.3)
 	}
-	resp, err := g.client.Models.GenerateContent(ctx, g.model, genai.Text(prompt), &genai.GenerateContentConfig{
+	model := g.model
+	conf := &genai.GenerateContentConfig{
 		SystemInstruction: genai.NewContentFromText(system, genai.RoleUser),
 		ResponseMIMEType:  "application/json",
 		Temperature:       opt.Temperature,
 		MaxOutputTokens:   opt.MaxTokens,
-	})
+	}
+	if opt.Fast {
+		if g.fast != "" {
+			model = g.fast
+		}
+		conf.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelMinimal}
+	}
+	resp, err := g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), conf)
+	if err != nil && conf.ThinkingConfig != nil && badRequest(err) {
+		// Not every model takes a thinking level; ask again without one.
+		conf.ThinkingConfig = nil
+		resp, err = g.client.Models.GenerateContent(ctx, model, genai.Text(prompt), conf)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -131,6 +153,43 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 		return "", errors.New("the model returned an empty response")
 	}
 	return text, nil
+}
+
+func badRequest(err error) bool {
+	var v genai.APIError
+	var p *genai.APIError
+	return (errors.As(err, &v) && v.Code == 400) || (errors.As(err, &p) && p.Code == 400)
+}
+
+// Speak reads text aloud with the TTS model. style is spoken direction
+// ("warm and playful, for a young child") put before the text.
+func (g *gemini) Speak(ctx context.Context, text, voice, style string) ([]byte, error) {
+	if g.tts == "" {
+		return nil, errors.New("no tts_model is configured")
+	}
+	prompt := text
+	if style != "" {
+		prompt = "Say this " + style + ":\n" + text
+	}
+	conf := &genai.GenerateContentConfig{ResponseModalities: []string{"AUDIO"}}
+	if voice != "" {
+		conf.SpeechConfig = &genai.SpeechConfig{VoiceConfig: &genai.VoiceConfig{PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{VoiceName: voice}}}
+	}
+	resp, err := g.client.Models.GenerateContent(ctx, g.tts, genai.Text(prompt), conf)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range resp.Candidates {
+		if c.Content == nil {
+			continue
+		}
+		for _, p := range c.Content.Parts {
+			if p.InlineData != nil && len(p.InlineData.Data) > 0 {
+				return toWAV(p.InlineData.Data, p.InlineData.MIMEType), nil
+			}
+		}
+	}
+	return nil, errors.New("no audio came back")
 }
 
 func (g *gemini) Generate(ctx context.Context, system string, turns []Turn) (string, error) {

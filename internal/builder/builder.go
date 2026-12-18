@@ -111,6 +111,27 @@ func (b *Builder) CompleteWith(ctx context.Context, system, prompt string, opt O
 	return c.Complete(ctx, system, prompt, opt)
 }
 
+// ModelFor names the model a completion with these options uses.
+func (b *Builder) ModelFor(opt Options) string {
+	if opt.Fast && b.cfg.FastModel != "" {
+		return b.cfg.FastModel
+	}
+	return b.cfg.GeminiModel
+}
+
+// Speak reads text aloud with the configured TTS model, as WAV.
+func (b *Builder) Speak(ctx context.Context, text, voice, style string) ([]byte, error) {
+	g, err := b.generator(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sp, ok := g.(Speaker)
+	if !ok {
+		return nil, errors.New("the configured model client can't speak")
+	}
+	return sp.Speak(ctx, text, voice, style)
+}
+
 // Paint draws a picture with the configured image model; high picks the
 // better (dearer) one.
 func (b *Builder) Paint(ctx context.Context, high bool, prompt string, refs []Image, aspect string) (Image, error) {

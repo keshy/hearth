@@ -42,7 +42,9 @@ jobs:
         run: |
           node apps/astroscience/test/planets.test.mjs
           node apps/astroscience/test/chart.test.mjs
-      - name: Storyboard helpers and game rules
+          node apps/astroscience/test/consult.test.mjs
+      - name: Storyboard helpers, game rules and Chandramouli
         run: |
           node --test apps/storyboard/test/*.test.mjs
           node --test apps/games/test/*.test.mjs
+          node --test apps/chandramouli/test/*.test.mjs

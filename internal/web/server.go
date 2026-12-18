@@ -42,16 +42,17 @@ type Server struct {
 	log     *log.Logger
 	ctx     context.Context
 
-	llmLimit llmLimiter
-	errs     errorStore
-	pngs     pngCache
-	fb       *feedbackStore
-	fbOnce   sync.Once
-	connect  *connect.Hub
-	images   imageQueue
-	rooms    roomStore
-	keys     *apikeys.Store
-	gw       gatewayState
+	llmLimit    llmLimiter
+	speechLimit llmLimiter
+	errs        errorStore
+	pngs        pngCache
+	fb          *feedbackStore
+	fbOnce      sync.Once
+	connect     *connect.Hub
+	images      imageQueue
+	rooms       roomStore
+	keys        *apikeys.Store
+	gw          gatewayState
 }
 
 func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *Health, b *builder.Builder, reload func() error, logger *log.Logger) (*Server, error) {
@@ -116,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /_api/builder/apps/{name}/restore", s.builderRestore)
 	api.HandleFunc("DELETE /_api/builder/apps/{name}/errors", s.builderClearErrors)
 	api.HandleFunc("POST /_api/llm", s.llmAsk)
+	api.HandleFunc("POST /_api/speech", s.speechSay)
 	api.HandleFunc("GET /_api/editor", s.editorCheck)
 	api.HandleFunc("GET /_api/image/jobs", s.imageJobs)
 	api.HandleFunc("POST /_api/image/jobs", s.imagePaint)

@@ -43,6 +43,15 @@ const (
 	// CapRooms lets an app host shared game rooms that people on the network
 	// join from their own devices (/_api/rooms).
 	CapRooms = "rooms"
+	// CapSpeech lets an app have text read aloud by the house's
+	// text-to-speech model (/_api/speech).
+	CapSpeech = "speech"
+)
+
+// LLMRateDefault and LLMRateMax bound prompts per app per 10 minutes.
+const (
+	LLMRateDefault = 20
+	LLMRateMax     = 120
 )
 
 type App struct {
@@ -73,6 +82,9 @@ type App struct {
 	// Generated apps were written by the builder: no build step, strict CSP.
 	Generated    bool     `yaml:"generated,omitempty" json:"generated,omitempty"`
 	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
+	// Prompts allowed per 10 minutes for apps with llm (default 20, at most
+	// 120); a chat app needs more than one that asks now and then.
+	LLMRate int `yaml:"llm_per_10_minutes,omitempty" json:"llm_per_10_minutes,omitempty"`
 
 	// Optional: how the API gateway describes, narrows or adds to what keys
 	// granted this app can read. See API.
@@ -104,6 +116,14 @@ func ValidateName(name string) error {
 }
 
 func (a App) NeedsSite() bool { return a.Kind == KindStatic || a.Kind == KindHybrid }
+
+// PromptRate is how many prompts the app may send per 10 minutes.
+func (a App) PromptRate() int {
+	if a.LLMRate > 0 {
+		return a.LLMRate
+	}
+	return LLMRateDefault
+}
 
 func (a App) Has(capability string) bool {
 	for _, c := range a.Capabilities {
@@ -234,9 +254,12 @@ func (a *App) Clean() error {
 		return errors.New("generated apps can't request capabilities")
 	}
 	for _, c := range a.Capabilities {
-		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms {
+		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms && c != CapSpeech {
 			return fmt.Errorf("unknown capability %q", c)
 		}
+	}
+	if a.LLMRate != 0 && (!a.Has(CapLLM) || a.LLMRate < 1 || a.LLMRate > LLMRateMax) {
+		return fmt.Errorf("llm_per_10_minutes needs the llm capability and is 1 to %d", LLMRateMax)
 	}
 	if a.Icon != "" && !validIcon(a.Icon) {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")

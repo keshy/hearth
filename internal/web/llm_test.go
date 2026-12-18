@@ -19,14 +19,23 @@ import (
 	"appshome/internal/registry"
 )
 
-type fakeModel struct{ prompts []string }
+type fakeModel struct {
+	prompts []string
+	opts    []builder.Options
+	said    []string
+}
 
 func (f *fakeModel) Generate(context.Context, string, []builder.Turn) (string, error) {
 	return "{}", nil
 }
-func (f *fakeModel) Complete(_ context.Context, system, prompt string, _ builder.Options) (string, error) {
+func (f *fakeModel) Complete(_ context.Context, system, prompt string, opt builder.Options) (string, error) {
 	f.prompts = append(f.prompts, prompt)
+	f.opts = append(f.opts, opt)
 	return `{"ok":true}`, nil
+}
+func (f *fakeModel) Speak(_ context.Context, text, voice, style string) ([]byte, error) {
+	f.said = append(f.said, voice+"|"+style+"|"+text)
+	return []byte("RIFFfake"), nil
 }
 
 func llmServer(t *testing.T) (*Server, *fakeModel) {
@@ -35,6 +44,7 @@ func llmServer(t *testing.T) (*Server, *fakeModel) {
 	state := deploy.State{Apps: map[string]deploy.AppState{
 		"astro":     {App: registry.App{Name: "astro", Kind: registry.KindLink, Capabilities: []string{registry.CapLLM}}},
 		"groceries": {App: registry.App{Name: "groceries", Kind: registry.KindLink}},
+		"tutor":     {App: registry.App{Name: "tutor", Kind: registry.KindLink, Capabilities: []string{registry.CapLLM, registry.CapSpeech}, LLMRate: 30}},
 	}}
 	b, _ := json.Marshal(state)
 	if err := os.WriteFile(cfg.StatePath(), b, 0o644); err != nil {
@@ -105,5 +115,54 @@ func TestLLMRateLimit(t *testing.T) {
 	now = now.Add(llmWindow)
 	if w := ask(s, "astro", `{"prompt":"hi"}`, nil); w.Code != http.StatusOK {
 		t.Fatalf("after window: got %d", w.Code)
+	}
+}
+
+func TestLLMFastAndPerAppRate(t *testing.T) {
+	s, model := llmServer(t)
+	now := time.Unix(1_800_000_000, 0)
+	s.llmLimit.now = func() time.Time { return now }
+	w := ask(s, "tutor", `{"prompt":"hi","fast":true}`, nil)
+	if w.Code != http.StatusOK || !model.opts[0].Fast {
+		t.Fatalf("fast: got %d, options %+v", w.Code, model.opts)
+	}
+	for i := 1; i < 30; i++ {
+		if w := ask(s, "tutor", `{"prompt":"hi"}`, nil); w.Code != http.StatusOK {
+			t.Fatalf("call %d: got %d", i, w.Code)
+		}
+	}
+	if w := ask(s, "tutor", `{"prompt":"hi"}`, nil); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("over the app's own limit: got %d", w.Code)
+	}
+}
+
+func say(s *Server, app, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/_api/speech", strings.NewReader(body))
+	r.Header.Set(caddy.AppHeader, app)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	return w
+}
+
+func TestSpeech(t *testing.T) {
+	s, model := llmServer(t)
+	if w := say(s, "astro", `{"text":"hi"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("no capability: got %d", w.Code)
+	}
+	w := say(s, "tutor", `{"text":" Hi Adi! ","voice":"Puck","style":"warmly"}`)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "audio/wav" || w.Body.String() != "RIFFfake" {
+		t.Fatalf("speech: got %d %q %q", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+	if len(model.said) != 1 || model.said[0] != "Puck|warmly|Hi Adi!" {
+		t.Fatalf("model heard %v", model.said)
+	}
+	for body, want := range map[string]int{
+		`{"text":"  "}`:                    http.StatusBadRequest,
+		`{"text":"hi","voice":"puck; rm"}`: http.StatusBadRequest,
+		`{"text":"` + strings.Repeat("x", speechMaxText+1) + `"}`: http.StatusRequestEntityTooLarge,
+	} {
+		if w := say(s, "tutor", body); w.Code != want {
+			t.Fatalf("%.40s: got %d, want %d", body, w.Code, want)
+		}
 	}
 }

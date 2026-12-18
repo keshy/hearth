@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Chandramouli</title>
+  <meta name="description" content="Adi's AI friend and tutor: ask anything, by typing or talking.">
+  <meta name="theme-color" content="#4c3fd1">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="/_hearth/theme.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="drawer" id="drawer" aria-label="My chats">
+      <div class="drawer-head">
+        <a class="back" href="/">← All apps</a>
+        <button type="button" class="icon-btn only-narrow" id="close-drawer" aria-label="Close">✕</button>
+      </div>
+      <button type="button" class="new-chat" id="new-chat">＋ New chat</button>
+      <h2 class="drawer-title">My chats</h2>
+      <nav class="threads" id="threads"></nav>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+
+    <div class="main">
+      <header class="top">
+        <button type="button" class="icon-btn only-narrow" id="open-drawer" aria-label="My chats">☰</button>
+        <a class="brand" href="#/" title="New chat">
+          <img src="icon.svg" alt="" width="34" height="34">
+          <span>Chandramouli</span>
+        </a>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" id="speak-toggle" aria-pressed="true" title="Read answers aloud">🔊</button>
+          <button type="button" class="icon-btn" id="open-settings" title="Settings" aria-label="Settings">⚙️</button>
+          <button class="theme-toggle" data-hearth-theme-toggle></button>
+        </div>
+      </header>
+
+      <main class="chat" id="chat" aria-live="polite"></main>
+
+      <form class="composer" id="composer">
+        <button type="button" class="mic" id="mic" aria-label="Talk">
+          <span class="mic-icon" aria-hidden="true">🎤</span>
+          <span class="mic-label">Talk</span>
+        </button>
+        <textarea id="input" rows="1" maxlength="1500" placeholder="Ask me anything…" aria-label="Your message"></textarea>
+        <button type="submit" class="send" id="send" aria-label="Send">➤</button>
+      </form>
+    </div>
+  </div>
+
+  <dialog id="settings" class="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label>Name <input id="s-name" maxlength="20"></label>
+      <label>Voice
+        <select id="s-engine">
+          <option value="gemini">Gemini voice (sounds natural)</option>
+          <option value="device">This device's voice (instant)</option>
+        </select>
+      </label>
+      <label id="s-voice-row">Gemini voice <select id="s-voice"></select></label>
+      <label id="s-device-row">Device voice <select id="s-device"></select></label>
+      <button type="button" class="ghost" id="s-try">▶ Try the voice</button>
+      <label>Listen for
+        <select id="s-lang">
+          <option value="en-US">English (US)</option>
+          <option value="en-IN">English (India)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="ta-IN">தமிழ் Tamil</option>
+        </select>
+      </label>
+      <p class="note">Chats are saved on the home server, so they show up on every device at home.</p>
+      <button class="primary" value="close">Done</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

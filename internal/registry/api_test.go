@@ -166,3 +166,23 @@ func TestRepoManifestsLoad(t *testing.T) {
 		t.Error("astroscience should offer chart over its profiles")
 	}
 }
+
+func TestLLMRateAndSpeech(t *testing.T) {
+	a, err := loadManifest(t, "title: X\nkind: static\ncapabilities: [llm, speech]\nllm_per_10_minutes: 90\n")
+	if err != nil || a.PromptRate() != 90 || !a.Has(CapSpeech) {
+		t.Fatalf("got %+v, %v", a, err)
+	}
+	if a, _ := loadManifest(t, "title: X\nkind: static\ncapabilities: [llm]\n"); a.PromptRate() != LLMRateDefault {
+		t.Fatalf("default rate %d", a.PromptRate())
+	}
+	for name, y := range map[string]string{
+		"too high":  "title: X\nkind: static\ncapabilities: [llm]\nllm_per_10_minutes: 500\n",
+		"no llm":    "title: X\nkind: static\nllm_per_10_minutes: 30\n",
+		"negative":  "title: X\nkind: static\ncapabilities: [llm]\nllm_per_10_minutes: -1\n",
+		"generated": "title: X\nkind: static\ngenerated: true\ncapabilities: [speech]\n",
+	} {
+		if _, err := loadManifest(t, y); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}

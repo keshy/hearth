@@ -138,13 +138,37 @@ const { text, model } = await res.json(); // text is the model's JSON reply
 ```
 
 Optional `maxTokens` (up to 32768, default 8192) and `temperature` (0 to 1.5,
-default 0.3) go in the same body.
+default 0.3) go in the same body. `fast: true` asks for a quick answer: the
+`fast_model` from `config.json` (or `gemini_model` if that's unset) with as
+little thinking as the model allows, which suits chat.
 
 It uses the same Vertex AI setup as the App Builder (below). Limits: prompt
-32 KB, system prompt 24 KB, 20 calls per 10 minutes per app, 180 s timeout.
+32 KB, system prompt 24 KB, 180 s timeout, and 20 calls per 10 minutes per app
+unless its `app.yaml` sets `llm_per_10_minutes` (up to 120) for a chattier app.
 Calls from other apps or other sites get 403, and generated apps can't ask
 for the capability. Apps should treat a failure (403/429/502/503) as "no
 model today" and fall back; `apps/astroscience` does.
+
+### Reading text aloud
+
+An app with `capabilities: [speech]` can have text read aloud by Gemini's
+text-to-speech model (`tts_model` in `config.json`, default
+`gemini-2.5-flash-tts`). The answer is WAV audio:
+
+```js
+const res = await fetch("/_api/speech", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ text: "Hi Adi!", voice: "Puck", style: "warmly, for a young child" }),
+});
+audio.src = URL.createObjectURL(await res.blob());
+```
+
+`voice` is one of Gemini's prebuilt voices (Puck, Kore, Achird, Sulafat, ...)
+and `style` is spoken direction. Limits: 2000 characters per call and twice
+the app's prompt rate. Short pieces start playing sooner; `apps/chandramouli`
+reads a reply a sentence or two at a time and falls back to the device's own
+voice if the call fails.
 
 ### Painting pictures from a static app
 
@@ -353,7 +377,8 @@ Limits: 60 requests a minute per key. An address that sends 10 bad keys in
 | `naal` | Today in a Tamil home: panchangam computed in the browser, festivals, weekday prayers and music, played in the page or on a speaker or TV at home (Hearth Connect). |
 | `astroscience` | Learn Tamil astrology with a live chart. Opens on a step-by-step reading (each takeaway with its evidence and a link to the rule behind it), life areas ranked by support, the current dasha period, and an optional Gemini retelling. Once a chart is entered or a profile opened, a chat button at the bottom right opens the jothidar, an AI Vedic astrologer that gets the whole chart (placements, houses, yogas, dasha and bhukti dates, today's transits, the reading) and answers questions with the reasoning shown, including traditional pariharams (remedies) for the grahas and periods that need them, with honest caveats; conversations stay on the device, per chart. Then the mechanics (grahas, houses, aspects, yogas), a cheat sheet and a reverse search ("find a moment"). Up to 20 saved birth profiles live in the app's data on the server (`<data>/appdata/astroscience/profiles.json`), never in this repository; famous example charts (Rama, Krishna, Modi, Vivekananda) ship with the app. |
 | `storyboard` | Graphic novels from a gist: Gemini writes the story bible, each chapter as comic pages, and a screenplay; the image model paints character sheets, a cover and every panel, with the sheets as references so characters stay consistent. Read it as a comic, a screenplay or a production shot list. Writing and painting happen in the Studio, which needs the admin password. Stories live in the app's data on the server, not in this repository. |
-| `games` | Game Room: Chess, Codenames, Battleship, Tic-Tac-Toe, Snakes & Ladders and Ludo, played together from everyone's own phone or tablet. Start a game, others see it in the lobby (or type its four-letter code) and join; the host can fill empty seats with computer players. Battleship fleets and the Codenames key stay on their owners' devices, which answer shots and guesses on their own. |
+| `games` | Game Room: Chess, Codenames, Imposter, Battleship, Tic-Tac-Toe, Snakes & Ladders and Ludo, played together from everyone's own phone or tablet. Start a game, others see it in the lobby (or type its four-letter code) and join; the host can fill empty seats with computer players. Battleship fleets and the Codenames key stay on their owners' devices, which answer shots and guesses on their own. In Imposter (3–8 players) everyone but one gets the secret word; players give clues, vote, and a caught imposter gets one guess at the word. Each card is its owner's private value, the host picks the category, and the host's device counts the votes. |
+| `chandramouli` | Adi's AI friend and tutor: an open-ended chat tuned for a 6 to 8 year old (the one rule), using the fast model. Type or tap Talk to speak (browser speech recognition); replies can be read aloud in a Gemini voice, and a spoken question gets a spoken answer and listens again for the next one. Chats are threads kept in the app's data on the server, listed by topic, with a new chat as the default screen. |
 | `builder` | The App Builder: build, change, preview, troubleshoot and roll back apps. |
 | `router` | A link to the router's admin page. |
 
