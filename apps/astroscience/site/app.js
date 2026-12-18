@@ -6,6 +6,8 @@ import {
 import { CITIES, defaultCity, deviceZone, formatZoned, utcToZoned, zonedToUtc } from "./js/places.js";
 import { describe } from "./js/search.js";
 import { reading, tabTakeaway, storyFacts, STORY_SYSTEM } from "./js/reading.js";
+import { dossier, greeting, starters } from "./js/consult.js";
+import { mountConsultant } from "./js/consultui.js";
 import { EXAMPLES as PEOPLE, MAX_PROFILES, changeProfiles, exampleById, loadProfiles, newId, removeProfile, sameBirth, upsert } from "./js/profiles.js";
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +40,7 @@ const state = {
   profileId: null, // the saved profile on screen, if any
   example: null, // the example on screen, if any
   fixed: null, // a traditional chart (placements, no birth time)
+  entered: false, // birth details typed in or linked, rather than "now"
 };
 let customName = "";
 
@@ -123,6 +126,7 @@ function fromURL() {
   if (q.get("d") && q.get("t")) {
     $("f-date").value = q.get("d");
     $("f-time").value = q.get("t");
+    state.entered = true;
   } else {
     setNow();
   }
@@ -188,6 +192,7 @@ function renderAll() {
   renderChips();
   renderExplain();
   renderTab();
+  consultant.refresh();
 }
 
 // ---------- the chart ----------
@@ -422,6 +427,25 @@ function renderReading() {
 function chartKey() {
   if (state.fixed) return `example|${state.fixed.id}`;
   return `${state.chart.ms}|${state.place.name}|${$("f-name").value.trim()}`;
+}
+
+// The chart the jothidar consults on, once there's a real one on screen.
+function consultSubject() {
+  if (!state.chart || !state.reading) return null;
+  if (!state.fixed && !state.profileId && !state.example && !state.entered) return null;
+  const c = state.chart, r = state.reading, dasha = state.dasha;
+  const name = state.fixed ? state.fixed.name : $("f-name").value.trim();
+  const famous = !!(state.fixed || state.example);
+  const subject = state.fixed
+    ? { name, kind: "traditional", famous, story: state.fixed.blurb }
+    : { name, kind: "birth", famous, date: $("f-date").value, time: $("f-time").value, place: state.place, story: state.example?.blurb };
+  return {
+    key: chartKey(),
+    label: `Reading ${name ? `${name}'s` : "this"} chart`,
+    greeting: () => greeting(c, r, { name, famous }),
+    starters: () => starters(c, r, { name, famous }),
+    facts: () => dossier({ chart: c, dasha, reading: r, subject }),
+  };
 }
 
 function storyBlock() {
@@ -1037,9 +1061,10 @@ $("profiles-toggle").addEventListener("click", () => {
 });
 
 // ---------- wiring ----------
-for (const id of ["f-date", "f-time", "f-name"]) $(id).addEventListener("input", () => { state.example = null; recompute(); });
+for (const id of ["f-date", "f-time", "f-name"]) $(id).addEventListener("input", () => { state.example = null; state.entered ||= id !== "f-name"; recompute(); });
 placeSel.addEventListener("change", () => {
   state.example = null;
+  state.entered = true;
   customName = "";
   $("custom-place").hidden = placeSel.value !== "__custom";
   if (placeSel.value === "__custom") {
@@ -1051,7 +1076,7 @@ placeSel.addEventListener("change", () => {
   recompute();
 });
 for (const id of ["f-lat", "f-lon", "f-tz"]) $(id).addEventListener("change", () => { state.example = null; customName = ""; state.place = readPlace(); recompute(); });
-$("b-now").addEventListener("click", () => { setNow(); state.scrub = 0; $("f-scrub").value = 0; recompute(); });
+$("b-now").addEventListener("click", () => { setNow(); state.entered = false; state.scrub = 0; $("f-scrub").value = 0; recompute(); });
 $("b-share").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(shareURL().href); toast("Link copied"); } catch { toast("Copy the address bar"); }
 });
@@ -1076,6 +1101,7 @@ for (const b of document.querySelectorAll(".seg button")) {
 $("t-lines").addEventListener("change", (e) => { state.lines = e.target.checked; drawChart(); });
 $("t-trines").addEventListener("change", (e) => { state.trines = e.target.checked; recompute(); });
 
+const consultant = mountConsultant({ subject: consultSubject });
 fromURL();
 const q0 = new URLSearchParams(location.search);
 const ex0 = exampleById(q0.get("ex"));
