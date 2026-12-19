@@ -260,6 +260,8 @@ function roomView(id) {
           if (upd) { isBot = true; break; }
         }
       }
+    } catch (e) {
+      console.warn("computer move failed:", e);
     }
     if (!upd) { autoBusy = false; return; }
     try {
@@ -268,8 +270,6 @@ function roomView(id) {
       apply(await api.put(r.id, r.version, { state: upd.state, private: upd.private || {}, status: game.status(upd.state) }));
     } catch (e) {
       if (e.status === 409) apply(e.body);
-    } catch (e) {
-      console.warn("computer move failed:", e);
     } finally {
       autoBusy = false;
       setTimeout(autos, 0);
