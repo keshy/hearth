@@ -5,8 +5,9 @@ icon: /icon.svg
 tags: [family, games]
 # Only site/ is published; test/ holds checks for the game rules.
 output: site
-# Shared rooms: everyone's moves reach everyone's screens at once.
-capabilities: [rooms]
+# Shared rooms: everyone's moves reach everyone's screens at once. llm lets
+# computer players in Codenames think of clues and guesses.
+capabilities: [rooms, llm]
 # What API keys granted this app see: games in progress, as a spectator would.
 api:
   summary: Board games the family is playing together — chess, Codenames, Imposter, Battleship, tic-tac-toe, snakes and ladders and ludo.

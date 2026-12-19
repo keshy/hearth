@@ -249,22 +249,27 @@ function roomView(id) {
     if (autoBusy || !room?.state || game.status(room.state) === "over" && !game.auto) return;
     const r = room;
     let upd = null, isBot = false;
-    if (seated() && game.auto) upd = game.auto(r.state, r.me, r.private?.[r.me]);
-    if (!upd && r.me === r.host) {
-      for (const b of r.players.filter((p) => p.bot)) {
-        const priv = r.private?.[b.id];
-        upd = (game.auto && game.auto(r.state, b.id, priv)) || (game.turn(r.state) === b.id && game.bot ? game.bot(r.state, b.id, priv) : null);
-        if (upd) { isBot = true; break; }
+    autoBusy = true;
+    try {
+      if (seated() && game.auto) upd = game.auto(r.state, r.me, r.private?.[r.me]);
+      if (!upd && r.me === r.host) {
+        for (const b of r.players.filter((p) => p.bot)) {
+          const priv = r.private?.[b.id];
+          // A computer's move may take a while (Codenames asks Gemini).
+          upd = (game.auto && game.auto(r.state, b.id, priv)) || (game.turn(r.state) === b.id && game.bot ? await game.bot(r.state, b.id, priv) : null);
+          if (upd) { isBot = true; break; }
+        }
       }
     }
-    if (!upd) return;
-    autoBusy = true;
+    if (!upd) { autoBusy = false; return; }
     try {
       await sleep(isBot ? 800 : 200);
       if (room.version !== r.version) return;
       apply(await api.put(r.id, r.version, { state: upd.state, private: upd.private || {}, status: game.status(upd.state) }));
     } catch (e) {
       if (e.status === 409) apply(e.body);
+    } catch (e) {
+      console.warn("computer move failed:", e);
     } finally {
       autoBusy = false;
       setTimeout(autos, 0);

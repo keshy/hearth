@@ -1,4 +1,5 @@
 import { el, shuffle } from "../dom.js";
+import { makeClue, planGuesses } from "./codenames-ai.js";
 
 // The key (which card is whose) is the spymasters' private value. A guess
 // waits in state.pending until a spymaster's device reveals the card.
@@ -24,14 +25,23 @@ export const WORDS = (
 
 export const COLORS = { red: "Red", blue: "Blue", green: "Green" };
 
-export function deal(players) {
+// spy: who gives the clues when there's a choice: "computer", "people" or "any".
+export function deal(players, { spy = "computer" } = {}) {
   const words = shuffle(WORDS).slice(0, 25);
-  const ids = shuffle(players.map((p) => p.id));
+  const bots = players.filter((p) => p.bot).map((p) => p.id);
+  // People first, then computers, dealt alternately, so each team gets a mix.
+  const ids = [...shuffle(players.filter((p) => !p.bot).map((p) => p.id)), ...shuffle(bots)];
+  const pickSpy = (team) => {
+    const want = spy === "computer" ? team.filter((id) => bots.includes(id)) : spy === "people" ? team.filter((id) => !bots.includes(id)) : [];
+    const chosen = want.length ? want[Math.floor(Math.random() * want.length)] : team[Math.floor(Math.random() * team.length)];
+    return [chosen, ...team.filter((id) => id !== chosen)];
+  };
   if (ids.length < 4) {
     const key = shuffle([...Array(9).fill("green"), ...Array(15).fill("neutral"), "assassin"]);
+    const team = pickSpy(ids);
     return {
       state: {
-        mode: "coop", words, revealed: Array(25).fill(null), teams: { green: ids }, spymasters: { green: ids[0] },
+        mode: "coop", bots, words, revealed: Array(25).fill(null), teams: { green: team }, spymasters: { green: team[0] },
         turn: "green", phase: "clue", clue: null, guessesLeft: 0, cluesLeft: 8, pending: null, log: [], winner: null, why: "",
       },
       key,
@@ -40,10 +50,10 @@ export function deal(players) {
   const first = ids.length % 2 ? "red" : ["red", "blue"][Math.floor(Math.random() * 2)];
   const second = first === "red" ? "blue" : "red";
   const key = shuffle([...Array(9).fill(first), ...Array(8).fill(second), ...Array(7).fill("neutral"), "assassin"]);
-  const teams = { red: ids.filter((_, i) => i % 2 === 0), blue: ids.filter((_, i) => i % 2 === 1) };
+  const teams = { red: pickSpy(ids.filter((_, i) => i % 2 === 0)), blue: pickSpy(ids.filter((_, i) => i % 2 === 1)) };
   return {
     state: {
-      mode: "teams", words, revealed: Array(25).fill(null), teams, spymasters: { red: teams.red[0], blue: teams.blue[0] },
+      mode: "teams", bots, words, revealed: Array(25).fill(null), teams, spymasters: { red: teams.red[0], blue: teams.blue[0] },
       turn: first, phase: "clue", clue: null, guessesLeft: 0, pending: null, log: [], winner: null, why: "",
     },
     key,
@@ -110,6 +120,12 @@ function outcome(s) {
   return `${COLORS[s.winner]} team wins! ${s.why}`;
 }
 
+// Who guesses for the team on turn: a person if there is one, else a computer.
+export function guesser(s) {
+  const team = s.teams[s.turn].filter((p) => p !== s.spymasters[s.turn]);
+  return team.find((p) => !(s.bots || []).includes(p)) || team[0] || null;
+}
+
 export function stopGuessing(s, pid) {
   if (s.phase !== "guess" || s.pending || teamOf(s, pid) !== s.turn || isSpy(s, pid)) return null;
   return endTurn(s);
@@ -119,19 +135,40 @@ export default {
   id: "codenames",
   name: "Codenames",
   emoji: "🕵️",
-  blurb: "Spymasters give one-word clues; teammates find their agents. 2–3 players play together, 4+ play red vs blue.",
+  blurb: "Spymasters give one-word clues; teammates find their agents. 2–3 players play together, 4+ play red vs blue. Computers can give clues or guess.",
   min: 2,
   max: 8,
-  bots: false,
-  start(players) {
-    const { state, key } = deal(players);
+  bots: true,
+  settings: [
+    { id: "spy", label: "Clues given by", choices: [["computer", "🤖 Computers (if playing)"], ["people", "People"], ["any", "Anyone"]] },
+  ],
+  start(players, settings = {}) {
+    const { state, key } = deal(players, settings);
     return { state, private: Object.fromEntries(Object.values(state.spymasters).map((pid) => [pid, key])) };
   },
   status: (s) => (s.winner ? "over" : "playing"),
   turn(s) {
     if (s.winner) return null;
     if (s.pending || s.phase === "clue") return s.spymasters[s.turn];
-    return s.teams[s.turn].find((p) => p !== s.spymasters[s.turn]) || null;
+    return guesser(s);
+  },
+  // The host's device plays the computers: clues need the key, guesses don't.
+  async bot(s, pid, key) {
+    if (s.winner || s.pending) return null;
+    if (s.phase === "clue" && s.spymasters[s.turn] === pid && key) {
+      const clue = await makeClue(s, key, (word, count) => !!giveClue(s, pid, word, count));
+      const n = giveClue(s, pid, clue.word, clue.count);
+      return n && { state: n };
+    }
+    if (s.phase === "guess" && guesser(s) === pid) {
+      const plan = await planGuesses(s);
+      const entry = s.log[s.log.length - 1];
+      const wanted = s.clue.count === 0 ? 2 : s.clue.count;
+      const next = plan.map((w) => s.words.indexOf(w)).find((i) => i >= 0 && !s.revealed[i]);
+      const n = entry.picks.length >= wanted || next === undefined ? stopGuessing(s, pid) : guess(s, pid, next);
+      return n && { state: n };
+    }
+    return null;
   },
   outcome,
   badge(s, pid) {

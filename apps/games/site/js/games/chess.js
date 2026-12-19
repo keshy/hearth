@@ -1,7 +1,16 @@
 import { el } from "../dom.js";
 import * as R from "./chess-rules.js";
+import { ARMY_CHOICES, armyOf, look } from "./chess-armies.js";
 
-const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+const armies = (s) => s.armies || { w: "classic", b: "classic" };
+
+// One piece in its side's army.
+function piece(s, p, cls = "") {
+  const c = R.colorOf(p);
+  const { glyph, name, emoji } = look(armies(s)[c], p);
+  const side = c === "w" ? "White" : "Black";
+  return el("span", { class: `pc ${c}${emoji ? " army" : ""} ${cls}`.trim(), title: `${side} ${name}` }, glyph);
+}
 
 function move(state, m) {
   const pos = state.pos;
@@ -37,9 +46,14 @@ export default {
   min: 2,
   max: 2,
   bots: true,
-  start(players) {
+  settings: [
+    { id: "white", label: "♔ White army", choices: ARMY_CHOICES },
+    { id: "black", label: "♚ Black army", choices: ARMY_CHOICES },
+  ],
+  start(players, settings = {}) {
     const pos = R.initial();
-    return { state: { white: players[0].id, black: players[1].id, pos, seen: { [R.key(pos)]: 1 }, taken: {}, moves: [], last: null, result: null } };
+    const army = (v) => (armyOf(v) === armyOf("classic") ? "classic" : v);
+    return { state: { white: players[0].id, black: players[1].id, armies: { w: army(settings.white), b: army(settings.black) }, pos, seen: { [R.key(pos)]: 1 }, taken: {}, moves: [], last: null, result: null } };
   },
   status: (s) => (s.result ? "over" : "playing"),
   turn: (s) => (s.result ? null : s.pos.turn === "w" ? s.white : s.black),
@@ -91,12 +105,13 @@ export default {
       if (sq === picked) cls.push("picked");
       if (targets.has(sq)) cls.push(p ? "target capture" : "target");
       if (sq === checkSq) cls.push("check");
-      squares.push(el("button", { type: "button", class: cls.join(" "), "aria-label": R.name(sq) + (p ? " " + p : ""), onclick: () => tap(sq) },
-        p ? el("span", { class: "pc " + R.colorOf(p) }, GLYPH[p.toLowerCase()]) : "",
+      const label = p ? `${R.name(sq)} ${R.colorOf(p) === "w" ? "white" : "black"} ${look(armies(state)[R.colorOf(p)], p).name}` : R.name(sq);
+      squares.push(el("button", { type: "button", class: cls.join(" "), "aria-label": label, onclick: () => tap(sq) },
+        p ? piece(state, p) : "",
         (flip ? r === 0 : r === 7) ? el("i", { class: "file" }, R.FILES[f]) : "",
         (flip ? f === 7 : f === 0) ? el("i", { class: "rank" }, 8 - r) : ""));
     }
-    const tray = (c) => el("div", { class: "tray" }, [...(state.taken[c] || "")].map((p) => el("span", { class: "pc " + R.colorOf(p) }, GLYPH[p.toLowerCase()])));
+    const tray = (c) => el("div", { class: "tray" }, [...(state.taken[c] || "")].map((p) => piece(state, p)));
 
     const moves = [];
     for (let i = 0; i < state.moves.length; i += 2) moves.push(el("li", {}, `${state.moves[i]} ${state.moves[i + 1] || ""}`));
@@ -110,9 +125,13 @@ export default {
       tray(flip ? "b" : "w"),
       promoting && el("div", { class: "promo", role: "dialog", "aria-label": "Promote to" },
         el("span", {}, "Promote to"),
-        [..."qrbn"].map((q) => el("button", { type: "button", class: "pc " + color, onclick: () => send({ ...promoting, promo: q }) }, GLYPH[q])),
+        [..."qrbn"].map((q) => el("button", { type: "button", class: "promo-pick", onclick: () => send({ ...promoting, promo: q }) }, piece(state, color === "w" ? q.toUpperCase() : q))),
         el("button", { type: "button", class: "ghost small", onclick: () => { promoting = null; rerender(); } }, "Cancel")),
       el("ol", { class: "movelist" }, moves),
+      color && el("label", { class: "army-pick" }, `Your army (${color === "w" ? "white" : "black"}) `,
+        el("select", {
+          onchange: (e) => { const v = e.target.value; act((s) => ({ state: { ...s, armies: { ...armies(s), [color]: v } } })); },
+        }, ARMY_CHOICES.map(([v, label]) => el("option", { value: v, selected: armies(state)[color] === v }, label)))),
       color && !state.result && el("button", {
         type: "button", class: "ghost small",
         onclick: () => confirm("Resign this game?") && act((s) => ({ state: { ...s, result: { winner: color === "w" ? "b" : "w", why: "resigned" } } })),

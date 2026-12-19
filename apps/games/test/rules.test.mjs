@@ -8,6 +8,9 @@ import * as B from "../site/js/games/battleship.js";
 import * as N from "../site/js/games/codenames.js";
 import * as T from "../site/js/games/tictactoe.js";
 import * as I from "../site/js/games/imposter.js";
+import * as AI from "../site/js/games/codenames-ai.js";
+import { ARMIES, look } from "../site/js/games/chess-armies.js";
+import chessGame from "../site/js/games/chess.js";
 
 const sq = (n) => (8 - Number(n[1])) * 8 + C.FILES.indexOf(n[0]);
 function playSan(pos, ...moves) {
@@ -246,4 +249,85 @@ test("imposter: three rounds then a vote, and two-word names stay whole", () => 
   for (let i = 0; i < 400; i++) words.add(I.deal([{ id: "a" }, { id: "b" }, { id: "c" }], { category: "vehicles" }).answer.word);
   assert.ok(words.has("hot air balloon") && words.has("truck") && !words.has("air"));
   assert.equal(I.tally({ a: "b", c: "b", b: "a" }).accused, "b");
+});
+
+test("chess: armies for each side, classic by default", () => {
+  const players = [{ id: "a" }, { id: "b" }];
+  assert.deepEqual(chessGame.start(players).state.armies, { w: "classic", b: "classic" });
+  assert.deepEqual(chessGame.start(players, { white: "english", black: "indian" }).state.armies, { w: "english", b: "indian" });
+  assert.deepEqual(chessGame.start(players, { white: "nope" }).state.armies, { w: "classic", b: "classic" });
+  for (const a of Object.values(ARMIES)) assert.deepEqual(Object.keys(a.pieces).sort(), ["b", "k", "n", "p", "q", "r"]);
+  assert.deepEqual(look("indian", "R"), { glyph: "🐘", name: "Hathi", emoji: true });
+  assert.equal(look("classic", "q").emoji, false);
+});
+
+test("codenames: computers take roles and play a whole game without a model", async () => {
+  const people = [{ id: "kid" }, { id: "mum" }];
+  const bots = [{ id: "r1", bot: true }, { id: "r2", bot: true }];
+  for (let i = 0; i < 10; i++) {
+    const { state } = N.deal([...people, ...bots], { spy: "computer" });
+    assert.ok(bots.some((b) => b.id === state.spymasters.red) && bots.some((b) => b.id === state.spymasters.blue));
+    assert.ok(state.teams.red.includes("kid") !== state.teams.red.includes("mum"), "one person per team");
+    assert.equal(N.guesser({ ...state, turn: "red" }), state.teams.red.find((p) => !p.startsWith("r")));
+    const coop = N.deal([{ id: "kid" }, { id: "r1", bot: true }], { spy: "people" }).state;
+    assert.equal(coop.spymasters.green, "kid");
+  }
+
+  // Everyone a computer: play to the end with the built-in word groups.
+  const all = [1, 2, 3, 4].map((n) => ({ id: "b" + n, bot: true }));
+  const game = N.default;
+  const { state, private: priv } = game.start(all, { spy: "any" });
+  let s = state;
+  let steps = 0;
+  while (!s.winner && steps++ < 400) {
+    const pid = game.turn(s);
+    const upd = s.pending ? game.auto(s, pid, priv[pid]) : await game.bot(s, pid, priv[pid]);
+    assert.ok(upd, `stuck at ${s.phase}`);
+    s = upd.state;
+  }
+  assert.ok(s.winner, "the game ended");
+  for (const l of s.log) assert.match(l.word, /^[a-z][a-z'-]*$/);
+});
+
+test("codenames: fallback clues are legal and avoid the assassin", () => {
+  const words = ["cat", "dog", "cow", "pig", "sun", "moon", "star", "comet", "pizza", "cake", "ship", "train", "bus", "car", "drum", "piano", "king", "queen", "ghost", "witch", "rose", "tree", "ice", "snow", "coin"];
+  const key = ["red", "red", "red", "assassin", "blue", "blue", "blue", "blue", ...Array(17).fill("neutral")];
+  const s = { mode: "teams", words, revealed: Array(25).fill(null), turn: "red", log: [] };
+  const clue = AI.fallbackClue(s, key);
+  assert.ok(clue.count >= 1 && !words.some((w) => w.includes(clue.word) || clue.word.includes(w)), JSON.stringify(clue));
+  const g = AI.GROUPS.find((x) => x.clues.includes(clue.word));
+  assert.ok(!g || !g.words.has("pig"), "never points at the assassin");
+  assert.match(clue.word, /^letter-[cd]$/, "cat, dog and cow share no safe group (pig is the assassin)");
+  assert.deepEqual(AI.fallbackGuesses(s, { word: "letter-c", count: 1 }), ["cat", "cow", "comet", "cake", "car", "coin"]);
+  assert.equal(AI.fallbackClue({ ...s, words: s.words.map((w) => (w === "pig" ? "rock" : w)) }, key).word, "animal");
+  assert.ok(AI.fallbackGuesses(s, { word: "space", count: 3 }).includes("comet"));
+});
+
+test("codenames: computers ask the model, and retry a clue that breaks the rules", async () => {
+  const words = ["cat", "dog", "cow", "pig", "sun", "moon", "star", "comet", "pizza", "cake", "ship", "train", "bus", "car", "drum", "piano", "king", "queen", "ghost", "witch", "rose", "tree", "ice", "snow", "coin"];
+  const key = ["red", "red", "red", "assassin", "blue", "blue", "blue", "blue", ...Array(17).fill("neutral")];
+  const calls = [];
+  const replies = [{ clue: "stars", count: 2 }, { clue: "pets", count: 2, targets: ["cat", "dog"] }, { guesses: ["dog", "Cat", "unicorn"] }];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    calls.push(JSON.parse(o.body));
+    return new Response(JSON.stringify({ text: "```json\n" + JSON.stringify(replies[calls.length - 1]) + "\n```" }));
+  };
+  try {
+    const game = N.default;
+    let s = { mode: "teams", bots: ["r1", "r2"], words, revealed: Array(25).fill(null), teams: { red: ["r1", "r2"], blue: ["b1", "b2"] },
+      spymasters: { red: "r1", blue: "b1" }, turn: "red", phase: "clue", clue: null, guessesLeft: 0, pending: null, log: [], winner: null, why: "" };
+    s = (await game.bot(s, "r1", key)).state;
+    assert.deepEqual(s.clue, { word: "pets", count: 2 }, "\"stars\" contains \"star\", so it asks again");
+    assert.match(calls[1].prompt, /wasn't allowed/);
+    assert.match(calls[0].prompt, /The assassin: pig/);
+    s = (await game.bot(s, "r2")).state;
+    assert.equal(s.words[s.pending.i], "dog");
+    s = game.auto(s, "r1", key).state;
+    s = (await game.bot(s, "r2")).state;
+    assert.equal(s.words[s.pending.i], "cat", "the plan is asked for once and followed");
+    assert.equal(calls.length, 3);
+  } finally {
+    globalThis.fetch = real;
+  }
 });

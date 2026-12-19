@@ -130,8 +130,15 @@ body.my-turn .room-head { box-shadow: 0 3px 0 var(--pop); }
 
 /* chess */
 .chess { display: grid; justify-items: center; gap: 6px; }
-.chess-board { display: grid; grid-template-columns: repeat(8, 1fr); width: min(560px, 94vw); aspect-ratio: 1; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-2); border: 6px solid #5a3e2b; }
-.sq { position: relative; border: 0; border-radius: 0; padding: 0; min-height: 0; display: grid; place-items: center; font-size: clamp(1.6rem, 8.6vw, 3.3rem); line-height: 1; }
+/* Fixed, equal tracks: what's on a square never changes its size. Pieces are
+   sized from the board's width (cqw), not from the window. */
+.chess-board { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); width: min(560px, 94vw); aspect-ratio: 1; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-2); border: 6px solid #5a3e2b; container-type: inline-size; }
+.sq { position: relative; border: 0; border-radius: 0; padding: 0; margin: 0; min-height: 0; min-width: 0; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; font-size: 9.6cqw; line-height: 1; transform: none !important; transition: none; }
+.sq > .pc { pointer-events: none; }
+.pc.army { display: inline-grid; place-items: center; width: 0.92em; height: 0.92em; border-radius: 50%; font-size: 1em; line-height: 1; text-shadow: none; }
+.sq > .pc.army { font-size: 7.4cqw; width: 1.42em; height: 1.42em; }
+.pc.army.w { background: radial-gradient(circle at 35% 30%, #fffdf6, #f1e2bd); box-shadow: inset 0 0 0 0.09em #c9a227, 0 0.06em 0.12em rgb(0 0 0 / 0.35); }
+.pc.army.b { background: radial-gradient(circle at 35% 30%, #4b4b55, #1f1f26); box-shadow: inset 0 0 0 0.09em #0c0c10, 0 0.06em 0.12em rgb(0 0 0 / 0.45); }
 .sq:disabled { opacity: 1; }
 .sq.light { background: #f0d9b5; }
 .sq.dark { background: #b58863; }
@@ -145,9 +152,13 @@ body.my-turn .room-head { box-shadow: 0 3px 0 var(--pop); }
 .sq i { position: absolute; font-style: normal; font-size: 0.68rem; font-weight: 700; opacity: 0.6; color: #3c2a1e; }
 .sq i.file { right: 3px; bottom: 1px; }
 .sq i.rank { left: 3px; top: 2px; }
-.tray { min-height: 1.6rem; font-size: 1.4rem; display: flex; flex-wrap: wrap; gap: 1px; width: min(560px, 94vw); }
+.tray { min-height: 1.9rem; font-size: 1.4rem; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: min(560px, 94vw); }
+.tray .pc.army { font-size: 1rem; width: 1.6em; height: 1.6em; }
 .promo { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-2); }
-.promo .pc { font-size: 2.2rem; background: #b58863; min-height: 56px; width: 56px; padding: 0; }
+.promo .promo-pick { font-size: 2.2rem; background: #b58863; min-height: 56px; width: 56px; padding: 0; display: grid; place-items: center; }
+.promo .promo-pick .pc.army { font-size: 1.5rem; width: 1.5em; height: 1.5em; }
+.army-pick { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.95rem; white-space: nowrap; }
+.army-pick select { font: inherit; padding: 6px 10px; border-radius: 10px; }
 .movelist { columns: 3; font-family: var(--font-mono); font-size: 0.85rem; max-width: 560px; width: 94vw; margin: 6px 0; color: var(--muted); }
 
 /* snakes & ladders */
