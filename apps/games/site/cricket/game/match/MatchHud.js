@@ -1,0 +1,687 @@
+import { Mathf } from "../core/Unity.js";
+import { Time } from "../core/Engine.js";
+import { Input } from "../core/Input.js";
+import { ControlPreset, DeliveryCamera } from "../core/GameSettings.js";
+import { ControlsHelp } from "../ui/ControlsHelp.js";
+import { nameOf } from "../../sim/core/Enum.js";
+import { Geometry, Bands, LengthBand } from "../../sim/core/Geometry.js";
+import { BowlerType, Handedness, BowlingSide, CreasePosition, DismissalType, MatchFormat, Footwork } from "../../sim/model/Enums.js";
+import { AssistLevel } from "../../sim/batting/ShotResolver.js";
+import { DeliveryProfiles } from "../../sim/bowling/DeliveryProfiles.js";
+import { FieldPresets } from "../../sim/fielding/FieldSetting.js";
+import { SessionState } from "../../sim/play/MatchSession.js";
+import { BowlingInput } from "./BowlingInput.js";
+import { PracticeMode } from "./MatchConfig.js";
+import { Phase } from "./MatchController.js";
+
+// ---- Tiny DOM kit: build once, then only touch what changed ----------------------------------------
+
+function h(tag, cls, parent, txt) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt != null) e.textContent = txt;
+  parent?.appendChild(e);
+  return e;
+}
+
+function btn(parent, label, onClick, cls = "") {
+  const b = h("button", `mh-btn ${cls}`.trim(), parent);
+  b.type = "button";
+  b.tabIndex = -1;
+  if (label != null) b.innerHTML = label;
+  b.addEventListener("click", (e) => {
+    e.preventDefault();
+    b.blur();
+    if (!b.disabled) onClick(e);
+  });
+  // Keep focus off buttons so Space never re-clicks one.
+  b.addEventListener("pointerdown", (e) => e.preventDefault());
+  return b;
+}
+
+function show(el, on) {
+  on = !!on;
+  if (el._shown !== on) {
+    el._shown = on;
+    el.hidden = !on;
+  }
+  return on;
+}
+
+function txt(el, s) {
+  s = s ?? "";
+  if (el._t !== s) {
+    el._t = s;
+    el.textContent = s;
+  }
+}
+
+function html(el, s) {
+  if (el._h !== s) {
+    el._h = s;
+    el.innerHTML = s;
+  }
+}
+
+function cls(el, name, on) {
+  on = !!on;
+  const k = `_c_${name}`;
+  if (el[k] !== on) {
+    el[k] = on;
+    el.classList.toggle(name, on);
+  }
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function slider(parent, label, min, max, step, get, set, fmt = (v) => v.toFixed(2)) {
+  const wrap = h("label", "mh-slider", parent);
+  const name = h("span", "mh-slider-label", wrap, label);
+  const input = h("input", "", wrap);
+  input.type = "range";
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.tabIndex = -1;
+  const val = h("span", "mh-slider-val", wrap);
+  input.addEventListener("input", () => set(parseFloat(input.value)));
+  const release = () => input.blur();
+  input.addEventListener("change", release);
+  input.addEventListener("pointerup", release);
+  return {
+    el: wrap,
+    name,
+    sync() {
+      const v = get();
+      if (document.activeElement !== input && input._v !== v) {
+        input._v = v;
+        input.value = String(v);
+      }
+      txt(val, fmt(v));
+    },
+  };
+}
+
+function rowsOf(list) {
+  return [...(list ?? [])].map((r) => (Array.isArray(r) ? { key: r[0], action: r[1] } : { key: r.key ?? r.item1, action: r.action ?? r.item2 }));
+}
+
+export function typeName(t) {
+  switch (t) {
+    case BowlerType.Fast: return "Fast";
+    case BowlerType.FastMedium: return "Fast-medium";
+    case BowlerType.Medium: return "Medium";
+    case BowlerType.OffSpin: return "Off-spin";
+    case BowlerType.LeftArmOrthodox: return "Left-arm orthodox";
+    case BowlerType.LegSpin: return "Leg-spin";
+    case BowlerType.LeftArmWrist: return "Left-arm wrist spin";
+    default: return "Part-time";
+  }
+}
+
+const CAMERA_NAMES = ["Broadcast", "Low broadcast", "Batter's eye", "Bowler's eye", "Side-on"];
+const CREASE_NAMES = ["Close to stumps", "Normal crease", "Wide of crease"];
+const CONTROL_NAMES = ["Classic keys", "Mouse", "Touch / swipe"];
+const ASSIST_NAMES = ["Beginner", "Pro", "Legend"];
+
+/** The match HUD (port of MatchController.Hud.cs's IMGUI). Mixed into MatchController. */
+export class MatchHud {
+  _initHud() {
+    this._showCard = false;
+    this._cardInnings = -1;
+    /** Full bowling options (deliveries, sliders, side, crease) are only shown when asked for. */
+    this.bowlingOptionsOpen = false;
+    this._hud = null;
+  }
+
+  _disposeHud() {
+    this._hud?.root.remove();
+    this._hud = null;
+  }
+
+  _buildHud() {
+    const host = document.getElementById("hud") ?? document.body;
+    this._hud?.root.remove();
+    const root = h("div", "mh", host);
+    const H = (this._hud = { root });
+
+    // Toss.
+    H.toss = h("div", "mh-panel mh-toss", root);
+    H.tossTitle = h("h2", "mh-h1", H.toss);
+    H.tossSub = h("div", "mh-small", H.toss);
+    H.tossPrompt = h("div", "mh-center mh-body", H.toss);
+    H.tossRow1 = h("div", "mh-row mh-row-2", H.toss);
+    btn(H.tossRow1, "Heads", () => this.callToss(true), "mh-big");
+    btn(H.tossRow1, "Tails", () => this.callToss(false), "mh-big");
+    H.tossRow2 = h("div", "mh-row mh-row-2", H.toss);
+    btn(H.tossRow2, "Bat", () => this.chooseAfterToss(true), "mh-big");
+    btn(H.tossRow2, "Bowl", () => this.chooseAfterToss(false), "mh-big");
+
+    // Score bug.
+    H.topLeft = h("div", "mh-topleft", root);
+    H.bug = h("div", "mh-bug", H.topLeft);
+    H.bugMain = h("div", "mh-bug-main", H.bug);
+    H.bugTeam = h("div", "mh-bug-team", H.bugMain);
+    H.bugScore = h("div", "mh-bug-score", H.bugMain);
+    H.bugOvers = h("div", "mh-bug-overs", H.bugMain);
+    H.bugPhase = h("div", "mh-pill mh-bug-phase", H.bugMain);
+    H.bugTarget = h("div", "mh-bug-target", H.bugMain);
+    H.bugPlayers = h("div", "mh-bug-players", H.bug);
+    const bats = h("div", "mh-bug-bats", H.bugPlayers);
+    H.bugStriker = h("div", "mh-bug-line mh-on-strike", bats);
+    H.bugNonStriker = h("div", "mh-bug-line", bats);
+    const bowl = h("div", "mh-bug-bowl", H.bugPlayers);
+    h("div", "mh-bug-label", bowl, "Bowling");
+    H.bugBowler = h("div", "mh-bug-line", bowl);
+    H.bugSituation = h("div", "mh-bug-situation", H.bug);
+    H.practice = h("div", "mh-bug-practice", H.bug);
+    h("div", "mh-h2", H.practice, "PRACTICE NETS");
+    H.practiceStats = h("div", "mh-body", H.practice);
+    H.practiceLine = h("div", "mh-small", H.practice);
+    H.over = h("div", "mh-over", H.topLeft);
+    h("span", "mh-over-label", H.over, "This over");
+    H.overBalls = h("div", "mh-over-balls", H.over);
+
+    // Top buttons.
+    H.top = h("div", "mh-top", root);
+    H.topRow = h("div", "mh-top-row", H.top);
+    H.fieldBtn = btn(H.topRow, "Field", () => this.openFieldEditor());
+    H.skipBtn = btn(H.topRow, "Skip ▶▶", () => this.skipBall());
+    H.scoreBtn = btn(H.topRow, "Score", () => { this._showCard = !this._showCard; });
+    btn(H.topRow, "Camera", () => this.cycleCamera());
+    btn(H.topRow, "Menu", () => { this.paused = !this.paused; });
+    H.camLine = h("div", "mh-small mh-camline", H.top);
+
+    // Banner and caption.
+    H.banner = h("div", "mh-banner", root);
+    H.bannerMain = h("div", "mh-banner-main", H.banner);
+    H.bannerSub = h("div", "mh-banner-sub", H.banner);
+    H.caption = h("div", "mh-caption", root);
+
+    // Controls card.
+    H.card = h("div", "mh-panel mh-card", root);
+
+    // Bowler picker.
+    H.picker = h("div", "mh-panel mh-picker", root);
+
+    // Compact bowling bar.
+    H.bowlWrap = h("div", "mh-bowlwrap", root);
+    H.bowlHint = h("div", "mh-small mh-center mh-bowlhint", H.bowlWrap);
+    H.bowlBar = h("div", "mh-bowlbar", H.bowlWrap);
+    btn(H.bowlBar, "◀", () => { const n = this.bowling.repertoire.length; this.bowling.select((this.bowling.deliveryIndex + n - 1) % n); }, "mh-arrow");
+    H.bowlName = h("div", "mh-bowlname", H.bowlBar);
+    btn(H.bowlBar, "▶", () => { const n = this.bowling.repertoire.length; this.bowling.select((this.bowling.deliveryIndex + 1) % n); }, "mh-arrow");
+    H.pace = slider(H.bowlBar, "Pace", 0.3, 1, 0.01, () => this.bowling.effort, (v) => { this.bowling.effort = v; });
+    H.sideBtn = btn(H.bowlBar, "Over", () => this.bowling.toggleSide(), "mh-side");
+    btn(H.bowlBar, "Options<small>M</small>", () => { this.bowlingOptionsOpen = true; }, "mh-opt");
+    btn(H.bowlBar, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl");
+
+    // Full bowling options.
+    H.opts = h("div", "mh-panel mh-opts", root);
+    const optsHead = h("div", "mh-opts-head", H.opts);
+    H.optsTitle = h("div", "mh-h2", optsHead);
+    btn(optsHead, "Hide<small>M</small>", () => { this.bowlingOptionsOpen = false; }, "mh-opt");
+    H.optsDeliveries = h("div", "mh-opts-deliveries", H.opts);
+    const optsBody = h("div", "mh-opts-body", H.opts);
+    const sliders = h("div", "mh-opts-sliders", optsBody);
+    H.effort = slider(sliders, "Effort (pace)", 0.3, 1, 0.01, () => this.bowling.effort, (v) => { this.bowling.effort = v; });
+    H.variation = slider(sliders, "Swing / spin", 0, 1, 0.01, () => this.bowling.variation, (v) => { this.bowling.variation = v; });
+    const optBtns = h("div", "mh-opts-btns", optsBody);
+    H.optSide = btn(optBtns, "", () => this.bowling.toggleSide());
+    H.optCrease = btn(optBtns, "", () => { this.bowling.crease = (this.bowling.crease + 1) % 3; });
+    const optInfo = h("div", "mh-opts-info", optsBody);
+    H.optLength = h("div", "mh-small", optInfo);
+    h("div", "mh-small mh-dim", optInfo, "Drag the yellow marker (or WASD) to set line and length. 1–9 picks a delivery, O switches sides.");
+    btn(optsBody, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl-big");
+
+    // Release meter.
+    H.release = h("div", "mh-release", root);
+    H.releaseLabel = h("div", "mh-center mh-body", H.release);
+    const bar = h("div", "mh-release-bar", H.release);
+    const ok = 0.14, good = 0.06;
+    const okZone = h("div", "mh-zone mh-zone-ok", bar);
+    okZone.style.left = `${(BowlingInput.SweetSpot - ok) * 100}%`;
+    okZone.style.width = `${ok * 200}%`;
+    const goodZone = h("div", "mh-zone mh-zone-good", bar);
+    goodZone.style.left = `${(BowlingInput.SweetSpot - good) * 100}%`;
+    goodZone.style.width = `${good * 200}%`;
+    H.needle = h("div", "mh-needle", bar);
+
+    // Batting: aim read-out, touch toggles, timing.
+    H.aim = h("div", "mh-aim", root);
+    H.touch = h("div", "mh-touch", root);
+    H.loftBtn = btn(H.touch, "LOFT", () => { this.batting.touchLoft = !this.batting.touchLoft; }, "mh-big");
+    H.frontBtn = btn(H.touch, "FRONT", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Front ? Footwork.Auto : Footwork.Front; }, "mh-big");
+    H.backBtn = btn(H.touch, "BACK", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Back ? Footwork.Auto : Footwork.Back; }, "mh-big");
+    H.timing = h("div", "mh-timing", root);
+
+    // Field editor.
+    H.fieldLabels = h("div", "mh-fieldlabels", root);
+    H.fieldLabelPool = [];
+    H.fieldPanel = h("div", "mh-panel mh-fieldpanel", root);
+    h("div", "mh-h2", H.fieldPanel, "Set the field");
+    h("div", "mh-small", H.fieldPanel, "Drag fielders to move them. Presets:");
+    const presets = h("div", "mh-col", H.fieldPanel);
+    for (const preset of FieldPresets.all()) btn(presets, esc(preset.name), () => this.applyPreset(preset));
+    H.keeperBtn = btn(H.fieldPanel, "", () => this.toggleKeeperUp());
+    H.viewBtn = btn(H.fieldPanel, "", () => this.toggleFieldView());
+    H.fieldIssues = h("div", "mh-small mh-issues", H.fieldPanel);
+    H.fieldDone = h("div", "mh-fielddone", root);
+    btn(H.fieldDone, "Cancel", () => this.closeFieldEditor(false), "mh-big");
+    H.doneBtn = btn(H.fieldDone, "Done", () => this.closeFieldEditor(true), "mh-big mh-primary");
+
+    // Innings break.
+    H.brk = h("div", "mh-panel mh-break", root);
+    h("div", "mh-h1", H.brk, "Innings break");
+    H.brkLines = h("div", "mh-lines", H.brk);
+    H.brkFollow = h("div", "mh-body", H.brk, "You can enforce the follow-on.");
+    H.brkRowFollow = h("div", "mh-row mh-row-2", H.brk);
+    btn(H.brkRowFollow, "Enforce follow-on", () => this.continueAfterBreak(true), "mh-big");
+    btn(H.brkRowFollow, "Bat again", () => this.continueAfterBreak(false), "mh-big");
+    H.brkRow = h("div", "mh-row mh-row-2", H.brk);
+    H.brkCardBtn = btn(H.brkRow, "Scorecard", () => { this._showCard = !this._showCard; }, "mh-big");
+    btn(H.brkRow, "Continue", () => this.continueAfterBreak(false), "mh-big mh-primary");
+
+    // Result.
+    H.fin = h("div", "mh-panel mh-finished", root);
+    h("div", "mh-h1", H.fin, "Match over");
+    H.finResult = h("div", "mh-h2 mh-accent", H.fin);
+    H.finLines = h("div", "mh-lines", H.fin);
+    const finRow = h("div", "mh-row mh-row-2", H.fin);
+    H.finCardBtn = btn(finRow, "Scorecard", () => { this._showCard = !this._showCard; }, "mh-big");
+    H.finExit = btn(finRow, "Main menu", () => this.exit(), "mh-big mh-primary");
+
+    // Scorecard.
+    H.sc = h("div", "mh-panel mh-scorecard", root);
+
+    // Pause.
+    H.pause = h("div", "mh-pause", root);
+    const pp = h("div", "mh-panel mh-pausepanel", H.pause);
+    h("div", "mh-h1", pp, "Paused");
+    btn(pp, "Resume", () => { this.paused = false; }, "mh-primary");
+    H.pSimOver = btn(pp, "Simulate to end of over", () => { this.paused = false; this.simToEndOfOver(); });
+    H.pSimInn = btn(pp, "Simulate innings", () => { this.paused = false; this.simInnings(); });
+    H.pSimMatch = btn(pp, "Simulate match", () => { this.paused = false; this.simMatch(); });
+    H.pDeclare = btn(pp, "Declare innings", () => { this.paused = false; this.declare(); });
+    H.pControls = btn(pp, "", () => { this.settings.controls = (this.settings.controls + 1) % 3; });
+    H.pAssist = btn(pp, "", () => {
+      this.settings.assist = (this.settings.assist + 1) % 3;
+      this.s.setup.assist = this.settings.assist;
+    });
+    H.pSpeed = slider(pp, "Ball speed", 0.4, 1, 0.01, () => this.settings.deliverySpeed, (v) => { this.settings.deliverySpeed = v; }, (v) => `${v.toFixed(2)}x`);
+    H.pMarker = btn(pp, "", () => { this.settings.showPitchMarkerWhenBatting = !this.settings.showPitchMarkerWhenBatting; }, "mh-toggle");
+    H.pCommentary = btn(pp, "", () => { this.settings.commentary = !this.settings.commentary; }, "mh-toggle");
+    btn(pp, "Quit to menu", () => { this.paused = false; this.exit(); });
+
+    for (const k of Object.keys(H)) if (H[k] instanceof HTMLElement && H[k] !== root && H[k].parentElement === root) show(H[k], false);
+  }
+
+  _drawHud() {
+    const H = this._hud;
+    if (!H || this.s == null) return;
+    const S = this.s;
+    const inToss = this.phase === Phase.Toss;
+
+    if (show(H.toss, inToss)) this._drawToss();
+    const sc = this.score;
+    show(H.topLeft, !inToss);
+    show(H.bug, !inToss && sc != null);
+    show(H.over, !inToss && sc != null && this.cfg.practice === PracticeMode.None);
+    if (!inToss && sc) this._drawScoreBug();
+    if (show(H.top, !inToss)) this._drawTopButtons();
+    this._drawBanner(!inToss);
+    this._drawCaption(!inToss);
+
+    const editing = !inToss && this.fieldEditing;
+    show(H.fieldLabels, editing);
+    show(H.fieldPanel, editing);
+    show(H.fieldDone, editing);
+    if (editing) this._drawFieldEditor();
+
+    const live = !inToss && !editing;
+    const picker = live && this.awaitingUserBowler;
+    const bowlPanel = live && !picker && this.awaitingUserDelivery;
+    if (show(H.picker, picker)) this._drawBowlerPicker();
+    show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen);
+    show(H.opts, bowlPanel && this.bowlingOptionsOpen);
+    if (bowlPanel) this._drawBowlingPanel();
+    if (show(H.release, live && this.showReleaseMeter)) this._drawReleaseMeter();
+
+    const battingHelp = live && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
+    show(H.aim, battingHelp);
+    show(H.touch, battingHelp && this.settings.controls === ControlPreset.Touch);
+    if (battingHelp) this._drawBattingHelp();
+    let card = null;
+    if (this.settings.controlsCard) {
+      if (battingHelp) card = { title: "Batting · H hides", rows: rowsOf(ControlsHelp.batting(this.settings.controls)), tip: ControlsHelp.battingTip };
+      else if (bowlPanel && !this.bowlingOptionsOpen) card = { title: "Bowling · H hides", rows: rowsOf(ControlsHelp.bowling), tip: ControlsHelp.bowlingTip };
+    }
+    if (show(H.card, card != null)) this._drawCard(card);
+
+    const timing = live && !!this.timingFeedback && this.userBattingNow && (this.phase === Phase.Outcome || this.phase === Phase.PreBall);
+    if (show(H.timing, timing)) this._drawTiming();
+
+    if (show(H.brk, live && this.phase === Phase.InningsBreak)) this._drawInningsBreak();
+    if (show(H.fin, live && this.phase === Phase.Finished)) this._drawFinished();
+    const cardOn = live && (this._showCard || Input.getKey("Tab")) && S.match.inningsList.length > 0;
+    if (show(H.sc, cardOn)) this._drawScorecard();
+    if (show(H.pause, live && this.paused)) this._drawPause();
+  }
+
+  // ---- Toss ---------------------------------------------------------------------------------
+
+  _drawToss() {
+    const H = this._hud;
+    const cfg = this.cfg;
+    txt(H.tossTitle, `${cfg.home.name} v ${cfg.away.name}`);
+    txt(H.tossSub, `${cfg.stadium.name}, ${cfg.stadium.city} · ${this._formatName()}`);
+    const won = this.tossCalled && this.tossWinnerId === cfg.userTeamId;
+    txt(H.tossPrompt, !this.tossCalled ? "Call the toss" : won ? "You won the toss! You will…" : "");
+    show(H.tossRow1, !this.tossCalled);
+    show(H.tossRow2, won);
+  }
+
+  _formatName() {
+    const rules = this.cfg.rules;
+    if (this.cfg.practice !== PracticeMode.None) return "Practice";
+    return rules.format === MatchFormat.Test ? "Test match" : `${rules.oversPerInnings}-over ${rules.format === MatchFormat.T20 ? "T20" : "ODI"}`;
+  }
+
+  // ---- Scoreboard -----------------------------------------------------------------------------
+
+  _drawScoreBug() {
+    const H = this._hud;
+    const sc = this.score;
+    const practice = this.cfg.practice !== PracticeMode.None;
+    show(H.practice, practice);
+    show(H.bugMain, !practice);
+    show(H.bugPlayers, !practice);
+    show(H.bugSituation, !practice);
+    if (practice) {
+      txt(H.practiceStats, `Balls ${this.practiceBalls} · Runs ${this.practiceRuns} · Out ${this.practiceOuts}`);
+      txt(H.practiceLine, `${sc.striker.trim()}     ${sc.bowler}`);
+      return;
+    }
+    txt(H.bugTeam, sc.battingShort);
+    txt(H.bugScore, sc.score);
+    txt(H.bugOvers, `(${sc.overs})`);
+    if (show(H.bugPhase, !!sc.phase)) txt(H.bugPhase, sc.phase);
+    if (show(H.bugTarget, sc.target != null)) txt(H.bugTarget, `Target ${sc.target}`);
+    html(H.bugStriker, sc.strikerName ? `<span class="mh-strike">▶</span><span class="mh-name">${esc(sc.strikerName)}</span><span class="mh-fig">${esc(sc.strikerFigures)}</span>` : "");
+    html(H.bugNonStriker, sc.nonStrikerName ? `<span class="mh-strike"></span><span class="mh-name">${esc(sc.nonStrikerName)}</span><span class="mh-fig">${esc(sc.nonStrikerFigures)}</span>` : "");
+    html(H.bugBowler, sc.bowlerName ? `<span class="mh-name">${esc(sc.bowlerName)}</span><span class="mh-fig">${esc(sc.bowlerFigures)}</span>` : "");
+    txt(H.bugSituation, sc.situation);
+
+    const balls = this.thisOver.slice(-10);
+    const key = balls.join("|");
+    if (H.overBalls._k !== key) {
+      H.overBalls._k = key;
+      H.overBalls.textContent = "";
+      for (const b of balls) {
+        const kind = b === "W" ? "mh-ball-w" : b === "4" || b === "6" ? "mh-ball-b" : "";
+        h("span", `mh-ball ${kind}`, H.overBalls, b);
+      }
+    }
+  }
+
+  _drawTopButtons() {
+    const H = this._hud;
+    cls(H.scoreBtn, "mh-sel", this._showCard);
+    const canField = this.canEditField;
+    show(H.fieldBtn, canField);
+    show(H.skipBtn, !canField && ((this.phase === Phase.Flight && this._report != null) || this.phase === Phase.Outcome));
+    txt(H.camLine, `Camera: ${CAMERA_NAMES[this.settings.camera] ?? nameOf(DeliveryCamera, this.settings.camera)}  ·  C cycles · Tab scorecard · Esc menu`);
+  }
+
+  _drawBanner(allowed) {
+    const H = this._hud;
+    if (!show(H.banner, allowed && !!this.banner)) return;
+    const age = Time.time - this.bannerTime;
+    const a = Mathf.clamp01(1 - (age - 1.6) / 0.6);
+    const pop = 1 + 0.25 * Math.exp(-age * 10);
+    txt(H.bannerMain, this.banner);
+    if (show(H.bannerSub, !!this.bannerSub)) txt(H.bannerSub, this.bannerSub);
+    H.banner.style.opacity = a.toFixed(3);
+    H.banner.style.setProperty("--pop", pop.toFixed(3));
+    H.banner.style.setProperty("--banner-color", this.bannerColor.toCss());
+  }
+
+  _drawCaption(allowed) {
+    const H = this._hud;
+    const v = this.voice;
+    const caption = v?.caption;
+    const age = v ? Time.time - (v.captionTime ?? 0) : 99;
+    if (!show(H.caption, allowed && !!caption && this.settings.commentary && age <= 6)) return;
+    txt(H.caption, caption);
+    H.caption.style.opacity = Mathf.clamp01(6 - age).toFixed(3);
+  }
+
+  _drawTiming() {
+    const H = this._hud;
+    const t = this.timingFeedback;
+    txt(H.timing, `Timing: ${t}`);
+    const kind = t.startsWith("Perfect") ? "good" : t.startsWith("Good") ? "ok" : t.startsWith("Left") ? "neutral" : "bad";
+    if (H.timing._kind !== kind) {
+      H.timing._kind = kind;
+      H.timing.dataset.kind = kind;
+    }
+  }
+
+  _drawCard(card) {
+    const H = this._hud;
+    const key = card.title + card.rows.map((r) => r.key + r.action).join("|");
+    if (H.card._k === key) return;
+    H.card._k = key;
+    H.card.textContent = "";
+    h("div", "mh-h2", H.card, card.title);
+    const list = h("div", "mh-keys", H.card);
+    for (const r of card.rows) {
+      const row = h("div", "mh-keyrow", list);
+      h("span", "mh-keycap", row, r.key);
+      h("span", "mh-keyaction", row, r.action);
+    }
+    if (card.tip) h("div", "mh-small mh-tip", H.card, card.tip);
+  }
+
+  // ---- Bowling -------------------------------------------------------------------------------
+
+  _drawBowlerPicker() {
+    const H = this._hud;
+    const S = this.s;
+    const list = S.availableBowlers();
+    const inn = S.innings;
+    const key = `${inn.currentOver}|${list.map((p) => p.id).join(",")}|${inn.bowlers.map((b) => b.legalBalls + ":" + b.runs).join(",")}`;
+    if (H.picker._k === key) return;
+    H.picker._k = key;
+    H.picker.textContent = "";
+    h("div", "mh-h2", H.picker, `Over ${inn.currentOver + 1} — choose your bowler`);
+    const col = h("div", "mh-col mh-picklist", H.picker);
+    for (const p of list) {
+      const card = inn.bowlers.find((b) => b.playerId === p.id);
+      const figs = card == null ? "—" : `${card.oversText}-${card.maidens}-${card.runs}-${card.wickets}`;
+      btn(col, `<span class="mh-pick-name">${esc(p.shortName)}</span><small>${esc(typeName(p.bowling.type))} · ${p.bowling.paceKph} km/h · ${figs}</small>`,
+        () => this.startOver(p.id), "mh-pick");
+    }
+    btn(col, "Let the captain decide", () => this.startOver(null), "mh-pick mh-dimbtn");
+  }
+
+  _drawBowlingPanel() {
+    const H = this._hud;
+    const S = this.s;
+    const b = this.bowling;
+    const n = b.repertoire.length;
+    const deliveryName = (d) => DeliveryProfiles.get(d)?.displayName ?? "";
+    if (!this.bowlingOptionsOpen) {
+      html(H.bowlName, `<small>${b.deliveryIndex + 1}</small> ${esc(n ? deliveryName(b.repertoire[b.deliveryIndex]) : "")}`);
+      H.pace.sync();
+      txt(H.sideBtn, b.side === BowlingSide.OverTheWicket ? "Over" : "Round");
+      txt(H.bowlHint, `${S.bowler.shortName} to ${S.striker.shortName} · drag the marker or WASD for line and length`);
+      return;
+    }
+    const bowler = S.bowler;
+    txt(H.optsTitle, `${bowler.shortName} · ${typeName(bowler.bowling.type)} · to ${S.striker.shortName} (${S.striker.battingHand === Handedness.Right ? "RHB" : "LHB"})`);
+    const key = `${b.repertoire.join(",")}`;
+    if (H.optsDeliveries._k !== key) {
+      H.optsDeliveries._k = key;
+      H.optsDeliveries.textContent = "";
+      H.deliveryBtns = b.repertoire.map((d, i) => btn(H.optsDeliveries, `<small>${i + 1}</small> ${esc(deliveryName(d))}`, () => b.select(i), "mh-delivery"));
+    }
+    H.deliveryBtns?.forEach((e, i) => cls(e, "mh-sel", i === b.deliveryIndex));
+    H.effort.sync();
+    H.variation.sync();
+    txt(H.optSide, b.side === BowlingSide.OverTheWicket ? "Over the wicket" : "Round the wicket");
+    txt(H.optCrease, CREASE_NAMES[b.crease] ?? nameOf(CreasePosition, b.crease));
+    const len = Geometry.strikerStumpsZ - b.targetZ;
+    txt(H.optLength, `Length: ${nameOf(LengthBand, Bands.length(b.targetZ))} (${len.toFixed(1)} m)`);
+  }
+
+  _drawReleaseMeter() {
+    const H = this._hud;
+    const hit = this.bowling.releaseMeterHit;
+    const needle = hit ?? this.runUpProgress;
+    H.needle.style.left = `${(needle * 100).toFixed(2)}%`;
+    txt(H.releaseLabel, hit != null ? "Released" : "Press Space / tap in the green to release");
+  }
+
+  // ---- Batting --------------------------------------------------------------------------------
+
+  _drawBattingHelp() {
+    const H = this._hud;
+    const aimDeg = this.batting.aimDeg;
+    const aim = aimDeg != null ? `Aim: ${this.constructor.aimRegion(aimDeg)} (${Math.round(aimDeg)}°)` : "Aim: auto";
+    txt(H.aim, `${aim}   ·   H: controls`);
+    if (this.settings.controls !== ControlPreset.Touch) return;
+    cls(H.loftBtn, "mh-sel", this.batting.touchLoft);
+    cls(H.frontBtn, "mh-sel", this.batting.touchFoot === Footwork.Front);
+    cls(H.backBtn, "mh-sel", this.batting.touchFoot === Footwork.Back);
+  }
+
+  // ---- Field editor ------------------------------------------------------------------------------
+
+  _drawFieldEditor() {
+    const H = this._hud;
+    const labels = this.fieldLabels();
+    while (H.fieldLabelPool.length < labels.length) {
+      const e = h("div", "mh-flabel", H.fieldLabels);
+      e._name = h("div", "mh-flabel-name", e);
+      e._player = h("div", "mh-flabel-player", e);
+      H.fieldLabelPool.push(e);
+    }
+    H.fieldLabelPool.forEach((e, i) => {
+      const l = labels[i];
+      if (!show(e, !!l)) return;
+      txt(e._name, l.name);
+      txt(e._player, l.player);
+      cls(e, "mh-dragging", l.dragging);
+      e.style.transform = `translate(${(l.x - 80).toFixed(1)}px, ${(l.y - 46).toFixed(1)}px)`;
+    });
+    const f = this.editingField;
+    txt(H.keeperBtn, f?.keeperStandingUp ? "Keeper: standing up" : "Keeper: standing back");
+    txt(H.viewBtn, this.groundView ? "View: ground level" : "View: overhead");
+    const issues = this.fieldIssues();
+    txt(H.fieldIssues, issues.length === 0 ? "Field is legal." : issues.join("\n"));
+    cls(H.fieldIssues, "mh-bad", issues.length > 0);
+    cls(H.fieldIssues, "mh-good", issues.length === 0);
+    H.doneBtn.disabled = issues.length > 0;
+  }
+
+  // ---- Breaks, result, pause, scorecard --------------------------------------------------------
+
+  _lines(el, lines) {
+    const key = lines.join("|");
+    if (el._k === key) return;
+    el._k = key;
+    el.textContent = "";
+    for (const l of lines) h("div", "mh-line", el, l);
+  }
+
+  _drawInningsBreak() {
+    const H = this._hud;
+    this._lines(H.brkLines, this.score?.inningsSummaries ?? []);
+    const fo = this.canEnforceFollowOn;
+    show(H.brkFollow, fo);
+    show(H.brkRowFollow, fo);
+    show(H.brkRow, !fo);
+    cls(H.brkCardBtn, "mh-sel", this._showCard);
+  }
+
+  _drawFinished() {
+    const H = this._hud;
+    txt(H.finResult, this.score?.result ?? "");
+    this._lines(H.finLines, this.score?.inningsSummaries ?? []);
+    cls(H.finCardBtn, "mh-sel", this._showCard);
+    txt(H.finExit, this.cfg.tournament != null ? "Back to tournament" : "Main menu");
+  }
+
+  _drawPause() {
+    const H = this._hud;
+    const S = this.s;
+    const between = this.phase === Phase.PreBall || this.phase === Phase.PreOver || this.phase === Phase.Outcome || this.phase === Phase.InningsBreak;
+    const live = this.cfg.practice === PracticeMode.None && S.state !== SessionState.Finished;
+    H.pSimOver.disabled = H.pSimInn.disabled = H.pSimMatch.disabled = !(between && live);
+    show(H.pDeclare, !this.cfg.rules.isLimitedOvers && this.userBattingNow);
+    H.pDeclare.disabled = !between;
+    html(H.pControls, `<span>Controls</span><b>${CONTROL_NAMES[this.settings.controls] ?? ""}</b>`);
+    html(H.pAssist, `<span>Timing assist</span><b>${ASSIST_NAMES[this.settings.assist] ?? nameOf(AssistLevel, this.settings.assist)}</b>`);
+    H.pSpeed.sync();
+    html(H.pMarker, `<span>Show bounce marker when batting</span><b>${this.settings.showPitchMarkerWhenBatting ? "On" : "Off"}</b>`);
+    cls(H.pMarker, "mh-sel", this.settings.showPitchMarkerWhenBatting);
+    html(H.pCommentary, `<span>Commentary</span><b>${this.settings.commentary ? "On" : "Off"}</b>`);
+    cls(H.pCommentary, "mh-sel", this.settings.commentary);
+  }
+
+  _drawScorecard() {
+    const H = this._hud;
+    const S = this.s;
+    const list = S.match.inningsList;
+    const idx = this._cardInnings < 0 || this._cardInnings >= list.length ? list.length - 1 : this._cardInnings;
+    const inn = list[idx];
+    const key = `${idx}/${list.length}/${inn.runs}/${inn.wickets}/${inn.legalBalls}/${inn.extras.total}/${inn.isComplete}/${inn.strikerIndex}/${inn.nonStrikerIndex}`;
+    if (H.sc._k === key) return;
+    H.sc._k = key;
+    H.sc.textContent = "";
+    const head = h("div", "mh-sc-head", H.sc);
+    h("div", "mh-h2", head, `${S.teamById(inn.battingTeamId).name} — ${inn.runs}/${inn.wickets} (${inn.oversText} ov)`);
+    const tabs = h("div", "mh-sc-tabs", head);
+    for (let i = 0; i < list.length; i++) {
+      const b = btn(tabs, String(i + 1), () => { this._cardInnings = i; }, "mh-tab");
+      cls(b, "mh-sel", i === idx);
+    }
+    const table = (cols, rows, numFrom) => {
+      const t = h("table", "mh-table", H.sc);
+      const tr = h("tr", "", h("thead", "", t));
+      cols.forEach((c, i) => h("th", i >= numFrom ? "mh-num" : "", tr, c));
+      const tb = h("tbody", "", t);
+      for (const r of rows) {
+        const row = h("tr", "", tb);
+        r.forEach((c, i) => h("td", i >= numFrom ? "mh-num" : "", row, c));
+      }
+    };
+    const bat = inn.batters.filter((b) => b.batted).map((c) => {
+      const p = S.p(c.playerId);
+      const how = c.dismissal != null ? this._dismissalText(c.dismissal) : inn.isComplete ? "not out" : (c === inn.striker || c === inn.nonStriker) ? "batting" : "not out";
+      return [p?.shortName ?? c.playerId, how, String(c.runs), String(c.balls), String(c.fours), String(c.sixes), c.strikeRate.toFixed(1)];
+    });
+    table(["Batter", "", "R", "B", "4s", "6s", "SR"], bat, 2);
+    const e = inn.extras;
+    h("div", "mh-small mh-extras", H.sc, `Extras ${e.total} (w ${e.wides}, nb ${e.noBalls}, b ${e.byes}, lb ${e.legByes})`);
+    const bowl = inn.bowlers.map((b) => [S.p(b.playerId)?.shortName ?? b.playerId, b.oversText, String(b.maidens), String(b.runs), String(b.wickets), b.economy.toFixed(2)]);
+    table(["Bowler", "O", "M", "R", "W", "Econ"], bowl, 1);
+  }
+
+  _dismissalText(d) {
+    const S = this.s;
+    const bowler = () => S.p(d.bowlerId)?.shortName ?? "";
+    const fielder = () => S.p(d.fielderId)?.shortName ?? "";
+    switch (d.type) {
+      case DismissalType.Bowled: return `b ${bowler()}`;
+      case DismissalType.Caught: return d.fielderId === d.bowlerId ? `c & b ${bowler()}` : `c ${fielder()} b ${bowler()}`;
+      case DismissalType.Lbw: return `lbw b ${bowler()}`;
+      case DismissalType.Stumped: return `st ${fielder()} b ${bowler()}`;
+      case DismissalType.RunOut: return `run out (${fielder()})`;
+      default: return nameOf(DismissalType, d.type);
+    }
+  }
+}

@@ -1,0 +1,238 @@
+import { Mathf, V, v3 } from "../core/Unity.js";
+import { Engine, Time } from "../core/Engine.js";
+import { Input, TouchPhase } from "../core/Input.js";
+import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
+import { Footwork, Handedness } from "../../sim/model/Enums.js";
+import { ControlPreset } from "../core/GameSettings.js";
+
+/** The IMGUI virtual canvas scale (1600×900 reference) the Unity swipe lengths were measured in. */
+export function uiScale() {
+  const w = typeof window !== "undefined" ? window.innerWidth : 1600;
+  const h = typeof window !== "undefined" ? window.innerHeight : 900;
+  return Math.max(0.35, Math.min(w / 1600, h / 900));
+}
+
+/**
+ * Turns keyboard, mouse or touch input into a device-independent ShotIntent.
+ * Classic keys: arrows/WASD steer an aim arrow to any angle (diagonals included),
+ * Space/J ground shot, K lofted, L defend, hold Shift for power, Q/E front/back foot, R charge.
+ * Mouse: point where you want to hit it, left click ground, right click lofted, middle/Space defend.
+ * Touch: swipe the way the ball should go (longer = harder), tap to defend, LOFT/FRONT/BACK toggles.
+ */
+export class BattingInput {
+  /** Degrees per second the aim turns while a direction is held (tap to nudge, hold to sweep). */
+  static AimTurnRate = 220;
+
+  constructor() {
+    this.preset = ControlPreset.Classic;
+    this.touchLoft = false;
+    this.touchFoot = Footwork.Auto;
+    /** Batter-frame aim (0 straight, +off side, -leg side). Null until the player aims; then the shot goes there. */
+    this.aimDeg = null;
+    this._touchStart = { x: 0, y: 0 };
+    this._touchStartTime = 0;
+    this._touching = false;
+  }
+
+  get hint() {
+    switch (this.preset) {
+      case ControlPreset.Mouse: return "Point to aim · Left click: ground · Right click: lofted · Space: defend · Q/E: front/back foot · Shift: power";
+      case ControlPreset.Touch: return "Swipe where the ball should go (longer = harder) · Tap: defend · Toggle LOFT / FRONT / BACK";
+      default: return "Arrows/WASD steer the aim (diagonals too) · Space/J: ground · K: lofted · L: defend · Shift: power";
+    }
+  }
+
+  resetBall() {
+    this.aimDeg = null;
+    this.touchLoft = false;
+    this.touchFoot = Footwork.Auto;
+    this._touching = false;
+  }
+
+  /** Returns an intent once the player commits to a shot this frame, else null. */
+  poll(ballTime, latency, strikerPos, hand, autoAngle) {
+    const t = ballTime - latency;
+    switch (this.preset) {
+      case ControlPreset.Mouse: return this._pollMouse(t, strikerPos, hand, autoAngle);
+      case ControlPreset.Touch: return this._pollTouch(t, hand);
+      default: return this._pollClassic(t, hand, autoAngle);
+    }
+  }
+
+  /**
+   * Called every frame while the player is batting. Keys (including diagonals) give a target direction on
+   * screen; the aim turns toward it, so any angle can be chosen. The mouse aims at the pointer.
+   */
+  updateAim(strikerPos, hand, autoAngle, dt) {
+    if (this.preset === ControlPreset.Mouse) {
+      const m = Input.mousePosition;
+      const p = BattingInput.groundPoint(m);
+      if (p) {
+        const dir = V.sub(p, strikerPos);
+        dir.y = 0;
+        if (V.magnitude(dir) > 1.5) this.aimDeg = BattingInput.batterAngle(dir, hand);
+      }
+      return;
+    }
+    if (this.preset !== ControlPreset.Classic) return;
+    const held = BattingInput.heldDirection(BattingInput.camForward(), BattingInput.camRight());
+    this.stepAim(held, hand, autoAngle, dt);
+  }
+
+  /** Turns the aim toward a held world direction (pure: used by updateAim and tests). */
+  stepAim(held, hand, autoAngle, dt) {
+    if (V.sqrMagnitude(held) < 1e-4) return;
+    const target = BattingInput.batterAngle(held, hand);
+    const current = this.aimDeg ?? autoAngle;
+    this.aimDeg = Mathf.moveTowardsAngle(current, target, BattingInput.AimTurnRate * dt);
+    this.aimDeg = Mathf.deltaAngle(0, this.aimDeg);
+  }
+
+  /** World ground direction from the held arrow/WASD keys: up = past the bowler, down = behind, left/right = screen sides. */
+  static heldDirection(camFwd, camRight, keys = null) {
+    const k = keys ?? {
+      up: Input.getKey("ArrowUp") || Input.getKey("KeyW"),
+      down: Input.getKey("ArrowDown") || Input.getKey("KeyS"),
+      left: Input.getKey("ArrowLeft") || Input.getKey("KeyA"),
+      right: Input.getKey("ArrowRight") || Input.getKey("KeyD"),
+    };
+    const up = k.up ? 1 : 0, down = k.down ? 1 : 0, left = k.left ? 1 : 0, right = k.right ? 1 : 0;
+    const fwd = camFwd ? BattingInput.flat(camFwd) : V.forward;
+    let upDir, rightDir;
+    if (Math.abs(fwd.z) >= Math.abs(fwd.x)) {
+      // Cameras along the pitch: up is always straight past the bowler, left/right follow the screen.
+      upDir = V.back;
+      rightDir = v3(fwd.z >= 0 ? 1 : -1, 0, 0);
+    } else {
+      upDir = fwd;
+      rightDir = BattingInput.flat(camRight);
+    }
+    return V.add(V.mul(upDir, up - down), V.mul(rightDir, right - left));
+  }
+
+  static keyFoot() {
+    if (Input.getKey("KeyR")) return Footwork.Advance;
+    if (Input.getKey("KeyQ")) return Footwork.Front;
+    if (Input.getKey("KeyE")) return Footwork.Back;
+    return Footwork.Auto;
+  }
+
+  static get shift() { return Input.getKey("ShiftLeft") || Input.getKey("ShiftRight"); }
+
+  _pollClassic(t, hand, autoAngle) {
+    const ground = Input.getKeyDown("Space") || Input.getKeyDown("KeyJ");
+    const loft = Input.getKeyDown("KeyK");
+    const defend = Input.getKeyDown("KeyL");
+    if (!ground && !loft && !defend) return null;
+    if (defend) return ShotIntent.defend(t, BattingInput.keyFoot());
+
+    const angle = this.aimDeg ?? autoAngle;
+    return new ShotIntent({
+      command: ShotCommand.Play,
+      directionDeg: angle,
+      lofted: loft,
+      footwork: BattingInput.keyFoot(),
+      power: (loft ? 0.85 : 0.62) + (BattingInput.shift ? 0.15 : 0),
+      swingTime: t,
+    });
+  }
+
+  _pollMouse(t, strikerPos, hand, autoAngle) {
+    const ground = Input.getMouseButtonDown(0);
+    const loft = Input.getMouseButtonDown(1);
+    const defend = Input.getMouseButtonDown(2) || Input.getKeyDown("Space");
+    if (!ground && !loft && !defend) return null;
+    if (defend) return ShotIntent.defend(t, BattingInput.keyFoot());
+
+    const angle = this.aimDeg ?? autoAngle;
+    return new ShotIntent({
+      command: ShotCommand.Play,
+      directionDeg: angle,
+      lofted: loft,
+      footwork: BattingInput.keyFoot(),
+      power: (loft ? 0.85 : 0.62) + (BattingInput.shift ? 0.15 : 0),
+      swingTime: t,
+    });
+  }
+
+  _pollTouch(t, hand) {
+    let pos, began, ended;
+    if (Input.touchCount > 0) {
+      const touch = Input.getTouch(0);
+      pos = touch.position;
+      began = touch.phase === TouchPhase.Began;
+      ended = touch.phase === TouchPhase.Ended || touch.phase === TouchPhase.Canceled;
+    } else {
+      // Mouse stands in for a finger on desktop.
+      pos = Input.mousePosition;
+      began = Input.getMouseButtonDown(0);
+      ended = Input.getMouseButtonUp(0);
+    }
+
+    if (began) {
+      this._touching = true;
+      this._touchStart = { x: pos.x, y: pos.y };
+      this._touchStartTime = Time.unscaledTime;
+      return null;
+    }
+    if (!this._touching || !ended) return null;
+    this._touching = false;
+    return this.swipeIntent(t, hand, pos.x - this._touchStart.x, pos.y - this._touchStart.y, uiScale(), BattingInput.camForward(), BattingInput.camRight());
+  }
+
+  /** A finished swipe (CSS px, y down) as a shot. Pure: used by touch polling and tests. */
+  swipeIntent(t, hand, dxPx, dyPx, scale, camFwd, camRight) {
+    // Unity's screen y grows upward; the DOM's grows downward.
+    const sx = dxPx / scale, sy = -dyPx / scale;
+    const mag = Math.hypot(sx, sy);
+    if (mag < 40) return ShotIntent.defend(t, this.touchFoot);
+
+    let angle = 0;
+    if (camFwd) {
+      const right = BattingInput.flat(camRight);
+      const fwd = BattingInput.flat(camFwd);
+      const dir = V.add(V.mul(right, sx), V.mul(fwd, sy));
+      angle = BattingInput.batterAngle(dir, hand);
+    }
+    const power = Mathf.clamp01(Mathf.inverseLerp(40, 420, mag) * 0.6 + 0.4);
+    return new ShotIntent({
+      command: ShotCommand.Play,
+      directionDeg: angle,
+      lofted: this.touchLoft,
+      footwork: this.touchFoot,
+      power,
+      swingTime: t,
+    });
+  }
+
+  static flat(v) {
+    const f = v3(v.x, 0, v.z);
+    return V.sqrMagnitude(f) > 1e-6 ? V.normalized(f) : V.forward;
+  }
+
+  /** Batter-frame angle (0 straight past the bowler, +90 off side, ±180 fine) of a Unity ground direction. */
+  static batterAngle(unityDir, hand) {
+    const simX = -unityDir.x, simZ = unityDir.z;
+    const sign = hand === Handedness.Right ? 1 : -1;
+    return Math.atan2(simX * sign, -simZ) * Mathf.Rad2Deg;
+  }
+
+  /** Where a screen point (CSS px, top-left) meets the ground, in Unity space; null if it misses. */
+  static groundPoint(screen) {
+    if (!Engine.camera) return null;
+    const ray = Engine.screenRay(screen.x, screen.y);
+    if (Math.abs(ray.direction.y) < 1e-6) return null;
+    const d = -ray.origin.y / ray.direction.y;
+    if (d > 0 && d < 600) return V.add(ray.origin, V.mul(ray.direction, d));
+    return null;
+  }
+
+  static camForward() { return Engine.camForward ?? V.forward; }
+
+  /** Camera transform.right (the director never rolls the camera). */
+  static camRight() {
+    const f = BattingInput.camForward();
+    const r = V.cross(V.up, f);
+    return V.sqrMagnitude(r) > 1e-8 ? V.normalized(r) : V.right;
+  }
+}

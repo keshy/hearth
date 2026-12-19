@@ -56,6 +56,8 @@ button.big { min-height: 52px; font-size: 1.15rem; padding: 0 26px; border-radiu
 .tile.t-tictactoe { background: linear-gradient(135deg, #ff006e, #fb5607); }
 .tile.t-snakes { background: linear-gradient(135deg, #2d6a4f, #95d5b2); }
 .tile.t-ludo { background: linear-gradient(135deg, #f4b400, #e63946); }
+a.tile { text-decoration: none; }
+.tile.t-cricket { background: linear-gradient(135deg, #1b4332, #40916c 55%, #b5651d); }
 
 .rooms { display: grid; gap: 8px; }
 .room-row {

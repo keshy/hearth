@@ -10,6 +10,10 @@ import imposter from "./js/games/imposter.js";
 
 const GAMES = [chess, codenames, imposter, battleship, tictactoe, snakes, ludo];
 const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
+// Games with their own page instead of a shared room.
+const SOLO = [
+  { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1 player · vs computer", blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
+];
 const AVATARS = ["🦁", "🐯", "🐼", "🦊", "🐸", "🐵", "🦄", "🐙", "🐢", "🦖", "🐝", "🦉", "🐬", "🐧", "🐨", "🚀", "⚡", "🌟"];
 const BOTS = ["🤖 Robo", "🤖 Chip", "🤖 Bolt", "🤖 Pixel", "🤖 Gizmo"];
 
@@ -84,7 +88,12 @@ function lobby() {
       el("span", { class: "tile-emoji" }, g.emoji),
       el("strong", {}, g.name),
       el("span", { class: "tile-blurb" }, g.blurb),
-      el("span", { class: "tile-players" }, g.min === g.max ? `${g.min} players` : `${g.min}–${g.max} players`, g.bots ? " · 🤖 ok" : "")))),
+      el("span", { class: "tile-players" }, g.min === g.max ? `${g.min} players` : `${g.min}–${g.max} players`, g.bots ? " · 🤖 ok" : ""))),
+    SOLO.map((g) => el("a", { class: `tile t-${g.id}`, href: g.href },
+      el("span", { class: "tile-emoji" }, g.emoji),
+      el("strong", {}, g.name),
+      el("span", { class: "tile-blurb" }, g.blurb),
+      el("span", { class: "tile-players" }, g.players)))),
     el("div", { class: "section-head" },
       el("h3", { class: "section-title" }, "Games in the house"),
       el("form", { class: "join-code", onsubmit: (e) => { e.preventDefault(); if (/^[a-z]{4}$/i.test(code.value)) location.hash = `#/r/${code.value.toUpperCase()}`; } },

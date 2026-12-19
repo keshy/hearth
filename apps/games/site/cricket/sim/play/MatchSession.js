@@ -1,0 +1,347 @@
+import { makeEnum, nameOf } from "../core/Enum.js";
+import { Geometry } from "../core/Geometry.js";
+import { assignInit, clamp, idiv, toMap } from "../core/MathUtil.js";
+import { SimRandom, seedMix } from "../core/SimRandom.js";
+import { BattingAI, BattingSituation } from "../ai/BattingAI.js";
+import { BowlingAI } from "../ai/BowlingAI.js";
+import { AssistLevel } from "../batting/ShotResolver.js";
+import { EventBus, MatchEvent, MatchEventKind } from "../events/MatchEvents.js";
+import { RunningPolicy } from "../fielding/FieldingSim.js";
+import { BallCondition, ContactQuality, ExtraType, MatchFormat } from "../model/Enums.js";
+import { PitchConditions } from "../physics/PitchConditions.js";
+import { FormatRules } from "../rules/FormatRules.js";
+import { Match, MatchSide } from "../rules/Match.js";
+import { PitchEnd, UmpireCrew } from "../rules/UmpireCrew.js";
+import { DeliveryContext, DeliverySimulator } from "./DeliverySimulator.js";
+
+export class MatchSetup {
+  constructor(init = {}) {
+    this.rules = FormatRules.T20();
+    /** @type {import("../model/Roster.js").Team} */
+    this.home = null;
+    /** @type {import("../model/Roster.js").Team} */
+    this.away = null;
+    /** @type {import("../model/Roster.js").MatchSquad} */
+    this.homeSquad = null;
+    /** @type {import("../model/Roster.js").MatchSquad} */
+    this.awaySquad = null;
+    /** @type {Map<string, import("../model/Roster.js").Player>} (a plain object keyed by id is converted) */
+    this.players = new Map();
+    this.pitch = new PitchConditions();
+    this.boundaryRadius = Geometry.defaultBoundaryRadius;
+    this.userTeamId = null;
+    this.assist = AssistLevel.Pro;
+    /** C# ulong: number or BigInt. */
+    this.seed = 12345;
+    assignInit(this, init);
+    this.players = toMap(this.players);
+  }
+}
+
+export const SessionState = makeEnum("AwaitingToss", "AwaitingBowler", "AwaitingDelivery", "AwaitingShot", "InningsBreak", "Finished");
+
+/** Runs a match ball by ball. User-controlled actions are passed in; everything else uses the AI. */
+export class MatchSession {
+  /** @param {MatchSetup} setup */
+  constructor(setup) {
+    if (!(setup instanceof MatchSetup)) setup = new MatchSetup(setup);
+    this.setup = setup;
+    this.match = new Match(setup.rules,
+      new MatchSide({ teamId: setup.home.id, name: setup.home.name, battingOrder: setup.homeSquad.playingXI }),
+      new MatchSide({ teamId: setup.away.id, name: setup.away.name, battingOrder: setup.awaySquad.playingXI }));
+    this.events = new EventBus();
+    this.umpires = new UmpireCrew();
+    this.userRunning = RunningPolicy.normal;
+
+    this._state = SessionState.AwaitingToss;
+    /** @type {import("../fielding/FieldSetting.js").FieldSetting|null} */
+    this._field = null;
+    /** @type {import("./DeliverySimulator.js").IncomingDelivery|null} */
+    this._pending = null;
+    /** @type {import("./DeliverySimulator.js").DeliveryReport|null} */
+    this._lastReport = null;
+
+    this._rng = new SimRandom(setup.seed);
+    this._deliveryCounter = 0;
+    this._bouncersThisOver = 0;
+    /** @type {Map<string, import("../fielding/FieldSetting.js").FieldSetting>} */
+    this._userFields = new Map();
+  }
+
+  get state() { return this._state; }
+  get field() { return this._field; }
+  get pending() { return this._pending; }
+  get lastReport() { return this._lastReport; }
+
+  get innings() { return this.match.current; }
+  /** Player by id, or null. */
+  p(id) { return id != null ? this.setup.players.get(id) ?? null : null; }
+  teamById(id) { return id === this.setup.home.id ? this.setup.home : this.setup.away; }
+  squadOf(teamId) { return teamId === this.setup.home.id ? this.setup.homeSquad : this.setup.awaySquad; }
+  /** Playing XI as Player objects, in batting order (C# XI). */
+  xi(teamId) { return this.squadOf(teamId).playingXI.map((id) => this.p(id)); }
+
+  get striker() { return this.p(this.innings?.striker.playerId); }
+  get nonStriker() { return this.p(this.innings?.nonStriker.playerId); }
+  get bowler() { return this.p(this.innings?.currentBowlerId); }
+  get userBatting() { return this.innings != null && this.innings.battingTeamId === this.setup.userTeamId; }
+  get userBowling() { return this.innings != null && this.innings.bowlingTeamId === this.setup.userTeamId; }
+
+  get ballCondition() {
+    if (this.innings == null) return BallCondition.New;
+    let overs = this.innings.currentOver;
+    if (this.setup.rules.newBallAfterOvers > 0) overs %= this.setup.rules.newBallAfterOvers;
+    if (this.setup.rules.format === MatchFormat.ODI) overs = idiv(overs, 2); // one new ball from each end
+    return overs < 12 ? BallCondition.New : overs < 35 ? BallCondition.Worn : BallCondition.Old;
+  }
+
+  toss(winnerTeamId, electToBat) {
+    if (this._state !== SessionState.AwaitingToss) throw new Error("Toss already done.");
+    this.match.toss(winnerTeamId, electToBat);
+    this.events.publish(new MatchEvent(MatchEventKind.MatchStart, { innings: this.innings }));
+    this._beginInnings();
+  }
+
+  /** Simulated toss: random winner, AI picks based on format. */
+  autoToss() {
+    const winner = this._rng.chance(0.5) ? this.setup.home.id : this.setup.away.id;
+    this.toss(winner, this.setup.rules.format === MatchFormat.Test || this._rng.chance(0.4));
+  }
+
+  setUserField(bowlerId, field) { this._userFields.set(bowlerId, field.clone()); }
+
+  /** Bowler choices that are legal for the next over. */
+  availableBowlers() {
+    const inn = this.innings;
+    const keeperId = this.squadOf(inn.bowlingTeamId).wicketKeeperId;
+    return this.xi(inn.bowlingTeamId).filter((p) => p.canBowl && p.id !== keeperId && inn.canBowlNextOver(p.id) == null);
+  }
+
+  startOver(bowlerId = null) {
+    if (this._state !== SessionState.AwaitingBowler) throw new Error(`Not ready for a new over (${nameOf(SessionState, this._state)}).`);
+    const phase = BowlingAI.phase(this.innings);
+    const bowler = bowlerId != null
+      ? this.p(bowlerId)
+      : BowlingAI.pickBowler(this.innings, this.xi(this.innings.bowlingTeamId), phase, this.setup.pitch);
+    this.innings.startOver(bowler.id);
+    this._bouncersThisOver = 0;
+
+    const userField = this.userBowling ? this._userFields.get(bowler.id) : undefined;
+    this._field = userField ? userField.clone() : BowlingAI.pickField(phase, bowler, this.setup.rules.format);
+    this._assignFielders();
+
+    this.events.publish(new MatchEvent(MatchEventKind.OverStart, { innings: this.innings, bowlerId: bowler.id, value: this.innings.currentOver }));
+    this._state = SessionState.AwaitingDelivery;
+  }
+
+  setField(field) {
+    this._field = field.clone();
+    this._assignFielders();
+  }
+
+  /** @returns {DeliveryContext} */
+  buildContext() {
+    const inn = this.innings;
+    const bowlingSquad = this.squadOf(inn.bowlingTeamId);
+    const xi = this.xi(inn.bowlingTeamId);
+    const keeper = this.p(bowlingSquad.wicketKeeperId) ?? xi[xi.length - 1];
+    const fielders = this._field.spots.map((s) => this.p(s.playerId)).filter((p) => p != null);
+
+    return new DeliveryContext({
+      bowler: this.bowler,
+      striker: this.striker,
+      nonStriker: this.nonStriker,
+      keeper,
+      fielders,
+      field: this._field,
+      pitch: this.setup.pitch,
+      ball: this.ballCondition,
+      rules: this.setup.rules,
+      freeHit: inn.freeHitNext,
+      bouncersThisOver: this._bouncersThisOver,
+      boundaryRadius: this.setup.boundaryRadius,
+      assist: this.setup.assist,
+      running: this.userBatting ? this.userRunning : RunningPolicy.normal,
+      seed: seedMix(this.setup.seed, 1000003, ++this._deliveryCounter),
+    });
+  }
+
+  /** Phase 1: bowl. Pass null to let the AI choose the delivery. */
+  bowl(intent = null) {
+    if (this._state !== SessionState.AwaitingDelivery) throw new Error(`Not ready to bowl (${nameOf(SessionState, this._state)}).`);
+    const ctx = this.buildContext();
+    intent ??= BowlingAI.choose(ctx.bowler, ctx.striker.battingHand, BowlingAI.phase(this.innings), ctx.ball, this._rng);
+    this._pending = DeliverySimulator.bowl(ctx, intent);
+    this.events.publish(new MatchEvent(MatchEventKind.DeliveryBowled, { innings: this.innings, bowlerId: ctx.bowler.id, batterId: ctx.striker.id }));
+    this._state = SessionState.AwaitingShot;
+    return this._pending;
+  }
+
+  /** Phase 2: the batter's response. Pass null to let the AI bat. */
+  playShot(intent = null) {
+    if (this._state !== SessionState.AwaitingShot) throw new Error(`No delivery in flight (${nameOf(SessionState, this._state)}).`);
+    const situation = new BattingSituation({ intent: this._battingIntent(), test: this.setup.rules.format === MatchFormat.Test });
+    const pending = this._pending;
+    intent ??= BattingAI.choose(pending, pending.context.striker, situation, this._rng);
+
+    const report = DeliverySimulator.resolve(pending, intent);
+    this._lastReport = report;
+    if (report.wasBouncer) this._bouncersThisOver++;
+
+    const inn = this.innings;
+    const strikerBefore = inn.striker;
+    const strikerRunsBefore = strikerBefore.runs;
+    const bowlerCard = inn.bowlerCard(pending.context.bowler.id);
+    const bowlerWicketsBefore = bowlerCard.wickets;
+
+    const result = inn.apply(report.outcome);
+    this._publishBallEvents(report, result, strikerBefore, strikerRunsBefore, bowlerWicketsBefore);
+
+    this._pending = null;
+    const rules = this.setup.rules;
+    if (!rules.isLimitedOvers && this.match.oversBowled >= rules.oversPerDay * rules.days) {
+      this.match.endForTime();
+      this.events.publish(new MatchEvent(MatchEventKind.InningsEnd, { innings: this.innings }));
+      this._finish();
+    } else if (this.innings.isComplete) this._endInnings();
+    else this._state = result.overCompleted ? SessionState.AwaitingBowler : SessionState.AwaitingDelivery;
+    return report;
+  }
+
+  /** Simulates one full ball with the AI on both sides (also used for fast-forward). Returns null if nothing to play. */
+  simulateBall() {
+    if (this._state === SessionState.InningsBreak) this.continueAfterBreak();
+    if (this._state === SessionState.AwaitingBowler) this.startOver();
+    if (this._state !== SessionState.AwaitingDelivery) return null;
+    this.bowl();
+    return this.playShot();
+  }
+
+  continueAfterBreak(enforceFollowOn = false) {
+    if (this._state !== SessionState.InningsBreak) return;
+    this.match.advance(enforceFollowOn);
+    if (this.match.isOver) this._finish();
+    else this._beginInnings();
+  }
+
+  declare() {
+    this.innings.declare();
+    this._endInnings();
+  }
+
+  _battingIntent() {
+    const inn = this.innings;
+    const rules = this.setup.rules;
+    if (!rules.isLimitedOvers) return 0.2 + 0.02 * Math.max(0, inn.wickets - 7);
+    const phase = inn.legalBalls / (rules.oversPerInnings * rules.ballsPerOver);
+    const t20 = rules.format === MatchFormat.T20;
+    let intent = t20 ? 0.5 + 0.4 * phase : 0.32 + 0.45 * phase * phase;
+    const required = inn.runsRequired;
+    const remaining = inn.ballsRemaining;
+    if (required != null && remaining != null && remaining > 0) {
+      const rrr = (required * 6) / remaining;
+      intent += clamp((rrr - 8) * 0.06, -0.2, 0.4);
+    }
+    intent -= inn.wickets * 0.02;
+    return clamp(intent, 0.1, 1);
+  }
+
+  _assignFielders() {
+    const inn = this.innings;
+    const squad = this.squadOf(inn.bowlingTeamId);
+    const pool = squad.playingXI.filter((id) => id !== inn.currentBowlerId && id !== squad.wicketKeeperId);
+    const spots = this._field.spots;
+    for (let i = 0; i < spots.length; i++) spots[i].playerId = i < pool.length ? pool[i] : "";
+  }
+
+  _beginInnings() {
+    this._bouncersThisOver = 0;
+    this.umpires.firstOverFrom = this.match.inningsList.length % 2 === 1 ? PitchEnd.Pavilion : PitchEnd.Far;
+    const inn = this.innings;
+    this.events.publish(new MatchEvent(MatchEventKind.InningsStart, { innings: inn }));
+    this.events.publish(new MatchEvent(MatchEventKind.NewBatter, { innings: inn, batterId: inn.striker.playerId }));
+    this.events.publish(new MatchEvent(MatchEventKind.NewBatter, { innings: inn, batterId: inn.nonStriker.playerId }));
+    if (this.setup.rules.format === MatchFormat.Test) this.setup.pitch.wear = clamp((this.match.day - 1) / 4, 0, 1);
+    this._state = SessionState.AwaitingBowler;
+  }
+
+  _endInnings() {
+    this.events.publish(new MatchEvent(MatchEventKind.InningsEnd, { innings: this.innings }));
+    this._state = SessionState.InningsBreak;
+    if (this.match.inningsList.length >= this.setup.rules.inningsPerSide * 2 || this._isChaseDecided()) {
+      this.match.advance();
+      if (this.match.isOver) this._finish();
+    }
+  }
+
+  _isChaseDecided() { return this.setup.rules.inningsPerSide === 1 && this.match.inningsList.length === 2; }
+
+  _finish() {
+    this._state = SessionState.Finished;
+    this.events.publish(new MatchEvent(MatchEventKind.MatchEnd, { innings: this.innings, text: this.match.result.summary }));
+  }
+
+  _publishBallEvents(report, result, strikerBefore, strikerRunsBefore, bowlerWicketsBefore) {
+    const o = report.outcome;
+    const inn = this.innings;
+    const batter = result.strikerId;
+    const bowler = result.bowlerId;
+    const ev = this.events;
+    const E = (k) => new MatchEvent(k, { report, ball: result, innings: inn, batterId: batter, bowlerId: bowler });
+
+    if (o.extra === ExtraType.NoBall) ev.publish(E(MatchEventKind.NoBall));
+    if (o.extra === ExtraType.Wide) ev.publish(E(MatchEventKind.Wide));
+
+    if (result.wicketFell) {
+      const d = o.dismissal;
+      const w = E(MatchEventKind.Wicket);
+      w.dismissal = d.type;
+      w.batterId = d.batterOutId;
+      w.fielderId = d.fielderId;
+      ev.publish(w);
+    } else if (o.boundary === 6) ev.publish(E(MatchEventKind.Six));
+    else if (o.boundary === 4) ev.publish(E(MatchEventKind.Four));
+    else if (o.runsRun > 0) {
+      const r = E(MatchEventKind.Runs);
+      r.value = o.runsRun;
+      ev.publish(r);
+    } else {
+      if (report.fielding != null && report.fielding.dropped) {
+        const dropped = E(MatchEventKind.Dropped);
+        dropped.fielderId = report.fielding.fielderId;
+        ev.publish(dropped);
+      } else if (report.nearMissStumps) ev.publish(E(MatchEventKind.NearMiss));
+      else if (report.beaten && !report.hitPad) ev.publish(E(MatchEventKind.Beaten));
+      else if (o.isLegal) ev.publish(E(MatchEventKind.Dot));
+    }
+
+    if (!result.wicketFell && report.fielding != null && report.shot.contact === ContactQuality.TopEdge &&
+      !report.fielding.dropped && o.boundary === 0) {
+      ev.publish(E(MatchEventKind.EdgeSafe));
+    }
+
+    if ((strikerRunsBefore < 50 && strikerBefore.runs >= 50) || (strikerRunsBefore < 100 && strikerBefore.runs >= 100)) {
+      ev.publish(new MatchEvent(MatchEventKind.Milestone, {
+        innings: inn, batterId: strikerBefore.playerId, value: strikerBefore.runs >= 100 ? 100 : 50,
+      }));
+    }
+
+    const bowlerCard = inn.bowlerCard(bowler);
+    if (bowlerWicketsBefore < 5 && bowlerCard.wickets >= 5) {
+      ev.publish(new MatchEvent(MatchEventKind.BowlerMilestone, { innings: inn, bowlerId: bowler, value: 5 }));
+    }
+
+    if (result.incomingBatterId != null) {
+      ev.publish(new MatchEvent(MatchEventKind.NewBatter, { innings: inn, batterId: result.incomingBatterId }));
+    }
+
+    if (inn.freeHitNext && !inn.isComplete) {
+      ev.publish(new MatchEvent(MatchEventKind.FreeHit, { innings: inn, batterId: inn.striker.playerId }));
+    }
+
+    if (result.overCompleted) {
+      if (result.maiden) ev.publish(new MatchEvent(MatchEventKind.Maiden, { innings: inn, bowlerId: bowler }));
+      ev.publish(new MatchEvent(MatchEventKind.OverComplete, { innings: inn, bowlerId: bowler }));
+    }
+  }
+}

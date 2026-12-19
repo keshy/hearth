@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cricket world preview (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #stats { position: fixed; left: 8px; top: 6px; font: 12px/1.3 ui-monospace, monospace; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <!-- Query: ?cam=broadcast|low|side|batter|bowler|lineup|swing|top|orbit  &night=1  &t=<loop seconds to freeze>  &roof=1  &pitch=Dusty -->
+  <canvas id="stage"></canvas>
+  <div id="stats"></div>
+  <script type="module" src="preview.js"></script>
+</body>
+</html>

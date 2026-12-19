@@ -1,0 +1,80 @@
+// The control reference shown in matches (compact card) and from the menus (full screen).
+
+import { ControlPreset } from "../core/GameSettings.js";
+import { el } from "./Ui.js";
+
+export const ControlsHelp = {
+  /** @returns {[string, string][]} [key, action] rows */
+  batting(preset) {
+    switch (preset) {
+      case ControlPreset.Mouse:
+        return [
+          ["Mouse", "Point at where you want the ball to go"],
+          ["Left click", "Play the shot along the ground"],
+          ["Right click", "Loft it in the air"],
+          ["Space / Middle", "Block (defend)"],
+          ["Hold Shift", "Hit harder (more risk)"],
+          ["Q / E", "Front foot / back foot"],
+          ["R", "Charge down the pitch"],
+        ];
+      case ControlPreset.Touch:
+        return [
+          ["Swipe", "In the direction of the shot; longer = harder"],
+          ["Tap", "Block (defend)"],
+          ["LOFT", "Toggle: next shot goes in the air"],
+          ["FRONT / BACK", "Toggle footwork"],
+        ];
+      default:
+        return [
+          ["← → ↑ ↓ / WASD", "Steer the gold aim arrow — any angle; ↑← etc. for diagonals"],
+          ["Space / J", "Play the shot along the ground"],
+          ["K", "Loft it in the air"],
+          ["L", "Block (defend)"],
+          ["Hold Shift", "Hit harder (more risk)"],
+          ["Q / E", "Front foot / back foot"],
+          ["R", "Charge down the pitch"],
+        ];
+    }
+  },
+
+  bowling: [
+    ["Drag / WASD", "Move the yellow marker: where the ball bounces"],
+    ["1 – 9 / ◀ ▶", "Choose the delivery (swing, cutter, yorker, bouncer, spin…)"],
+    ["M", "More options: swing / spin amount, crease, side"],
+    ["+ / − / wheel", "Effort: faster, but less accurate"],
+    ["O", "Over / round the wicket"],
+    ["Space", "Start the run-up"],
+    ["Space again", "Release when the needle is in the green"],
+  ],
+
+  match: [
+    ["Esc / P", "Pause: simulate over / innings / match, settings"],
+    ["C", "Change camera"],
+    ["F", "Field editor (when bowling)"],
+    ["Tab (hold)", "Scorecard"],
+    ["Space / click", "Skip the replay after a ball"],
+    ["H", "Show / hide this card"],
+  ],
+
+  battingTip:
+    "Steer the aim arrow early (hold to sweep, tap to nudge), then press the shot key as the ball reaches you, not when it bounces. " +
+    "The feedback after each ball tells you how many ms early or late you were.",
+
+  bowlingTip:
+    "Full and straight attacks the stumps; short balls get pulled. Mix deliveries and lengths — the AI batter reads patterns.",
+
+  /** Key caps and actions as a definition list. */
+  drawRows(rows) {
+    return el("dl", { class: "keys" }, rows.map(([key, action]) => el("div", { class: "keys-row" },
+      el("dt", {}, el("kbd", { class: "kcap", text: key })),
+      el("dd", { text: action }))));
+  },
+
+  /** Compact in-match card. */
+  drawCard(title, rows, tip) {
+    return el("div", { class: "controls-card" },
+      el("h2", { class: "controls-card-title", text: title }),
+      ControlsHelp.drawRows(rows),
+      tip ? el("p", { class: "controls-card-tip", text: tip }) : null);
+  },
+};

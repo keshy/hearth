@@ -1,0 +1,1282 @@
+import { THREE, Mathf, V, v3, Q, Color, Random, transformDirection, worldPos } from "../core/Unity.js";
+import { Engine, Time } from "../core/Engine.js";
+import { Input, TouchPhase } from "../core/Input.js";
+import { Conv } from "../core/Conv.js";
+import { GameApp } from "../core/GameApp.js";
+import { ControlPreset, DeliveryCamera } from "../core/GameSettings.js";
+import { makeEnum } from "../../sim/core/Enum.js";
+import { Vec3 } from "../../sim/core/Vec3.js";
+import { Geometry, LengthBand, LineBand } from "../../sim/core/Geometry.js";
+import {
+  Handedness, BowlerType, MatchFormat, ShotType, Footwork, TimingGrade, ContactQuality, DismissalType, ExtraType, BowlingSide,
+} from "../../sim/model/Enums.js";
+import { MatchSetup, MatchSession, SessionState } from "../../sim/play/MatchSession.js";
+import { PitchConditions } from "../../sim/physics/PitchConditions.js";
+import { CommentaryEngine } from "../../sim/commentary/CommentaryEngine.js";
+import { CommentaryBank } from "../../sim/commentary/CommentaryBank.js";
+import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
+import { BowlingIntent, DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
+import { MatchEventKind } from "../../sim/events/MatchEvents.js";
+import { PitchEnd } from "../../sim/rules/UmpireCrew.js";
+import { StadiumBuilder } from "../world/StadiumBuilder.js";
+import { Mats } from "../world/Mats.js";
+import { Rig, Anim, UmpireSignal, ShotAnim } from "../characters/Rig.js";
+import { Kit, Headwear } from "../characters/Kit.js";
+import { BallTrack } from "./BallTrack.js";
+import { BallTrail } from "./BallTrail.js";
+import { BattingInput } from "./BattingInput.js";
+import { BowlingInput } from "./BowlingInput.js";
+import { CamMode } from "./CameraDirector.js";
+import { PracticeMode } from "./MatchConfig.js";
+import { ScoreSnapshot } from "./ScoreSnapshot.js";
+import { MatchField } from "./MatchField.js";
+import { MatchHud, typeName } from "./MatchHud.js";
+
+export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished");
+
+const UI_GOLD = new Color(0.98, 0.76, 0.18);
+const UI_BAD = new Color(1, 0.42, 0.36);
+
+const simPos = (x, z) => Conv.toUnity(new Vec3(x, 0, z));
+
+/** IncomingDelivery.AtZ returns a (time, state) tuple in C#; accept either JS shape. */
+function atZ(inc, z) {
+  const r = inc.atZ(z);
+  return Array.isArray(r) ? { time: r[0], state: r[1] } : r;
+}
+
+/** MatchSession.XI(teamId) (camelCased as xi, or kept as XI). */
+function xiOf(s, teamId) {
+  return (s.xi ?? s.XI ?? s.xI).call(s, teamId);
+}
+
+function shotAnim(init) {
+  return Object.assign(new ShotAnim(), init);
+}
+
+const rpos = (rig) => rig.root.position.clone();
+const setRpos = (rig, p) => rig.root.position.copy(p);
+
+/**
+ * Presents a MatchSession ball by ball: builds the venue and players, runs the run-up,
+ * plays the simulated ball path in real time, takes the user's input, then replays the fielding
+ * response, umpire signals, crowd and commentary.
+ */
+export class MatchController {
+  constructor() {
+    this.cfg = null;
+    this.s = null;
+    this.phase = Phase.Toss;
+    this.paused = false;
+    this.fieldEditing = false;
+
+    this.settings = null;
+    this.audio = null;
+    this.voice = null;
+    this.director = null;
+
+    this.batting = new BattingInput();
+    this.bowling = new BowlingInput();
+
+    /** (MatchController) => void */
+    this.onExit = null;
+
+    this.root = null;
+    this._commentary = null;
+    this._stadium = null;
+    this._rigs = new Map();
+    this._umpA = null;
+    this._umpB = null;
+    this._ball = null;
+    this._ballShadow = null;
+    this._marker = null;
+    this._bounceHint = null;
+    this._aimArrow = null;
+    this._trail = null;
+    this._pendingEvents = [];
+    this._ridingTeamId = null;
+    this._unsubEvents = null;
+    this._unsubUpdate = null;
+    this._unsubLate = null;
+    this._disposed = false;
+    this._frameDt = 0;
+
+    // Per-ball state.
+    this._incoming = null;
+    this._report = null;
+    this._track = null;
+    this._phaseTime = 0;
+    this._runUpT = 0;
+    this._runUpDur = 0;
+    this._runUpLen = 0;
+    this._bt = 0;
+    this._endBt = 0;
+    this._bounced = false;
+    this._contactPlayed = false;
+    this._stumpsBroken = false;
+    this._caughtAttached = false;
+    this._ballHolder = null;
+    this._swingTime = -1;
+    this._userIntent = null;
+    this._bowlerStart = v3();
+    this._bowlerRelease = v3();
+    this._bowlerBodyX = 0;
+    this._contactBt = Number.MAX_VALUE;
+    this._plannedIntent = null;
+    this._whooshed = false;
+    this._ballOver = 0;
+    this._recorded = false;
+
+    // HUD state.
+    this.banner = "";
+    this.bannerSub = "";
+    this.bannerColor = Color.white;
+    this.bannerTime = 0;
+    this.timingFeedback = "";
+    this.thisOver = [];
+    this.score = null;
+    this.practiceBalls = 0;
+    this.practiceRuns = 0;
+    this.practiceOuts = 0;
+
+    this.tossWinnerId = null;
+    this.tossCalled = false;
+
+    this._initField();
+    this._initHud();
+  }
+
+  get awaitingUserBowler() { return this.phase === Phase.PreOver && this.s.state === SessionState.AwaitingBowler && this.userControlsBowling; }
+  get awaitingUserDelivery() { return this.phase === Phase.PreBall && this.userControlsBowling && !this.fieldEditing; }
+  get userBattingNow() { return this.s.innings != null && this.s.userBatting && this.cfg.userTeamId != null; }
+  get userControlsBowling() { return this.s.innings != null && this.s.userBowling && this.cfg.userTeamId != null; }
+  get runUpProgress() { return this._runUpDur <= 0 ? 0 : Mathf.clamp01(this._runUpT / this._runUpDur); }
+  get showReleaseMeter() { return this.phase === Phase.RunUp && this.userControlsBowling; }
+
+  begin(cfg) {
+    this.cfg = cfg;
+    const players = GameApp.instance.roster.players;
+    const setup = new MatchSetup({
+      rules: cfg.rules,
+      home: cfg.home,
+      away: cfg.away,
+      homeSquad: cfg.homeSquad,
+      awaySquad: cfg.awaySquad,
+      players,
+      pitch: new PitchConditions({
+        type: cfg.pitch,
+        humidity: cfg.stadium.humidity,
+        altitudeM: cfg.stadium.altitudeM,
+        overcast: cfg.night ? 0.2 : 0.3,
+      }),
+      boundaryRadius: Mathf.clamp(cfg.stadium.averageBoundary, 55, 80),
+      userTeamId: cfg.userTeamId,
+      assist: this.settings.assist,
+      seed: cfg.seed,
+    });
+    this.s = new MatchSession(setup);
+    this._unsubEvents = this.s.events.subscribe((e) => this._pendingEvents.push(e));
+    this._commentary = new CommentaryEngine(CommentaryBank.default(), (id) => this.s.p(id), (id) => this.s.teamById(id)?.name ?? id,
+      BigInt.asUintN(64, BigInt(cfg.seed) ^ 0xC0FFEEn));
+
+    this.root = new THREE.Group();
+    this.root.name = "Match";
+    Engine.world.add(this.root);
+
+    this._stadium = StadiumBuilder.build(cfg.stadium, setup.boundaryRadius, setup.pitch, cfg.night);
+    this.root.add(this._stadium.root);
+    this.director.boundaryRadius = setup.boundaryRadius;
+    this.director.ball = () => (this._ball != null ? this._ball.position.clone() : V.zero);
+    this.director.interest = () => this._interestPoint();
+    this.director.setDelivery(this.settings.camera);
+
+    this._buildBall();
+    this._buildUmpires();
+    this.audio.crowdOn = true;
+
+    this.phase = Phase.Toss;
+    if (cfg.practice !== PracticeMode.None) this._startPractice();
+    else if (cfg.userTeamId == null) { this.s.autoToss(); this._afterToss(); }
+
+    this._unsubUpdate = Engine.onUpdate((dt) => this._update(dt));
+    this._unsubLate = Engine.onLateUpdate((dt) => this._lateUpdate(dt));
+    this._buildHud();
+  }
+
+  // ---- Toss ---------------------------------------------------------------------------
+
+  callToss(heads) {
+    this.tossCalled = true;
+    const coinHeads = Random.value < 0.5;
+    const user = this.cfg.userTeamId;
+    const other = user === this.cfg.home.id ? this.cfg.away.id : this.cfg.home.id;
+    this.tossWinnerId = coinHeads === heads ? user : other;
+    if (this.tossWinnerId === other) {
+      const bat = this.cfg.rules.format === MatchFormat.Test || Random.value < 0.4;
+      this.s.toss(other, bat);
+      this._afterToss();
+    }
+  }
+
+  chooseAfterToss(bat) {
+    this.s.toss(this.cfg.userTeamId, bat);
+    this._afterToss();
+  }
+
+  _afterToss() {
+    this._flushEvents();
+    this.phase = Phase.PreOver;
+    this._refreshScore();
+  }
+
+  _startPractice() {
+    const user = this.cfg.userTeamId;
+    this.s.toss(user, this.cfg.practice === PracticeMode.Batting);
+    this._afterToss();
+  }
+
+  // ---- Main loop --------------------------------------------------------------------------
+
+  _update(dt) {
+    if (this.s == null || this._disposed) return;
+    this._frameDt = dt;
+    if (!this.paused && !this.fieldEditing) {
+      try { this._step(dt); } catch (e) { this._recover(e); }
+    }
+    if (!Input.blocked) this._handleHotkeys();
+    this._stadium?.strikerStumps.tick();
+    this._stadium?.bowlerStumps.tick();
+  }
+
+  _lateUpdate(dt) {
+    if (this.s == null || this._disposed) return;
+    this._fieldLateUpdate();
+    for (const r of this._rigs.values()) r.update(dt);
+    this._umpA?.update(dt);
+    this._umpB?.update(dt);
+    if (this._ball) {
+      this._trail.update(this._ball.position);
+      this._trail.mesh.visible = this._ball.visible;
+    }
+    this._drawHud();
+  }
+
+  _handleHotkeys() {
+    if (Input.getKeyDown("Escape") || Input.getKeyDown("KeyP")) {
+      if (this.fieldEditing) this.closeFieldEditor(false);
+      else this.paused = !this.paused;
+    }
+    if (this.paused || this.fieldEditing) return;
+    if (Input.getKeyDown("KeyC")) this.cycleCamera();
+    if (Input.getKeyDown("KeyH")) { this.settings.controlsCard = !this.settings.controlsCard; this.settings.save(); }
+    if (Input.getKeyDown("KeyM") && this.awaitingUserDelivery) this.bowlingOptionsOpen = !this.bowlingOptionsOpen;
+    if (Input.getKeyDown("KeyF") && this.canEditField) this.openFieldEditor();
+  }
+
+  cycleCamera() {
+    this.settings.camera = (this.settings.camera + 1) % DeliveryCamera.names.length;
+    this.settings.save();
+    if (this.director.mode === CamMode.Delivery) this.director.setDelivery(this.settings.camera, false);
+    else this.director.delivery = this.settings.camera;
+  }
+
+  _step(dt) {
+    this._phaseTime += dt;
+    switch (this.phase) {
+      case Phase.PreOver: this._stepPreOver(); break;
+      case Phase.PreBall: this._stepPreBall(); break;
+      case Phase.RunUp: this._stepRunUp(dt); break;
+      case Phase.Flight: this._stepFlight(dt * Mathf.clamp(this.settings.deliverySpeed, 0.4, 1)); break;
+      case Phase.Outcome: this._stepOutcome(); break;
+    }
+    if (this._aimArrow != null) this._updateAim(dt);
+  }
+
+  _setPhase(p) {
+    this.phase = p;
+    this._phaseTime = 0;
+  }
+
+  _stepPreOver() {
+    const S = this.s;
+    switch (S.state) {
+      case SessionState.InningsBreak:
+        this._enterInningsBreak();
+        return;
+      case SessionState.Finished:
+        this._enterFinished();
+        return;
+      case SessionState.AwaitingDelivery:
+        this._prepareBall();
+        return;
+      case SessionState.AwaitingBowler:
+        if (this.userControlsBowling) return; // HUD shows the bowler picker.
+        if (this.cfg.practice === PracticeMode.Batting && this.cfg.practiceOpponentId != null && S.innings.canBowlNextOver(this.cfg.practiceOpponentId) == null)
+          this.startOver(this.cfg.practiceOpponentId);
+        else this.startOver(null);
+        return;
+    }
+  }
+
+  startOver(bowlerId) {
+    this.s.startOver(bowlerId ?? undefined);
+    this.thisOver.length = 0;
+    this._flushEvents();
+    if (this.userControlsBowling) this.bowling.setBowler(this.s.bowler);
+    this._prepareBall();
+  }
+
+  // ---- Ball setup -------------------------------------------------------------------------
+
+  _prepareBall() {
+    this._ensureRigs();
+    this._incoming = null;
+    this._report = null;
+    this._track = null;
+    this._bt = 0;
+    this._bounced = this._contactPlayed = this._stumpsBroken = this._caughtAttached = false;
+    this._ballHolder = null;
+    this._swingTime = -1;
+    this._userIntent = null;
+    this._contactBt = Number.MAX_VALUE;
+    this._plannedIntent = null;
+    this._whooshed = false;
+    this._ballOver = this.s.innings.currentOver;
+    this.batting.preset = this.settings.controls;
+    this.batting.resetBall();
+    this.bowling.resetBall();
+    this._stadium.strikerStumps.reset();
+    this._stadium.bowlerStumps.reset();
+    this._trail.clear();
+    this._trail.emitting = false;
+    this._ball.visible = false;
+    this._ballShadow.visible = false;
+    this._bounceHint.visible = false;
+    this.director.setDelivery(this.settings.camera, this.director.mode !== CamMode.Delivery);
+    this._placeForBall();
+    this._refreshScore();
+    this._setPhase(Phase.PreBall);
+  }
+
+  get _ballBowler() { return this._incoming?.context.bowler ?? this.s.bowler; }
+  get _ballStriker() { return this._incoming?.context.striker ?? this.s.striker; }
+  get _strikerHand() { return this._ballStriker?.battingHand ?? Handedness.Right; }
+  get _batterSign() { return this._strikerHand === Handedness.Right ? 1 : -1; }
+
+  _placeForBall() {
+    const S = this.s;
+    const inn = S.innings;
+    const over = inn.currentOver;
+    const farEnd = S.umpires.bowlingEnd(over) === PitchEnd.Far;
+    this._stadium.venue.quaternion.copy(Q.euler(0, farEnd ? 180 : 0, 0));
+
+    const bowler = S.bowler;
+    const spinner = bowler.isSpinner;
+    const side = this.userControlsBowling ? this.bowling.side : BowlingSide.OverTheWicket;
+    const release = DeliveryPlanner.releasePoint(new BowlingIntent({ side }), bowler.bowlingArm, spinner);
+    const armSign = bowler.bowlingArm === Handedness.Right ? 1 : -1;
+    this._bowlerBodyX = release.x + 0.25 * armSign;
+    this._runUpLen = spinner ? 5.5 : bowler.bowling.type === BowlerType.Medium ? 10 : 13;
+    this._runUpDur = spinner ? 1.0 : bowler.bowling.type === BowlerType.Medium ? 1.35 : 1.6;
+    this._bowlerRelease = simPos(this._bowlerBodyX, release.z - 0.15);
+    this._bowlerStart = simPos(this._bowlerBodyX + 0.15 * Mathf.sign(this._bowlerBodyX), release.z - 0.15 - this._runUpLen);
+
+    const bRig = this._rigOf(bowler.id);
+    bRig.place(this._bowlerStart, V.forward);
+    bRig.idle();
+
+    const striker = this._rigOf(S.striker.id);
+    striker.root.scale.set(this._strikerHand === Handedness.Left ? -1 : 1, 1, 1);
+    striker.place(simPos(-0.32 * this._batterSign, Geometry.strikerPoppingZ + 0.3), this._strikerHand === Handedness.Right ? V.left : V.right);
+    striker.stance();
+
+    const ns = this._rigOf(S.nonStriker.id);
+    ns.root.scale.set(S.nonStriker.battingHand === Handedness.Left ? -1 : 1, 1, 1);
+    ns.place(simPos(-Mathf.sign(this._bowlerBodyX) * 1.3, Geometry.bowlerPoppingZ - 0.4), V.forward);
+    ns.idle();
+
+    let keeperId = S.squadOf(inn.bowlingTeamId).wicketKeeperId;
+    const xi = xiOf(S, inn.bowlingTeamId);
+    if (keeperId === bowler.id) keeperId = xi[xi.length - 1].id;
+    const keeper = this._rigOf(keeperId);
+    const up = S.field.keeperStandingUp;
+    keeper.place(simPos(0.3 * this._batterSign, Geometry.strikerStumpsZ + (up ? 0.9 : 15)), V.back);
+    keeper.keep();
+
+    for (const spot of S.field.spots) {
+      if (!spot.playerId) continue;
+      const r = this._rigOf(spot.playerId);
+      const pos = Conv.toUnity(spot.world(this._strikerHand));
+      r.place(pos, V.sub(simPos(0, Geometry.strikerStumpsZ), pos));
+      r.idle();
+    }
+
+    const bEnd = S.umpires.bowlersEndUmpire(over);
+    const bEndRig = bEnd === S.umpires.a ? this._umpA : this._umpB;
+    const sqRig = bEndRig === this._umpA ? this._umpB : this._umpA;
+    bEndRig.place(simPos(-Mathf.sign(this._bowlerBodyX) * 0.45, Geometry.bowlerStumpsZ - 2), V.forward);
+    bEndRig.idle();
+    const sqPos = simPos(-this._batterSign * 24, Geometry.strikerPoppingZ);
+    sqRig.place(sqPos, V.sub(simPos(0, Geometry.strikerPoppingZ), sqPos));
+    sqRig.idle();
+
+    // Players no longer on the field (dismissed batters) leave.
+    const onField = new Set(xi.map((p) => p.id));
+    onField.add(S.striker.id);
+    onField.add(S.nonStriker.id);
+    for (const id of [...this._rigs.keys()]) {
+      if (onField.has(id)) continue;
+      Engine.destroy(this._rigs.get(id).root);
+      this._rigs.delete(id);
+    }
+  }
+
+  _ensureRigs() {
+    const inn = this.s.innings;
+    if (this._ridingTeamId !== inn.bowlingTeamId) {
+      for (const r of this._rigs.values()) Engine.destroy(r.root);
+      this._rigs.clear();
+      this._ridingTeamId = inn.bowlingTeamId;
+    }
+  }
+
+  _rigOf(playerId) {
+    let rig = this._rigs.get(playerId);
+    if (rig) return rig;
+    const S = this.s;
+    const p = S.p(playerId);
+    const inn = S.innings;
+    const batting = playerId === inn.striker.playerId || playerId === inn.nonStriker.playerId;
+    const team = S.teamById(batting ? inn.battingTeamId : inn.bowlingTeamId);
+    const keeperId = S.squadOf(inn.bowlingTeamId).wicketKeeperId;
+    const keeper = !batting && playerId === keeperId;
+    const test = this.cfg.rules.format === MatchFormat.Test;
+    const head = batting ? Headwear.Helmet
+      : keeper && S.field != null && S.field.keeperStandingUp ? Headwear.Helmet
+        : test && (p.appearance.hair % 3 === 0) ? Headwear.SunHat : Headwear.Cap;
+    const look = Kit.forPlayer(p, team, test, head, batting, keeper);
+    rig = Rig.create(p.shortName, look, this.root);
+    this._rigs.set(playerId, rig);
+    return rig;
+  }
+
+  _buildUmpires() {
+    const comp = this.cfg.competition;
+    this._umpA = Rig.create("Umpire A", Kit.umpire(comp, 0.35), this.root);
+    this._umpB = Rig.create("Umpire B", Kit.umpire(comp, 0.7), this.root);
+  }
+
+  _buildBall() {
+    const white = this.cfg.rules.format !== MatchFormat.Test;
+    const ballColor = white ? new Color(0.97, 0.97, 0.95) : new Color(0.65, 0.06, 0.06);
+    this._ball = part("Ball", "sphere", this.root, V.zero, V.mul(V.one, 0.1), Mats.lit(ballColor, 0.7));
+    this._ball.castShadow = true;
+    this._trail = new BallTrail(this.root, { time: 0.12, startWidth: 0.07, startAlpha: 0.5 });
+    this._ballShadow = part("BallShadow", "cylinder", this.root, V.zero, v3(0.09, 0.001, 0.09), Mats.unlit(new Color(0.05, 0.08, 0.04)));
+    this._marker = this._buildRing("PitchMarker", new Color(1, 0.85, 0.1), 0.36);
+    this._bounceHint = this._buildRing("BounceHint", new Color(0.4, 0.9, 1), 0.3);
+    this._marker.visible = false;
+    this._bounceHint.visible = false;
+
+    this._aimArrow = new THREE.Group();
+    this._aimArrow.name = "AimArrow";
+    this.root.add(this._aimArrow);
+    const gold = Mats.unlit(new Color(1, 0.82, 0.15));
+    part("Shaft", "cube", this._aimArrow, v3(0, 0.02, 5.5), v3(0.07, 0.004, 8), gold);
+    part("HeadL", "cube", this._aimArrow, v3(-0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, 35, 0));
+    part("HeadR", "cube", this._aimArrow, v3(0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, -35, 0));
+    this._aimArrow.visible = false;
+  }
+
+  /** While the player is batting: steer the aim and show it as an arrow on the ground from the batter. */
+  _updateAim(dt) {
+    const aiming = this.userBattingNow && this._report == null && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
+    if (aiming) {
+      const strikerPos = rpos(this._rigOf(this._ballStriker.id));
+      this.batting.updateAim(strikerPos, this._strikerHand, this._incoming != null ? this._autoShotAngle() : 0, dt);
+    }
+    const show = aiming && this.batting.aimDeg != null && this.settings.controls !== ControlPreset.Touch;
+    this._aimArrow.visible = show;
+    if (!show) return;
+    const th = this.batting.aimDeg * Mathf.Deg2Rad;
+    const dir = v3(-Math.sin(th) * this._batterSign, 0, -Math.cos(th));
+    const origin = simPos(-0.1 * this._batterSign, Geometry.strikerPoppingZ - 0.3);
+    this._aimArrow.position.copy(origin);
+    this._aimArrow.quaternion.copy(Q.lookRotation(dir, V.up));
+  }
+
+  /** Fielding region a batter-frame angle points at, for the aim read-out. */
+  static aimRegion(deg) {
+    if (deg >= -10 && deg <= 10) return "Straight";
+    if (deg > 10 && deg <= 35) return "Mid-off";
+    if (deg > 35 && deg <= 70) return "Cover";
+    if (deg > 70 && deg <= 110) return "Point";
+    if (deg > 110 && deg <= 150) return "Third man";
+    if (deg > 150) return "Fine (off side)";
+    if (deg < -10 && deg >= -35) return "Mid-on";
+    if (deg < -35 && deg >= -70) return "Mid-wicket";
+    if (deg < -70 && deg >= -110) return "Square leg";
+    if (deg < -110 && deg >= -150) return "Fine leg";
+    return "Fine (leg side)";
+  }
+
+  _buildRing(name, color, size) {
+    const root = new THREE.Group();
+    root.name = name;
+    this.root.add(root);
+    const mat = Mats.unlit(color);
+    const inner = Mats.unlit(new Color(color.r * 0.3, color.g * 0.3, color.b * 0.3));
+    part("Outer", "cylinder", root, v3(0, 0.012, 0), v3(size, 0.002, size), mat);
+    part("Inner", "cylinder", root, v3(0, 0.014, 0), v3(size * 0.7, 0.002, size * 0.7), inner);
+    part("Dot", "cylinder", root, v3(0, 0.016, 0), v3(size * 0.25, 0.002, size * 0.25), mat);
+    return root;
+  }
+
+  // ---- Phases -------------------------------------------------------------------------------
+
+  _stepPreBall() {
+    this._marker.visible = this.userControlsBowling;
+    if (this.userControlsBowling) {
+      const go = this.bowling.pollSetup(this._strikerHand);
+      this._marker.position.copy(Conv.toUnity(new Vec3(this.bowling.targetX, 0, this.bowling.targetZ)));
+      if (go) this.startRunUp();
+      return;
+    }
+    if (this._phaseTime > (this.userBattingNow ? 0.7 : 0.35)) this.startRunUp();
+  }
+
+  startRunUp() {
+    if (this.phase !== Phase.PreBall) return;
+    this._runUpT = 0;
+    this.bowling.runUpStarted = true;
+    if (this.userControlsBowling) this._plannedIntent = null;
+    this._setPhase(Phase.RunUp);
+  }
+
+  _stepRunUp(dt) {
+    const S = this.s;
+    this._runUpT += dt;
+    const bowler = this._rigOf(S.bowler.id);
+    const k = Mathf.clamp01(this._runUpT / this._runUpDur);
+    setRpos(bowler, V.lerp(this._bowlerStart, this._bowlerRelease, k));
+    const bowlStart = this._runUpDur - 0.56;
+    if (this._runUpT >= bowlStart) bowler.bowl((this._runUpT - bowlStart) / 0.9, S.bowler.bowlingArm === Handedness.Left);
+
+    if (this.userControlsBowling) {
+      this.bowling.pollRunUp(k);
+      this._marker.position.copy(Conv.toUnity(new Vec3(this.bowling.targetX, 0, this.bowling.targetZ)));
+    }
+
+    // Close fielders crouch; the ring walks in as the bowler approaches.
+    for (const spot of S.field.spots) {
+      if (!spot.playerId) continue;
+      const r = this._rigOf(spot.playerId);
+      const home = Conv.toUnity(spot.world(this._strikerHand));
+      const toBat = V.sub(simPos(0, Geometry.strikerStumpsZ), home);
+      const walk = spot.distance > 20 ? 2.2 * k : 0;
+      setRpos(r, V.add(home, V.mul(V.normalized(toBat), walk)));
+      if (k > 0.6) r.ready();
+    }
+
+    if (this._runUpT >= this._runUpDur) this._release();
+  }
+
+  _release() {
+    let intent = null;
+    if (this.userControlsBowling) intent = this.bowling.build(this._runUpDur);
+    this._incoming = this.s.bowl(intent ?? undefined);
+    this._track = new BallTrack();
+    this._track.addSim(this._incoming.path, 0);
+    this._bt = 0;
+    this._marker.visible = false;
+    this._ball.visible = true;
+    this._ballShadow.visible = true;
+    this._ball.position.copy(this._track.at(0));
+    this._trail.clear();
+    this._trail.emitting = true;
+    if (this.userBattingNow && this.settings.showPitchMarkerWhenBatting && this._incoming.bounced) {
+      this._bounceHint.visible = true;
+      this._bounceHint.position.copy(Conv.toUnity(this._incoming.bouncePoint));
+    }
+
+    if (!this.userBattingNow) this._resolve(null);
+    this._setPhase(Phase.Flight);
+  }
+
+  _resolve(intent) {
+    this._report = this.s.playShot(intent ?? undefined);
+    this._userIntent = intent;
+    const used = this._report.intent;
+    this._swingTime = used != null && used.swingTime != null && used.command !== ShotCommand.Leave ? used.swingTime : -1;
+    this._buildTrack();
+    if (intent != null && intent.command !== ShotCommand.Leave) {
+      const shot = this._report.shot;
+      const ms = Mathf.roundToInt(shot.timingError * 1000);
+      this.timingFeedback = shot.timing === TimingGrade.Missed ? "Missed" : `${MatchController.timingName(shot.timing)} (${ms >= 0 ? "+" : ""}${ms} ms) · ${shot.shot.name}`;
+    } else if (intent != null) this.timingFeedback = "Left alone";
+    if (this.cfg.practice === PracticeMode.Batting || this.cfg.practice === PracticeMode.Bowling) {
+      this.practiceBalls++;
+      this.practiceRuns += this._report.outcome.completedRuns;
+      if (this._report.outcome.isWicket) this.practiceOuts++;
+    }
+  }
+
+  static timingName(g) {
+    switch (g) {
+      case TimingGrade.Perfect: return "Perfect";
+      case TimingGrade.Good: return "Good";
+      case TimingGrade.Early: return "Early";
+      case TimingGrade.Late: return "Late";
+      case TimingGrade.VeryEarly: return "Very early";
+      case TimingGrade.VeryLate: return "Very late";
+      default: return "Missed";
+    }
+  }
+
+  /** Joins the delivery path with what happened next: deflection, outfield path, catch or throw. */
+  _buildTrack() {
+    const r = this._report;
+    const inc = this._incoming;
+    const shot = r.shot;
+    const track = new BallTrack();
+    const stumpsT = atZ(inc, Geometry.strikerStumpsZ).time;
+    const crease = inc.timeAtCrease;
+    this._endBt = crease + 1.0;
+    const o = r.outcome;
+
+    if (shot != null && shot.madeContact) {
+      this._contactBt = shot.contactTime;
+      track.addSim(inc.path, 0, this._contactBt);
+      track.add(this._contactBt, Conv.toUnity(shot.contactPoint));
+      if (r.playedOn && r.fielding == null) {
+        track.addArc(Conv.toUnity(shot.contactPoint), V.add(simPos(0, Geometry.strikerStumpsZ), V.mul(V.up, 0.3)), this._contactBt, this._contactBt + 0.12, 0.05);
+        this._endBt = this._contactBt + 1.4;
+      } else if (r.fielding != null) {
+        const f = r.fielding;
+        if (f.caught) {
+          track.addSim(f.ballPath, this._contactBt, this._contactBt + f.collectTime);
+          track.add(this._contactBt + f.collectTime, Conv.toUnity(f.collectPoint));
+          this._endBt = this._contactBt + f.collectTime + 1.6;
+        } else if (f.boundary > 0) {
+          track.addSim(f.ballPath, this._contactBt, this._contactBt + f.boundaryTime);
+          const v = track.velocityAt(track.end - 0.03);
+          track.addBallistic(track.last, f.boundary === 6 ? v : V.mul(v, 0.6), track.end, 1.0);
+          this._endBt = this._contactBt + f.boundaryTime + 1.0;
+        } else {
+          track.addSim(f.ballPath, this._contactBt, this._contactBt + f.collectTime);
+          const collect = Conv.toUnity(f.collectPoint);
+          collect.y = Math.max(collect.y, 0.4);
+          track.add(this._contactBt + f.collectTime + 0.02, V.add(collect, V.mul(V.up, 0.6)));
+          const throwStart = this._contactBt + f.collectTime + 0.35;
+          const arrive = Math.max(this._contactBt + f.throwArrivalTime, throwStart + 0.25);
+          const target = V.add(simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ : Geometry.bowlerStumpsZ), V.mul(V.up, 0.7));
+          const dist = V.distance(collect, target);
+          track.add(throwStart, V.add(collect, V.mul(V.up, 1.2)));
+          track.addArc(V.add(collect, V.mul(V.up, 1.2)), target, throwStart, arrive, Mathf.clamp(dist * 0.05, 0.3, 6));
+          this._endBt = arrive + 0.6;
+        }
+      }
+    } else if (r.hitPad) {
+      const { time: padT, state: padState } = atZ(inc, shot.contactZ);
+      track.addSim(inc.path, 0, padT);
+      const p = Conv.toUnity(padState.position);
+      track.add(padT, p);
+      track.addBallistic(p, v3(Random.range(-1.5, 1.5), 0.8, -2.5), padT, 1.0);
+      this._endBt = padT + 1.4;
+    } else if (o.isWicket && o.dismissal.type === DismissalType.Bowled) {
+      track.addSim(inc.path, 0, stumpsT);
+      const p = Conv.toUnity(atZ(inc, Geometry.strikerStumpsZ).state.position);
+      track.add(stumpsT, p);
+      track.addBallistic(p, v3(Random.range(-2, 2), 1.2, 6), stumpsT, 0.8);
+      this._endBt = stumpsT + 1.4;
+    } else {
+      track.addSim(inc.path, 0);
+      this._endBt = Math.max(crease + 1.0, track.end + 0.3);
+    }
+
+    const runs = o.runsRun;
+    if (runs > 0 || (r.fielding != null && r.fielding.runOut)) this._endBt = Math.max(this._endBt, this._runStart + this._runDuration * (runs + 0.8) + 0.4);
+    this._track = track;
+  }
+
+  get _runStart() { return (this._contactBt < Number.MAX_VALUE ? this._contactBt : this._incoming.timeAtCrease) + 0.35; }
+
+  get _runDuration() {
+    const f = this._report?.fielding;
+    const runs = this._report?.outcome.runsRun ?? 0;
+    if (f == null || (runs === 0 && !f.runOut)) return 3;
+    const available = this._contactBt + f.throwArrivalTime - this._runStart;
+    const d = f.runOut ? available / (runs + 0.75) : (available + 0.4) / Math.max(runs, 1);
+    return Mathf.clamp(d, 2.3, 3.8);
+  }
+
+  _stepFlight(dt) {
+    const prev = this._bt;
+    this._bt += dt;
+
+    if (this._report == null && this.userBattingNow) {
+      const auto = this._autoShotAngle();
+      const intent = this.batting.poll(this._bt, this.settings.inputLatency, rpos(this._rigOf(this._ballStriker.id)), this._strikerHand, auto);
+      if (intent != null) this._resolve(intent);
+      else if (this._bt > this._incoming.timeAtCrease + 0.12) this._resolve(ShotIntent.leave());
+    }
+
+    this._updateBall(prev);
+    this._animateDelivery();
+    if (this._report != null) this._animateAfter();
+
+    if (this._report != null && this._bt >= this._endBt) this._enterOutcome();
+  }
+
+  /** When the player gives no direction, play the natural shot for the line and length. */
+  _autoShotAngle() {
+    const inc = this._incoming;
+    const shortBall = inc.length === LengthBand.Short || inc.length === LengthBand.Bouncer;
+    switch (inc.line) {
+      case LineBand.WideOff: return shortBall ? 100 : 60;
+      case LineBand.Off: return shortBall ? 90 : 30;
+      case LineBand.Stumps: return shortBall ? -60 : 0;
+      case LineBand.Leg: return shortBall ? -80 : -45;
+      default: return -120;
+    }
+  }
+
+  _updateBall(prevBt) {
+    if (this._track == null) return;
+    if (this._caughtAttached && this._ballHolder != null && this._ballHolder.rightHand != null) {
+      this._ball.position.copy(worldPos(this._ballHolder.rightHand));
+    } else this._ball.position.copy(this._track.at(this._bt));
+    this._ballShadow.position.set(this._ball.position.x, 0.006, this._ball.position.z);
+
+    const inc = this._incoming;
+    if (!this._bounced && inc.bounced && this._bt >= inc.bounceTime && (this._contactBt === Number.MAX_VALUE || inc.bounceTime < this._contactBt)) {
+      this._bounced = true;
+      this.audio.bounce(inc.speedKph / 3.6);
+    }
+    if (this._report == null) return;
+
+    if (!this._contactPlayed) {
+      const shot = this._report.shot;
+      if (shot.madeContact && this._bt >= this._contactBt) {
+        this._contactPlayed = true;
+        const defensive = this._report.intent?.command === ShotCommand.Defend || shot.shot.type === ShotType.ForwardDefence || shot.shot.type === ShotType.BackDefence;
+        if (defensive && shot.contact === ContactQuality.Middle) this.audio.defend(); else this.audio.bat(shot.contact, this._report.intent?.power ?? 0.6);
+      } else if (this._report.hitPad && this._bt >= atZ(inc, shot.contactZ).time) {
+        this._contactPlayed = true;
+        this.audio.pad();
+      }
+    }
+
+    if (!this._stumpsBroken) {
+      const o = this._report.outcome;
+      const f = this._report.fielding;
+      if (o.isWicket && o.dismissal.type === DismissalType.Bowled) {
+        const t = this._report.playedOn && this._contactBt < Number.MAX_VALUE ? this._contactBt + 0.12 : atZ(inc, Geometry.strikerStumpsZ).time;
+        if (this._bt >= t) this._breakStumps(this._stadium.strikerStumps, 1);
+      } else if (o.isWicket && o.dismissal.type === DismissalType.Stumped && this._bt >= this._track.end) {
+        this._breakStumps(this._stadium.strikerStumps, -1);
+      } else if (f != null && f.runOut && this._bt >= this._contactBt + f.throwArrivalTime) {
+        this._breakStumps(f.runOutAtStrikersEnd ? this._stadium.strikerStumps : this._stadium.bowlerStumps, f.runOutAtStrikersEnd ? 1 : -1);
+      }
+    }
+
+    const fr = this._report.fielding;
+    const catcher = fr ? this._rigs.get(fr.fielderId ?? "") : null;
+    if (fr != null && fr.caught && !this._caughtAttached && this._bt >= this._contactBt + fr.collectTime && catcher) {
+      this._caughtAttached = true;
+      this._ballHolder = catcher;
+      this.audio.glove();
+      catcher.celebrate();
+    }
+  }
+
+  _breakStumps(set, dir) {
+    this._stumpsBroken = true;
+    set.break(dir);
+    this.audio.stumps();
+  }
+
+  _animateDelivery() {
+    // Bowler follow-through.
+    const bowler = this._rigOf(this._ballBowler.id);
+    const ft = Mathf.clamp01(this._bt / 1.1);
+    const bowlT = 0.62 + this._bt / 0.9;
+    if (bowlT <= 1) bowler.bowl(bowlT, this._ballBowler.bowlingArm === Handedness.Left);
+    else if (bowler.current === Anim.Bowl) bowler.idle();
+    const veer = v3(-Mathf.sign(this._bowlerBodyX), 0, 0);
+    setRpos(bowler, V.add(V.add(this._bowlerRelease, V.mul(V.forward, 3.2 * (1 - (1 - ft) * (1 - ft)))), V.mul(veer, 1.6 * ft * ft)));
+
+    // Striker.
+    const striker = this._rigOf(this._ballStriker.id);
+    // Batting: pick-up as the ball is delivered, then a swing whose bat path runs through the contact point
+    // along the direction the ball leaves the bat.
+    const inc = this._incoming;
+    const pickUp = Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.62)) / 0.3);
+    const genericContact = V.add(simPos(0, Geometry.strikerPoppingZ - 0.55), V.mul(V.up, 0.4));
+    const running = this._runningNow;
+    if (!running && this._report != null && this._swingTime >= 0) {
+      const intent = this._report.intent;
+      const shot = this._report.shot;
+      const spec = shot.shot;
+      const dur = Math.max(spec.swingDuration, 0.05);
+      const swingStart = shot.madeContact ? this._contactBt - dur : this._swingTime;
+      const progress = (this._bt - swingStart) / dur;
+      const defensive = intent.command === ShotCommand.Defend || spec.type === ShotType.ForwardDefence || spec.type === ShotType.BackDefence;
+      if (progress >= 0 && !this._whooshed) {
+        this._whooshed = true;
+        if (!shot.madeContact) this.audio.whoosh();
+      }
+      const blend = Mathf.smoothStep(0, 1, Mathf.clamp01(progress / 0.35));
+      striker.swing(shotAnim({
+        progress: progress >= 0 ? Math.min(progress, 1.8) : pickUp - 1,
+        aimDeg: defensive ? 0 : this._swingAimDeg(),
+        lofted: spec.lofted || intent.lofted,
+        horizontal: MatchController.isHorizontal(spec.type),
+        defensive,
+        front: (intent.footwork === Footwork.Auto ? spec.foot : intent.footwork) !== Footwork.Back,
+        driven: true,
+        contact: V.lerp(genericContact, Conv.toUnity(shot.contactPoint), blend),
+        direction: V.slerp(V.back, this._batTravelDirection(), blend),
+      }));
+      const foot = intent.footwork === Footwork.Auto ? spec.foot : intent.footwork;
+      const step = foot === Footwork.Advance ? 1.6 : foot === Footwork.Front ? 0.35 : -0.25;
+      const stepK = Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.55)) / 0.35);
+      const basePos = simPos(-0.32 * this._batterSign, Geometry.strikerPoppingZ + 0.3);
+      setRpos(striker, V.add(basePos, V.mul(V.back, step * stepK)));
+    } else if (!running && this._report != null && this._bt > inc.timeAtCrease - 0.3) {
+      striker.swing(shotAnim({ leave: true, progress: Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.3)) / 0.25) }));
+    } else if (!running && pickUp > 0 && this._report == null) {
+      striker.swing(shotAnim({ progress: pickUp - 1, front: true, driven: true, contact: genericContact, direction: V.back }));
+    }
+
+    // Keeper rises once the ball has gone past or been hit.
+    const keeper = this._keeperRig();
+    if (keeper != null && this._bt > inc.timeAtCrease + 0.35 && keeper.current === Anim.Keep) keeper.ready();
+  }
+
+  /** The batter-frame angle the bat is swung along: where the ball goes off the middle, else the aimed shot. */
+  _swingAimDeg() {
+    const shot = this._report.shot;
+    if (shot.contact === ContactQuality.Middle || shot.contact === ContactQuality.BottomEdge) return shot.directionDeg;
+    return Mathf.clamp(this._report.intent.directionDeg, shot.shot.minDeg - 10, shot.shot.maxDeg + 10);
+  }
+
+  /** World direction of the bat through the ball, inclined for lofted shots. */
+  _batTravelDirection() {
+    const shot = this._report.shot;
+    const th = this._swingAimDeg() * Mathf.Deg2Rad;
+    const flat = v3(-Math.sin(th) * this._batterSign, 0, -Math.cos(th));
+    let el = shot.contact === ContactQuality.Middle ? Mathf.clamp(shot.elevationDeg, -8, 40) : shot.shot.baseElevationDeg;
+    el *= Mathf.Deg2Rad;
+    return V.normalized(V.add(V.mul(flat, Math.cos(el)), V.mul(V.up, Math.sin(el))));
+  }
+
+  static isHorizontal(t) {
+    return t === ShotType.SquareCut || t === ShotType.LateCut || t === ShotType.UpperCut || t === ShotType.Pull || t === ShotType.Hook ||
+      t === ShotType.Sweep || t === ShotType.SlogSweep || t === ShotType.ReverseSweep || t === ShotType.Paddle || t === ShotType.Ramp;
+  }
+
+  _keeperRig() {
+    const id = this._incoming?.context.keeper?.id ?? this.s.squadOf(this.s.innings.bowlingTeamId).wicketKeeperId;
+    return id != null ? this._rigs.get(id) ?? null : null;
+  }
+
+  get _runningNow() {
+    return this._report != null && (this._report.outcome.runsRun > 0 || (this._report.fielding?.runOut ?? false)) && this._bt >= this._runStart;
+  }
+
+  _animateAfter() {
+    const f = this._report.fielding;
+    if (f != null && this._contactBt < Number.MAX_VALUE && this._bt >= this._contactBt) {
+      const tc = this._bt - this._contactBt;
+      if (tc > 0.45 && this.director.mode === CamMode.Delivery && (f.boundary > 0 || (f.ballPath.length > 0 && V.distance(this._track.last, simPos(0, 8)) > 14)))
+        this.director.follow();
+
+      for (const m of f.moves) {
+        const rig = this._rigs.get(m.playerId);
+        if (!rig) continue;
+        const from = Conv.toUnity(m.from);
+        const to = Conv.toUnity(m.to);
+        const k = Mathf.inverseLerp(m.startTime, m.endTime, tc);
+        if (tc < m.startTime) continue;
+        const pos = V.lerp(from, to, k);
+        setRpos(rig, pos);
+        rig.face(V.sub(to, from));
+        if (m.dive && k > 0.7 && tc < m.endTime + 0.8) rig.dive(V.dot(V.sub(to, from), transformDirection(rig.root, V.right)) > 0 ? 1 : -1, (k - 0.7) / 0.3 + Math.max(0, tc - m.endTime));
+        else if (k >= 1 && rig.current === Anim.Dive && tc > m.endTime + 0.8) rig.idle();
+      }
+
+      const fielder = this._rigs.get(f.fielderId ?? "");
+      if (!f.caught && f.boundary === 0 && fielder) {
+        const throwT = (tc - f.collectTime) / 0.4;
+        if (throwT >= 0 && throwT <= 1.2) {
+          const target = simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ : Geometry.bowlerStumpsZ);
+          fielder.face(V.sub(target, rpos(fielder)), 20);
+          fielder.throw(Mathf.clamp01(throwT));
+        } else if (throwT > 1.2 && fielder.current === Anim.Throw) fielder.idle();
+
+        // The receiving player gets over the stumps.
+        if (tc > f.collectTime) {
+          const receiver = f.throwToStrikersEnd ? this._keeperRig() : this._rigOf(this._ballBowler.id);
+          if (receiver != null) {
+            const stand = simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ + 0.6 : Geometry.bowlerStumpsZ - 0.6);
+            setRpos(receiver, V.moveTowards(rpos(receiver), stand, 7 * this._frameDt));
+            receiver.face(V.neg(stand));
+          }
+        }
+      } else if (f.caught && this._caughtAttached) {
+        this._rigOf(this._ballBowler.id).celebrate();
+      }
+    }
+
+    this._animateRunning();
+  }
+
+  _animateRunning() {
+    const o = this._report.outcome;
+    const f = this._report.fielding;
+    const runOut = f != null && f.runOut;
+    const runs = o.runsRun;
+    if (runs === 0 && !runOut) return;
+    if (this._bt < this._runStart) return;
+
+    const d = this._runDuration;
+    let progress = (this._bt - this._runStart) / d;
+    const maxProgress = runOut ? runs + 0.75 : runs;
+    progress = Math.min(progress, maxProgress);
+    let leg = Math.floor(progress);
+    let frac = progress - leg;
+    if (progress >= maxProgress && !runOut) { leg = runs; frac = 0; }
+
+    // The batters ran using the identities they had before the sim swapped strike.
+    const strikerId = this._report.incoming.context.striker.id;
+    const nonStrikerId = this._report.incoming.context.nonStriker.id;
+    const zA = Geometry.strikerPoppingZ + 0.6, zB = Geometry.bowlerPoppingZ - 0.6;
+    const runBatter = (id, startsAtStriker, lane) => {
+      const rig = this._rigs.get(id);
+      if (!rig) return;
+      const atStriker = (leg % 2 === 0) === startsAtStriker;
+      const zFrom = atStriker ? zA : zB, zTo = atStriker ? zB : zA;
+      const ease = frac < 0.85 ? frac / 0.85 * 0.95 : 0.95 + (frac - 0.85) / 0.15 * 0.05;
+      setRpos(rig, simPos(lane, Mathf.lerp(zFrom, zTo, ease)));
+      rig.face(v3(0, 0, zTo - zFrom));
+      if (rig.current === Anim.Swing || rig.current === Anim.Stance) rig.idle();
+    };
+    runBatter(strikerId, true, 1.1 * this._batterSign);
+    runBatter(nonStrikerId, false, -1.1 * this._batterSign);
+  }
+
+  _interestPoint() {
+    const f = this._report?.fielding;
+    const r = f ? this._rigs.get(f.fielderId ?? "") : null;
+    if (r) return V.add(rpos(r), V.up);
+    return this._ball != null ? this._ball.position.clone() : V.zero;
+  }
+
+  // ---- Outcome --------------------------------------------------------------------------------
+
+  _enterOutcome() {
+    const S = this.s;
+    this._setPhase(Phase.Outcome);
+    const o = this._report.outcome;
+    let ballText;
+    if (o.isWicket) {
+      const d = o.dismissal;
+      const outName = S.p(d.batterOutId)?.shortName ?? "";
+      let how;
+      switch (d.type) {
+        case DismissalType.Caught: how = this._report.caughtBehind ? "Caught behind" : `Caught by ${S.p(d.fielderId)?.shortName}`; break;
+        case DismissalType.Bowled: how = this._report.playedOn ? "Played on" : "Bowled"; break;
+        case DismissalType.Lbw: how = "LBW"; break;
+        case DismissalType.RunOut: how = "Run out"; break;
+        case DismissalType.Stumped: how = "Stumped"; break;
+        default: how = DismissalType.names[d.type];
+      }
+      this._showBanner(`OUT!  ${outName}`, UI_BAD, how);
+      ballText = "W";
+      this._signal(d.type === DismissalType.Bowled ? UmpireSignal.None : UmpireSignal.Out);
+      this.audio.cheer(1);
+      for (const spot of (this._incoming?.context.field ?? S.field).spots) {
+        const rr = this._rigs.get(spot.playerId ?? "");
+        if (rr && Random.value < 0.6) rr.celebrate();
+      }
+      this._rigOf(this._ballBowler.id).celebrate();
+    } else if (o.boundary === 6) {
+      this._showBanner("SIX!", UI_GOLD);
+      ballText = "6";
+      this._signal(UmpireSignal.Six);
+      this.audio.cheer(1);
+    } else if (o.boundary === 4) {
+      this._showBanner(o.offBat ? "FOUR!" : "FOUR BYES", UI_GOLD);
+      ballText = "4";
+      this._signal(UmpireSignal.Four);
+      this.audio.cheer(0.75);
+    } else {
+      const runs = o.runsRun;
+      ballText = runs === 0 ? "•" : String(runs);
+      if (o.extra === ExtraType.Wide) { this._showBanner("WIDE", Color.white); ballText = runs > 0 ? `${runs + 1}wd` : "wd"; this._signal(UmpireSignal.Wide); }
+      else if (o.extra === ExtraType.NoBall) { this._showBanner("NO BALL", Color.white); ballText = runs > 0 ? `nb+${runs}` : "nb"; this._signal(UmpireSignal.NoBall); }
+      else if (o.extra === ExtraType.Bye) { this._showBanner(`${runs} BYE${runs > 1 ? "S" : ""}`, Color.white); this._signal(UmpireSignal.Bye); }
+      else if (o.extra === ExtraType.LegBye) { this._showBanner(`${runs} LEG BYE${runs > 1 ? "S" : ""}`, Color.white); this._signal(UmpireSignal.LegBye); }
+      else if (runs > 0) this._showBanner(runs === 1 ? "1 RUN" : `${runs} RUNS`, Color.white);
+      else if (this._report.beaten || this._report.nearMissStumps) { this._showBanner("BEATEN!", Color.white); this.audio.ooh(); }
+      else if (this._report.fielding != null && this._report.fielding.dropped) { this._showBanner("DROPPED!", UI_BAD); this.audio.ooh(); }
+      else { this.banner = ""; this.bannerSub = ""; }
+      if (runs > 0 && o.extra === ExtraType.None) this.audio.applause(0.25 + 0.1 * runs);
+    }
+    if (o.extra === ExtraType.NoBall && S.innings.freeHitNext) this._showBanner("NO BALL · FREE HIT", UI_GOLD);
+    this.thisOver.push(ballText);
+    this._flushEvents();
+    this._refreshScore();
+    if (this.cfg.practice !== PracticeMode.None && S.state === SessionState.InningsBreak) this._restartPractice();
+  }
+
+  _showBanner(text, c, sub = "") {
+    this.banner = text;
+    this.bannerSub = sub;
+    this.bannerColor = c;
+    this.bannerTime = Time.time;
+  }
+
+  _signal(sig) {
+    if (sig === UmpireSignal.None) return;
+    const bEnd = this.s.umpires.bowlersEndUmpire(this._ballOver);
+    const rig = bEnd === this.s.umpires.a ? this._umpA : this._umpB;
+    rig.signal(sig);
+  }
+
+  _stepOutcome() {
+    const hold = this.banner.startsWith("OUT") ? 2.2 : !this.banner ? 0.7 : 1.4;
+    const skip = Input.getKeyDown("Space") || Input.getKeyDown("Enter") ||
+      ((Input.getMouseButtonDown(0) || (Input.touchCount > 0 && Input.getTouch(0).phase === TouchPhase.Began)) && this._phaseTime > 0.25);
+    if (this._phaseTime < hold && !skip) return;
+    this._umpA.idle();
+    this._umpB.idle();
+    this.banner = "";
+    this.bannerSub = "";
+    this._advanceAfterBall();
+  }
+
+  _advanceAfterBall() {
+    switch (this.s.state) {
+      case SessionState.AwaitingDelivery: this._prepareBall(); break;
+      case SessionState.AwaitingBowler: this._setPhase(Phase.PreOver); break;
+      case SessionState.InningsBreak: this._enterInningsBreak(); break;
+      case SessionState.Finished: this._enterFinished(); break;
+    }
+  }
+
+  /** A presentation bug must never stall the match: the sim state is authoritative, so carry on from it. */
+  _recover(e) {
+    console.error(e);
+    try {
+      if (this.phase === Phase.Flight && this._report != null) this._enterOutcome();
+      else if (this.phase === Phase.Flight || this.phase === Phase.RunUp) {
+        if (this._incoming == null) this._release();
+        if (this._report == null) this._resolve(ShotIntent.leave());
+        this._enterOutcome();
+      } else this._advanceAfterBall();
+    } catch (again) {
+      console.error(again);
+      try { this._advanceAfterBall(); } catch (third) { console.error(third); }
+    }
+  }
+
+  skipBall() {
+    if (this.phase === Phase.Flight && this._report != null) this._bt = Math.max(this._bt, this._endBt);
+    else if (this.phase === Phase.Outcome) this._phaseTime = 99;
+  }
+
+  // ---- Innings and match end ------------------------------------------------------------------
+
+  get canEnforceFollowOn() {
+    const S = this.s;
+    return S.state === SessionState.InningsBreak && S.match.canEnforceFollowOn() &&
+      (this.cfg.userTeamId == null || S.innings.bowlingTeamId === this.cfg.userTeamId);
+  }
+
+  _enterInningsBreak() {
+    if (this.phase === Phase.InningsBreak) return;
+    this._setPhase(Phase.InningsBreak);
+    this.director.mode = CamMode.Orbit;
+    this._flushEvents();
+    this._refreshScore();
+    this.audio.applause(0.8);
+  }
+
+  continueAfterBreak(followOn = false) {
+    if (this.s.state !== SessionState.InningsBreak) return;
+    this.s.continueAfterBreak(followOn);
+    this._flushEvents();
+    this._ridingTeamId = null;
+    if (this.s.state === SessionState.Finished) { this._enterFinished(); return; }
+    this.director.setDelivery(this.settings.camera);
+    this._setPhase(Phase.PreOver);
+  }
+
+  _enterFinished() {
+    if (this.phase === Phase.Finished) return;
+    this._setPhase(Phase.Finished);
+    this.director.mode = CamMode.Orbit;
+    this._flushEvents();
+    this._refreshScore();
+    this.audio.cheer(0.9);
+    this.audio.applause(1);
+    if (!this._recorded && this.cfg.tournament != null && this.cfg.fixture != null) {
+      this._recorded = true;
+      this.cfg.tournament.record(this.cfg.fixture, this.s.match);
+      GameApp.instance.saveTournament();
+    }
+  }
+
+  /** Nets never end: once all ten are out, a fresh session starts with the same sides. */
+  _restartPractice() {
+    this.cfg.seed = typeof this.cfg.seed === "bigint" ? this.cfg.seed + 1n : this.cfg.seed + 1;
+    for (const r of this._rigs.values()) Engine.destroy(r.root);
+    this._rigs.clear();
+    this._ridingTeamId = null;
+    const setup = this.s.setup;
+    this._unsubEvents?.();
+    this.s = new MatchSession(new MatchSetup({
+      rules: setup.rules, home: setup.home, away: setup.away, homeSquad: setup.homeSquad, awaySquad: setup.awaySquad,
+      players: setup.players, pitch: setup.pitch, boundaryRadius: setup.boundaryRadius, userTeamId: setup.userTeamId,
+      assist: this.settings.assist, seed: this.cfg.seed,
+    }));
+    this._unsubEvents = this.s.events.subscribe((e) => this._pendingEvents.push(e));
+    this._pendingEvents.length = 0;
+    this._startPractice();
+  }
+
+  // ---- Simulation shortcuts -----------------------------------------------------------------------
+
+  simToEndOfOver() { this._simUntil(() => this.s.state === SessionState.AwaitingBowler); }
+  simInnings() { this._simUntil(() => false, true); }
+  simMatch() { this._simUntil(() => false, false); }
+
+  _simUntil(stop, stopAtBreak = true) {
+    const S = this.s;
+    if (this.phase === Phase.Flight || this.phase === Phase.RunUp) return;
+    if (S.state === SessionState.AwaitingToss) return;
+    let guard = 0;
+    if (S.state === SessionState.AwaitingDelivery || S.state === SessionState.AwaitingBowler || S.state === SessionState.InningsBreak) {
+      do {
+        if (S.state === SessionState.InningsBreak) {
+          if (stopAtBreak && guard > 0) break;
+          S.continueAfterBreak();
+          this._ridingTeamId = null;
+          continue;
+        }
+        S.simulateBall();
+      } while (S.state !== SessionState.Finished && !stop() && ++guard < 6000);
+    }
+    this._pendingEvents.length = 0;
+    this.voice.clear();
+    this.thisOver.length = 0;
+    this._umpA.idle();
+    this._umpB.idle();
+    this.banner = "";
+    this.bannerSub = "";
+    this._refreshScore();
+    switch (S.state) {
+      case SessionState.Finished: this._enterFinished(); break;
+      case SessionState.InningsBreak: this._enterInningsBreak(); break;
+      default: this._setPhase(Phase.PreOver); break;
+    }
+  }
+
+  declare() {
+    if (this.cfg.rules.isLimitedOvers || !this.userBattingNow) return;
+    if (this.phase !== Phase.PreBall && this.phase !== Phase.PreOver) return;
+    this.s.declare();
+    this._flushEvents();
+    this._advanceAfterBall();
+  }
+
+  // ---- Commentary and events --------------------------------------------------------------------
+
+  _flushEvents() {
+    if (this._pendingEvents.length === 0) return;
+    for (const e of this._pendingEvents) {
+      if (this.settings.commentary) this.voice.enqueue(this._commentary.onEvent(e));
+      if (e.kind === MatchEventKind.Milestone || e.kind === MatchEventKind.BowlerMilestone) this.audio.applause(1);
+    }
+    this._pendingEvents.length = 0;
+    this.audio.setTension(this._tension());
+  }
+
+  _tension() {
+    const inn = this.s.innings;
+    if (inn == null) return 0.3;
+    if (inn.runsRequired != null && inn.ballsRemaining != null && inn.ballsRemaining > 0) {
+      const rrr = inn.runsRequired * 6 / inn.ballsRemaining;
+      return Mathf.clamp01(0.3 + (inn.ballsRemaining < 36 ? 0.4 : 0) + Math.abs(rrr - inn.runRate) * 0.03);
+    }
+    return 0.3 + 0.05 * inn.wickets;
+  }
+
+  _refreshScore() { this.score = ScoreSnapshot.from(this.s, this.cfg); }
+
+  /** Leaves the match: tears everything down, then tells the app (which may call dispose again). */
+  exit() {
+    if (this.settings) this.settings.save();
+    const cb = this.onExit;
+    this.dispose();
+    cb?.(this);
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._unsubUpdate?.();
+    this._unsubLate?.();
+    this._unsubEvents?.();
+    this._unsubUpdate = this._unsubLate = this._unsubEvents = null;
+    this._disposeHud();
+    if (this.director) {
+      this.director.ball = null;
+      this.director.interest = null;
+    }
+    try { this._stadium?.dispose?.(); } catch (e) { console.error(e); }
+    this._stadium = null;
+    if (this.root) Engine.destroy(this.root);
+    this.root = null;
+    this._rigs.clear();
+    this.voice?.clear();
+    if (this.audio) this.audio.crowdOn = false;
+  }
+}
+
+// ---- Primitive parts (MeshUtil.Part with Unity's primitive sizes) ---------------------------------
+
+const GEO = {};
+function geometry(kind) {
+  if (!GEO[kind]) {
+    GEO[kind] = kind === "sphere" ? new THREE.SphereGeometry(0.5, 20, 14)
+      : kind === "cylinder" ? new THREE.CylinderGeometry(0.5, 0.5, 2, 28)
+        : new THREE.BoxGeometry(1, 1, 1);
+    GEO[kind].userData.shared = true;
+  }
+  return GEO[kind];
+}
+
+function part(name, kind, parent, localPos, scale, mat, rot = null) {
+  const m = new THREE.Mesh(geometry(kind), mat);
+  m.name = name;
+  m.position.copy(localPos);
+  m.scale.copy(scale);
+  if (rot) m.quaternion.copy(rot);
+  m.castShadow = false;
+  m.receiveShadow = false;
+  parent.add(m);
+  return m;
+}
+
+function mixin(target, source) {
+  for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(source.prototype))) {
+    if (k === "constructor") continue;
+    Object.defineProperty(target.prototype, k, d);
+  }
+}
+mixin(MatchController, MatchField);
+mixin(MatchController, MatchHud);
+MatchController.typeName = typeName;
