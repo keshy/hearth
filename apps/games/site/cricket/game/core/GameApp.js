@@ -234,9 +234,7 @@ export class GameApp {
     const stadium = this.roster.stadium("sabarmati") ?? this.roster.stadiums[0];
     if (this.webgl && Mods.StadiumBuilder && stadium) {
       try {
-        const view = Mods.StadiumBuilder.build(stadium, 70, new PitchConditions(), false);
-        this._backdrop = view.root;
-        Engine.world.add(view.root);
+        this._backdrop = Mods.StadiumBuilder.build(stadium, 70, new PitchConditions(), false);
       } catch (e) {
         console.error("Stadium backdrop failed", e);
       }
@@ -251,7 +249,7 @@ export class GameApp {
   }
 
   hideBackdrop() {
-    if (this._backdrop) Engine.destroy(this._backdrop);
+    this._backdrop?.destroy();
     this._backdrop = null;
   }
 

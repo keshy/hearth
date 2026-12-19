@@ -347,7 +347,9 @@ export class MatchHud {
     show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen);
     show(H.opts, bowlPanel && this.bowlingOptionsOpen);
     if (bowlPanel) this._drawBowlingPanel();
-    if (show(H.release, live && this.showReleaseMeter)) this._drawReleaseMeter();
+    const metering = show(H.release, live && this.showReleaseMeter);
+    H.caption.classList.toggle("mh-above-meter", metering);
+    if (metering) this._drawReleaseMeter();
 
     const battingHelp = live && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
     show(H.aim, battingHelp);

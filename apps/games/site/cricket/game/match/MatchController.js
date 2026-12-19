@@ -1236,7 +1236,7 @@ export class MatchController {
       this.director.ball = null;
       this.director.interest = null;
     }
-    try { this._stadium?.dispose?.(); } catch (e) { console.error(e); }
+    try { this._stadium?.destroy(); } catch (e) { console.error(e); }
     this._stadium = null;
     if (this.root) Engine.destroy(this.root);
     this.root = null;

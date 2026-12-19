@@ -110,8 +110,9 @@ export class CameraDirector {
       case CamMode.Orbit: {
         this._orbitAngle += Time.unscaledDeltaTime * 4;
         const a = this._orbitAngle * Mathf.Deg2Rad;
-        const r = this.boundaryRadius + 10;
-        return { pos: v3(Math.sin(a) * r, 28, Math.cos(a) * r), look: v3(0, 0, 0), fov: 50 };
+        // Inside the rope: the stands start just beyond the boundary.
+        const r = this.boundaryRadius * 0.8;
+        return { pos: v3(Math.sin(a) * r, 16, Math.cos(a) * r), look: v3(0, 0, 0), fov: 55 };
       }
       case CamMode.Replay:
         pos = v3(-9, 1.4, 9.6);

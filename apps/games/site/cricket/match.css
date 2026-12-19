@@ -164,6 +164,7 @@
   border-radius: 8px;
   pointer-events: none;
 }
+.mh-caption.mh-above-meter { bottom: 170px; }
 .mh-over-label { font-size: 13px; color: var(--mh-dim); width: 72px; }
 .mh-over-balls { display: flex; gap: 4px; }
 .mh-ball {

@@ -321,11 +321,13 @@ export function worldPos(obj) {
 
 /** transform.TransformPoint for an object inside the world group. */
 export function transformPoint(obj, local) {
+  obj.updateWorldMatrix(true, false);
   return obj.localToWorld(local.clone()).multiply(MIRROR);
 }
 
 /** transform.InverseTransformPoint for an object inside the world group. */
 export function inverseTransformPoint(obj, unityPoint) {
+  obj.updateWorldMatrix(true, false);
   return obj.worldToLocal(unityPoint.clone().multiply(MIRROR));
 }
 
@@ -346,7 +348,10 @@ export function setWorldRot(obj, q) {
 /** Sets an object's Unity-space world position (transform.position = p). */
 export function setWorldPos(obj, p) {
   if (!obj.parent || obj.parent.userData.unityRoot) obj.position.copy(p);
-  else obj.position.copy(obj.parent.worldToLocal(p.clone().multiply(MIRROR)));
+  else {
+    obj.parent.updateWorldMatrix(true, false);
+    obj.position.copy(obj.parent.worldToLocal(p.clone().multiply(MIRROR)));
+  }
 }
 
 /** Direction from local to Unity world space (transform.TransformDirection). */

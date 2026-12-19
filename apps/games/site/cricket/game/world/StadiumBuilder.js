@@ -8,7 +8,7 @@
 // with footmarks and cracks.
 
 import { THREE, Mathf, V, v3, Q, Color, Random } from "../core/Unity.js";
-import { Engine, Time } from "../core/Engine.js";
+import { Engine, Time, Screen } from "../core/Engine.js";
 import { Conv } from "../core/Conv.js";
 import { Geometry } from "../../sim/core/Geometry.js";
 import { PitchType } from "../../sim/model/Enums.js";
@@ -317,7 +317,7 @@ function buildCrowd(venue, rakes, R, fill, teamColors) {
     new Color(0.95, 0.85, 0.2), new Color(0.1, 0.5, 0.2), new Color(0.15, 0.15, 0.15), new Color(0.4, 0.75, 0.95),
   ];
   const seats = [];
-  const rows = 16, spacing = 0.8, maxCount = 26000;
+  const rows = 16, spacing = 0.8, maxCount = Screen.isTouch ? 9000 : 26000;
   for (let t = 0; t < rakes.length; t++) {
     const k = rakes[t];
     for (let r = 0; r < rows; r++) {
@@ -347,7 +347,7 @@ function buildCrowd(venue, rakes, R, fill, teamColors) {
   heads.name = "CrowdHeads";
   const m = new THREE.Matrix4(), c = new THREE.Color();
   let n = 0;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count && n < torsos.instanceMatrix.count; i++) {
     if (keep < 1 && Random.value > keep) continue;
     const a = seats[i * 3], rad = seats[i * 3 + 1], y = seats[i * 3 + 2];
     const pos = v3(Math.cos(a) * rad, y, Math.sin(a) * rad);
