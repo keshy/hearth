@@ -12,6 +12,7 @@ import {
 } from "../../sim/model/Enums.js";
 import { MatchSetup, MatchSession, SessionState } from "../../sim/play/MatchSession.js";
 import { PitchConditions } from "../../sim/physics/PitchConditions.js";
+import { BallPhysics } from "../../sim/physics/BallPhysics.js";
 import { CommentaryEngine } from "../../sim/commentary/CommentaryEngine.js";
 import { CommentaryBank } from "../../sim/commentary/CommentaryBank.js";
 import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
@@ -258,7 +259,19 @@ export class MatchController {
       this._trail.update(this._ball.position);
       this._trail.mesh.visible = this._ball.visible;
     }
+    this._scaleMarkers();
     this._drawHud();
+  }
+
+  /** Grow the pitch rings with camera distance so they stay readable from the far end. */
+  _scaleMarkers() {
+    const cam = Engine.camera?.position;
+    if (!cam) return;
+    for (const r of [this._marker, this._bounceHint]) {
+      if (!r?.visible) continue;
+      const k = Mathf.clamp(cam.distanceTo(r.getWorldPosition(_tmp)) / 16, 1, 2.6);
+      r.scale.set(k, 1, k);
+    }
   }
 
   _handleHotkeys() {
@@ -352,6 +365,8 @@ export class MatchController {
     this._ball.visible = false;
     this._ballShadow.visible = false;
     this._bounceHint.visible = false;
+    this._movePreview.visible = false;
+    this._moveKey = "";
     this.director.setDelivery(this.settings.camera, this.director.mode !== CamMode.Delivery);
     this._placeForBall();
     this._refreshScore();
@@ -477,15 +492,18 @@ export class MatchController {
     this._bounceHint = this._buildRing("BounceHint", new Color(0.4, 0.9, 1), 0.3);
     this._marker.visible = false;
     this._bounceHint.visible = false;
+    this._buildMovePreview();
 
     this._aimArrow = new THREE.Group();
     this._aimArrow.name = "AimArrow";
     this.root.add(this._aimArrow);
     const gold = Mats.unlit(new Color(1, 0.82, 0.15));
+    this._aimMats = { gold, gap: Mats.unlit(new Color(0.3, 1, 0.45)), blocked: Mats.unlit(new Color(1, 0.3, 0.25)) };
     part("Shaft", "cube", this._aimArrow, v3(0, 0.02, 5.5), v3(0.07, 0.004, 8), gold);
     part("HeadL", "cube", this._aimArrow, v3(-0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, 35, 0));
     part("HeadR", "cube", this._aimArrow, v3(0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, -35, 0));
     this._aimArrow.visible = false;
+    this.aimField = null;
   }
 
   /** While the player is batting: steer the aim and show it as an arrow on the ground from the batter. */
@@ -497,12 +515,33 @@ export class MatchController {
     }
     const show = aiming && this.batting.aimDeg != null && this.settings.controls !== ControlPreset.Touch;
     this._aimArrow.visible = show;
+    this.aimField = aiming && this.batting.aimDeg != null ? this._fieldersOnLine(this.batting.aimDeg) : null;
     if (!show) return;
+    const mat = this.aimField.ground ? this._aimMats.blocked : this._aimMats.gap;
+    for (const c of this._aimArrow.children) c.material = mat;
     const th = this.batting.aimDeg * Mathf.Deg2Rad;
     const dir = v3(-Math.sin(th) * this._batterSign, 0, -Math.cos(th));
     const origin = simPos(-0.1 * this._batterSign, Geometry.strikerPoppingZ - 0.3);
     this._aimArrow.position.copy(origin);
     this._aimArrow.quaternion.copy(Q.lookRotation(dir, V.up));
+  }
+
+  /**
+   * Fielders on the line of a batter-frame aim: the nearest one in the ring that a ground shot would
+   * run at, and the nearest deep one a lofted shot would carry to. Each is { region, deep } or null.
+   */
+  _fieldersOnLine(aimDeg) {
+    const spots = this.S?.field?.spots ?? [];
+    let ground = null, air = null, gBest = 1e9, aBest = 1e9;
+    for (const s of spots) {
+      if (!s.playerId) continue;
+      const off = Math.abs(Mathf.deltaAngle(s.angleDeg, aimDeg));
+      const deep = s.distance >= 40;
+      // A ring fielder covers a wider angle close in; a deep one has longer to run across.
+      if (!deep && s.distance > 6 && off < 10 && off < gBest) { gBest = off; ground = { region: MatchController.aimRegion(s.angleDeg), deep }; }
+      if (deep && off < 9 && off < aBest) { aBest = off; air = { region: MatchController.aimRegion(s.angleDeg), deep }; }
+    }
+    return { ground, air };
   }
 
   /** Fielding region a batter-frame angle points at, for the aim read-out. */
@@ -524,12 +563,87 @@ export class MatchController {
     const root = new THREE.Group();
     root.name = name;
     this.root.add(root);
-    const mat = Mats.unlit(color);
-    const inner = Mats.unlit(new Color(color.r * 0.3, color.g * 0.3, color.b * 0.3));
-    part("Outer", "cylinder", root, v3(0, 0.012, 0), v3(size, 0.002, size), mat);
-    part("Inner", "cylinder", root, v3(0, 0.014, 0), v3(size * 0.7, 0.002, size * 0.7), inner);
-    part("Dot", "cylinder", root, v3(0, 0.016, 0), v3(size * 0.25, 0.002, size * 0.25), mat);
+    const dark = new Color(color.r * 0.3, color.g * 0.3, color.b * 0.3);
+    const layers = [["Edge", 1.2, new Color(0.04, 0.04, 0.04)], ["Outer", 1, color], ["Inner", 0.7, dark], ["Dot", 0.25, color]];
+    layers.forEach(([n, k, c], i) => {
+      part(n, "cylinder", root, v3(0, 0.012 + 0.002 * i, 0), v3(size * k, 0.002, size * k), overlayMat(c)).renderOrder = 20 + i;
+    });
     return root;
+  }
+
+  /** Dots tracing where the selected delivery will go (ground track), so swing and turn are visible before bowling. */
+  _buildMovePreview() {
+    this._movePreview = new THREE.Group();
+    this._movePreview.name = "MovePreview";
+    this.root.add(this._movePreview);
+    const air = overlayMat(new Color(1, 0.97, 0.75)), off = overlayMat(new Color(1, 0.45, 0.1));
+    this._moveDots = [];
+    for (let i = 0; i < 48; i++) {
+      const d = part("Dot", "cylinder", this._movePreview, V.zero, v3(0.11, 0.002, 0.11), air);
+      d.renderOrder = 19;
+      d.userData.mats = { air, off };
+      this._moveDots.push(d);
+    }
+    this._movePreview.visible = false;
+    this._moveKey = "";
+    this.movement = null;
+  }
+
+  /**
+   * The selected delivery bowled perfectly (no release error, no random scatter), traced through the
+   * real ball physics. Returns { pts, bounceIndex, swing, offPitch } with movement in metres in the
+   * batter's frame (+ = away towards the off side).
+   */
+  _previewDelivery() {
+    const S = this.s, b = this.bowling;
+    const intent = b.build(0);
+    intent.releaseError = 0;
+    const still = { nextGaussian: () => 0, chance: () => false, range: (lo) => lo, rangeInt: (lo) => lo, next: () => 0.5 };
+    const pitch = S.setup.pitch;
+    const plan = DeliveryPlanner.plan(intent, S.bowler, S.striker.battingHand, S.ballCondition, pitch, still);
+    const st = plan.release.clone();
+    const rel = st.position, v0 = st.velocity;
+    const distance = Math.abs(Geometry.strikerStumpsZ - rel.z);
+    const pts = [rel];
+    let bounceIndex = -1, pre = null;
+    while (st.position.z < Geometry.strikerStumpsZ && st.time < 4) {
+      BallPhysics.step(st, plan.flight, pitch, distance);
+      if (st.position.y <= Geometry.ballRadius && st.velocity.y < 0) {
+        if (pre == null) { pre = { p: st.position, v: st.velocity }; bounceIndex = pts.length; }
+        BallPhysics.bounce(st, plan.flight, pitch, still, BallPhysics.isOnPitch(st.position));
+      }
+      pts.push(st.position);
+    }
+    const sign = S.striker.battingHand === Handedness.Right ? 1 : -1;
+    const straightAt = (p, v, z) => p.x + (v.x / v.z) * (z - p.z);
+    const end = pts[pts.length - 1];
+    const swing = pre ? (pre.p.x - straightAt(rel, v0, pre.p.z)) * sign : (end.x - straightAt(rel, v0, end.z)) * sign;
+    const offPitch = pre ? (end.x - straightAt(pre.p, pre.v, end.z)) * sign : 0;
+    return { pts, bounceIndex, swing, offPitch };
+  }
+
+  _updateMovePreview() {
+    const b = this.bowling;
+    const show = this.userControlsBowling && this.phase === Phase.PreBall && this.s?.striker && this.s?.bowler;
+    this._movePreview.visible = !!show;
+    if (!show) { this.movement = null; return; }
+    const key = [b.delivery, b.side, b.crease, b.targetX.toFixed(2), b.targetZ.toFixed(2), b.effort.toFixed(2), b.variation.toFixed(2), this.s.striker.id, this.s.bowler.id].join("|");
+    if (key === this._moveKey) return;
+    this._moveKey = key;
+    const m = this._previewDelivery();
+    this.movement = m;
+    // Evenly spaced dots along the ground track, from a few metres out of the hand to the stumps.
+    const pts = m.pts;
+    let next = pts[0].z + 3, used = 0;
+    for (let i = 1; i < pts.length && used < this._moveDots.length; i++) {
+      if (pts[i].z < next) continue;
+      next += 0.55;
+      const d = this._moveDots[used++];
+      d.visible = true;
+      d.material = m.bounceIndex >= 0 && i >= m.bounceIndex ? d.userData.mats.off : d.userData.mats.air;
+      d.position.copy(Conv.toUnity(new Vec3(pts[i].x, 0.01, pts[i].z)));
+    }
+    for (let i = used; i < this._moveDots.length; i++) this._moveDots[i].visible = false;
   }
 
   // ---- Phases -------------------------------------------------------------------------------
@@ -539,6 +653,7 @@ export class MatchController {
     if (this.userControlsBowling) {
       const go = this.bowling.pollSetup(this._strikerHand);
       this._marker.position.copy(Conv.toUnity(new Vec3(this.bowling.targetX, 0, this.bowling.targetZ)));
+      this._updateMovePreview();
       if (go) this.startRunUp();
       return;
     }
@@ -589,6 +704,7 @@ export class MatchController {
     this._track.addSim(this._incoming.path, 0);
     this._bt = 0;
     this._marker.visible = false;
+    this._movePreview.visible = false;
     this._ball.visible = true;
     this._ballShadow.visible = true;
     this._ball.position.copy(this._track.at(0));
@@ -1257,6 +1373,15 @@ function geometry(kind) {
     GEO[kind].userData.shared = true;
   }
   return GEO[kind];
+}
+
+const _tmp = new THREE.Vector3();
+
+/** Unlit, drawn over everything on the pitch (creases, foot marks, the batter's legs) and not tone mapped. */
+function overlayMat(c) {
+  return new THREE.MeshBasicMaterial({
+    color: c.toThree(), transparent: true, opacity: c.a, depthTest: false, depthWrite: false, toneMapped: false,
+  });
 }
 
 function part(name, kind, parent, localPos, scale, mat, rot = null) {

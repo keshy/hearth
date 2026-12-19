@@ -13,7 +13,8 @@ export const ControlsHelp = {
           ["Left click", "Play the shot along the ground"],
           ["Right click", "Loft it in the air"],
           ["Space / Middle", "Block (defend)"],
-          ["Hold Shift", "Hit harder (more risk)"],
+          ["1 / 2 / 3", "Power: soft (placement, safest), normal, power (sixes, more edges)"],
+          ["Hold Shift", "One power shot"],
           ["Q / E", "Front foot / back foot"],
           ["R", "Charge down the pitch"],
         ];
@@ -30,7 +31,8 @@ export const ControlsHelp = {
           ["Space / J", "Play the shot along the ground"],
           ["K", "Loft it in the air"],
           ["L", "Block (defend)"],
-          ["Hold Shift", "Hit harder (more risk)"],
+          ["1 / 2 / 3", "Power: soft (placement, safest), normal, power (sixes, more edges)"],
+          ["Hold Shift", "One power shot"],
           ["Q / E", "Front foot / back foot"],
           ["R", "Charge down the pitch"],
         ];
@@ -40,7 +42,8 @@ export const ControlsHelp = {
   bowling: [
     ["Drag / WASD", "Move the yellow marker: where the ball bounces"],
     ["1 – 9 / ◀ ▶", "Choose the delivery (swing, cutter, yorker, bouncer, spin…)"],
-    ["M", "More options: swing / spin amount, crease, side"],
+    ["[ / ]", "Less / more swing or turn (also the slider on the bar)"],
+    ["M", "More options: crease, side"],
     ["+ / − / wheel", "Effort: faster, but less accurate"],
     ["O", "Over / round the wicket"],
     ["Space", "Start the run-up"],

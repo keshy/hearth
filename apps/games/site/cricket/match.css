@@ -165,6 +165,7 @@
   pointer-events: none;
 }
 .mh-caption.mh-above-meter { bottom: 170px; }
+.mh-caption.mh-above-bowl { bottom: 128px; }
 .mh-over-label { font-size: 13px; color: var(--mh-dim); width: 72px; }
 .mh-over-balls { display: flex; gap: 4px; }
 .mh-ball {
@@ -350,6 +351,10 @@
   text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.6);
   pointer-events: none;
 }
+.mh-power { position: absolute; left: 16px; bottom: 44px; display: flex; gap: 6px; align-items: center; pointer-events: auto; }
+.mh-power-label { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; margin-right: 4px; text-shadow: 0 1px 3px #000; }
+.mh-power .mh-btn { min-width: 84px; min-height: 44px; background: rgba(8, 13, 26, 0.82); }
+.mh-power .mh-btn.mh-sel { background: var(--mh-accent); color: #111; }
 .mh-touch { position: absolute; right: 16px; bottom: 70px; display: flex; gap: 10px; pointer-events: auto; }
 .mh-touch .mh-btn { width: 150px; min-height: 70px; background: rgba(8, 13, 26, 0.82); }
 .mh-touch .mh-btn.mh-sel { background: var(--mh-accent); }
@@ -478,6 +483,7 @@
   .mh-fieldpanel { width: 250px; }
   .mh-fielddone .mh-btn { width: 140px; min-height: 56px; }
   .mh-caption { bottom: 84px; font-size: 15px; padding: 8px 12px; }
+  .mh-caption.mh-above-bowl { bottom: 196px; }
   .mh-timing { bottom: 132px; font-size: 15px; padding: 8px 10px; }
   .mh-bowlbar { flex-wrap: wrap; gap: 6px; padding: 8px; }
   .mh-bowlbar .mh-arrow, .mh-side, .mh-opt, .mh-bowl { min-height: 48px; }

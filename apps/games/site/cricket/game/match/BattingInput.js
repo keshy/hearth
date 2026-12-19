@@ -15,13 +15,18 @@ export function uiScale() {
 /**
  * Turns keyboard, mouse or touch input into a device-independent ShotIntent.
  * Classic keys: arrows/WASD steer an aim arrow to any angle (diagonals included),
- * Space/J ground shot, K lofted, L defend, hold Shift for power, Q/E front/back foot, R charge.
+ * Space/J ground shot, K lofted, L defend, Q/E front/back foot, R charge. Power: 1 soft (placement),
+ * 2 normal, 3 power (it stays set), or hold Shift for one powered shot.
  * Mouse: point where you want to hit it, left click ground, right click lofted, middle/Space defend.
  * Touch: swipe the way the ball should go (longer = harder), tap to defend, LOFT/FRONT/BACK toggles.
  */
 export class BattingInput {
   /** Degrees per second the aim turns while a direction is held (tap to nudge, hold to sweep). */
   static AimTurnRate = 220;
+  static PowerNames = ["Soft", "Normal", "Power"];
+  /** Bat power for each level: placing it along the ground, normal, going hard. */
+  static GroundPower = [0.38, 0.62, 0.92];
+  static LoftedPower = [0.6, 0.8, 1];
 
   constructor() {
     this.preset = ControlPreset.Classic;
@@ -29,6 +34,8 @@ export class BattingInput {
     this.touchFoot = Footwork.Auto;
     /** Batter-frame aim (0 straight, +off side, -leg side). Null until the player aims; then the shot goes there. */
     this.aimDeg = null;
+    /** 0 soft, 1 normal, 2 power; kept from ball to ball. */
+    this.powerLevel = 1;
     this._touchStart = { x: 0, y: 0 };
     this._touchStartTime = 0;
     this._touching = false;
@@ -36,9 +43,9 @@ export class BattingInput {
 
   get hint() {
     switch (this.preset) {
-      case ControlPreset.Mouse: return "Point to aim · Left click: ground · Right click: lofted · Space: defend · Q/E: front/back foot · Shift: power";
+      case ControlPreset.Mouse: return "Point to aim · Left click: ground · Right click: lofted · Space: defend · Q/E: front/back foot · 1/2/3: soft/normal/power · Shift: power";
       case ControlPreset.Touch: return "Swipe where the ball should go (longer = harder) · Tap: defend · Toggle LOFT / FRONT / BACK";
-      default: return "Arrows/WASD steer the aim (diagonals too) · Space/J: ground · K: lofted · L: defend · Shift: power";
+      default: return "Arrows/WASD steer the aim (diagonals too) · Space/J: ground · K: lofted · L: defend · 1/2/3: soft/normal/power · Shift: power";
     }
   }
 
@@ -64,6 +71,7 @@ export class BattingInput {
    * screen; the aim turns toward it, so any angle can be chosen. The mouse aims at the pointer.
    */
   updateAim(strikerPos, hand, autoAngle, dt) {
+    for (let i = 0; i < 3; i++) if (Input.getKeyDown(`Digit${i + 1}`) || Input.getKeyDown(`Numpad${i + 1}`)) this.powerLevel = i;
     if (this.preset === ControlPreset.Mouse) {
       const m = Input.mousePosition;
       const p = BattingInput.groundPoint(m);
@@ -119,6 +127,13 @@ export class BattingInput {
 
   static get shift() { return Input.getKey("ShiftLeft") || Input.getKey("ShiftRight"); }
 
+  /** The level the next shot uses: Shift makes it a power shot. */
+  get effectivePower() { return BattingInput.shift ? 2 : this.powerLevel; }
+
+  powerFor(lofted) {
+    return (lofted ? BattingInput.LoftedPower : BattingInput.GroundPower)[this.effectivePower];
+  }
+
   _pollClassic(t, hand, autoAngle) {
     const ground = Input.getKeyDown("Space") || Input.getKeyDown("KeyJ");
     const loft = Input.getKeyDown("KeyK");
@@ -132,7 +147,7 @@ export class BattingInput {
       directionDeg: angle,
       lofted: loft,
       footwork: BattingInput.keyFoot(),
-      power: (loft ? 0.85 : 0.62) + (BattingInput.shift ? 0.15 : 0),
+      power: this.powerFor(loft),
       swingTime: t,
     });
   }
@@ -150,7 +165,7 @@ export class BattingInput {
       directionDeg: angle,
       lofted: loft,
       footwork: BattingInput.keyFoot(),
-      power: (loft ? 0.85 : 0.62) + (BattingInput.shift ? 0.15 : 0),
+      power: this.powerFor(loft),
       swingTime: t,
     });
   }

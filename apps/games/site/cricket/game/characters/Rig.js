@@ -627,8 +627,19 @@ export class Rig {
     const radial = V.add(V.mul(n, -Math.cos(phi)), V.mul(d, Math.sin(phi)));
     const travel = V.add(V.mul(n, Math.sin(phi)), V.mul(d, Math.cos(phi)));
     const sweet = V.add(pivot, V.mul(radial, SwingRadius));
-    this._setBatRaw(toRaw(V.sub(sweet, V.mul(radial, SweetSpot))), toRaw(V.neg(radial)), toRaw(travel));
+    let handle = V.sub(sweet, V.mul(radial, SweetSpot));
+    // A ball wide of the body (or a mistimed one) can put the arc out of reach: pull it in to the arms.
+    const shoulder = worldPos(this._rSh);
+    const reach = 0.97 * (rawPos(this._rSh).distanceTo(rawPos(this._rEl)) + rawPos(this._rEl).distanceTo(rawPos(this._rightHand)));
+    const toHandle = V.sub(handle, shoulder);
+    const far = V.magnitude(toHandle) - reach;
+    if (far > 0) handle = V.sub(handle, V.mul(V.normalized(toHandle), far));
+    const up = toRaw(V.neg(radial)), fwd = toRaw(travel);
+    this._setBatRaw(toRaw(handle), up, fwd);
     solveTwoBone(this._rSh, this._rEl, this._rightHand, rawPoint(this._bat, 0, 0.05, 0), BackElbowPole());
+    // Whatever the arm managed, the bat stays in the bottom hand.
+    const slip = rawPos(this._rightHand).sub(rawPoint(this._bat, 0, 0.05, 0));
+    if (slip.lengthSq() > 1e-8) this._setBatRaw(toRaw(handle).add(slip), up, fwd);
     solveTwoBone(this._lSh, this._lEl, this._lHand, rawPos(this._topGrip), FrontElbowPole());
   }
 

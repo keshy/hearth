@@ -148,10 +148,10 @@ function buildFlight(p, s, variation, mastery, batterSign, armSign, ball, rng) {
   else if (p.swing !== 0) swing *= ball === BallCondition.New ? 1 : ball === BallCondition.Worn ? 0.6 : 0.25;
 
   const seam = Number.isNaN(p.seam) ? (rng.chance(0.5) ? 1 : -1) * 1.2 : p.seam;
-  const seamDev = (seam + 0.6 * rng.nextGaussian()) * seamSkill * (0.6 + 0.4 * variation) *
+  const seamDev = (seam + 0.6 * rng.nextGaussian()) * seamSkill * (0.4 + 0.6 * variation) *
     (ball === BallCondition.New ? 1 : 0.7);
 
-  const turn = p.turn * (0.8 + 0.9 * turnSkill) * (0.5 + 0.5 * variation) * (0.85 + 0.15 * mastery);
+  const turn = p.turn * (0.8 + 0.9 * turnSkill) * (0.25 + 0.75 * variation) * (0.85 + 0.15 * mastery);
 
   return new FlightModel({
     swing: swing * batterSign,

@@ -10,6 +10,7 @@ import { AssistLevel } from "../../sim/batting/ShotResolver.js";
 import { DeliveryProfiles } from "../../sim/bowling/DeliveryProfiles.js";
 import { FieldPresets } from "../../sim/fielding/FieldSetting.js";
 import { SessionState } from "../../sim/play/MatchSession.js";
+import { BattingInput } from "./BattingInput.js";
 import { BowlingInput } from "./BowlingInput.js";
 import { PracticeMode } from "./MatchConfig.js";
 import { Phase } from "./MatchController.js";
@@ -74,6 +75,25 @@ function cls(el, name, on) {
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+/** What the variation slider controls for a delivery. */
+function movementLabel(p) {
+  if (!p) return "Swing";
+  if (p.turn) return "Turn";
+  if (p.swing) return "Swing";
+  if (p.seam) return "Seam";
+  return "Spin";
+}
+
+/** "Swings 24 cm away, then 9 cm in off the pitch" from the controller's preview (metres, + = away). */
+function movementText(m) {
+  const part = (v) => `${Math.round(Math.abs(v) * 100)} cm ${v > 0 ? "away" : "in"}`;
+  const air = Math.abs(m.swing) >= 0.03, pitch = Math.abs(m.offPitch) >= 0.03;
+  if (air && pitch) return `swings ${part(m.swing)}, then ${part(m.offPitch)} off the pitch · [ ] for more or less`;
+  if (air) return `swings ${part(m.swing)} · [ ] for more or less`;
+  if (pitch) return `moves ${part(m.offPitch)} off the pitch · [ ] for more or less`;
+  return "goes straight on";
 }
 
 function slider(parent, label, min, max, step, get, set, fmt = (v) => v.toFixed(2)) {
@@ -214,6 +234,7 @@ export class MatchHud {
     H.bowlName = h("div", "mh-bowlname", H.bowlBar);
     btn(H.bowlBar, "▶", () => { const n = this.bowling.repertoire.length; this.bowling.select((this.bowling.deliveryIndex + 1) % n); }, "mh-arrow");
     H.pace = slider(H.bowlBar, "Pace", 0.3, 1, 0.01, () => this.bowling.effort, (v) => { this.bowling.effort = v; });
+    H.move = slider(H.bowlBar, "Swing", 0, 1, 0.01, () => this.bowling.variation, (v) => { this.bowling.variation = v; }, (v) => `${Math.round(v * 100)}%`);
     H.sideBtn = btn(H.bowlBar, "Over", () => this.bowling.toggleSide(), "mh-side");
     btn(H.bowlBar, "Options<small>M</small>", () => { this.bowlingOptionsOpen = true; }, "mh-opt");
     btn(H.bowlBar, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl");
@@ -255,6 +276,9 @@ export class MatchHud {
     H.loftBtn = btn(H.touch, "LOFT", () => { this.batting.touchLoft = !this.batting.touchLoft; }, "mh-big");
     H.frontBtn = btn(H.touch, "FRONT", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Front ? Footwork.Auto : Footwork.Front; }, "mh-big");
     H.backBtn = btn(H.touch, "BACK", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Back ? Footwork.Auto : Footwork.Back; }, "mh-big");
+    H.power = h("div", "mh-power", root);
+    h("div", "mh-power-label", H.power, "Power");
+    H.powerBtns = BattingInput.PowerNames.map((name, i) => btn(H.power, `${name}<small>${i + 1}</small>`, () => { this.batting.powerLevel = i; }, "mh-power-btn"));
     H.timing = h("div", "mh-timing", root);
 
     // Field editor.
@@ -344,7 +368,7 @@ export class MatchHud {
     const picker = live && this.awaitingUserBowler;
     const bowlPanel = live && !picker && this.awaitingUserDelivery;
     if (show(H.picker, picker)) this._drawBowlerPicker();
-    show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen);
+    H.caption.classList.toggle("mh-above-bowl", show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen));
     show(H.opts, bowlPanel && this.bowlingOptionsOpen);
     if (bowlPanel) this._drawBowlingPanel();
     const metering = show(H.release, live && this.showReleaseMeter);
@@ -354,6 +378,7 @@ export class MatchHud {
     const battingHelp = live && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
     show(H.aim, battingHelp);
     show(H.touch, battingHelp && this.settings.controls === ControlPreset.Touch);
+    show(H.power, battingHelp && this.settings.controls !== ControlPreset.Touch);
     if (battingHelp) this._drawBattingHelp();
     let card = null;
     if (this.settings.controlsCard) {
@@ -518,8 +543,12 @@ export class MatchHud {
     if (!this.bowlingOptionsOpen) {
       html(H.bowlName, `<small>${b.deliveryIndex + 1}</small> ${esc(n ? deliveryName(b.repertoire[b.deliveryIndex]) : "")}`);
       H.pace.sync();
+      txt(H.move.name, movementLabel(DeliveryProfiles.get(b.delivery)));
+      H.move.sync();
       txt(H.sideBtn, b.side === BowlingSide.OverTheWicket ? "Over" : "Round");
-      txt(H.bowlHint, `${S.bowler.shortName} to ${S.striker.shortName} · drag the marker or WASD for line and length`);
+      const m = this.movement;
+      const move = m ? movementText(m) : "";
+      txt(H.bowlHint, `${S.bowler.shortName} to ${S.striker.shortName} · ${move || "drag the marker or WASD for line and length"}`);
       return;
     }
     const bowler = S.bowler;
@@ -553,8 +582,16 @@ export class MatchHud {
     const H = this._hud;
     const aimDeg = this.batting.aimDeg;
     const aim = aimDeg != null ? `Aim: ${this.constructor.aimRegion(aimDeg)} (${Math.round(aimDeg)}°)` : "Aim: auto";
-    txt(H.aim, `${aim}   ·   H: controls`);
-    if (this.settings.controls !== ControlPreset.Touch) return;
+    const f = this.aimField;
+    const field = !f ? ""
+      : `   ·   Along the ground: ${f.ground ? `fielder at ${f.ground.region}` : "gap"}   ·   In the air: ${f.air ? `deep fielder at ${f.air.region}` : "clear to the rope"}`;
+    const touch = this.settings.controls === ControlPreset.Touch;
+    txt(H.aim, `${aim}${field}   ·   ${touch ? "Longer swipe = more power" : "H: controls"}`);
+    if (!touch) {
+      const level = this.batting.effectivePower;
+      H.powerBtns.forEach((b, i) => cls(b, "mh-sel", i === level));
+      return;
+    }
     cls(H.loftBtn, "mh-sel", this.batting.touchLoft);
     cls(H.frontBtn, "mh-sel", this.batting.touchFoot === Footwork.Front);
     cls(H.backBtn, "mh-sel", this.batting.touchFoot === Footwork.Back);

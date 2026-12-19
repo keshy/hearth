@@ -76,6 +76,9 @@ export class BowlingInput {
     if (Input.getKeyDown("Equal") || Input.getKeyDown("NumpadAdd")) this.effort += 0.05;
     if (Input.getKeyDown("Minus") || Input.getKeyDown("NumpadSubtract")) this.effort -= 0.05;
     this.effort = Mathf.clamp(this.effort + Input.mouseScrollDelta.y * 0.03, 0.3, 1);
+    if (Input.getKeyDown("BracketRight")) this.variation += 0.1;
+    if (Input.getKeyDown("BracketLeft")) this.variation -= 0.1;
+    this.variation = Mathf.clamp(Math.round(this.variation * 100) / 100, 0, 1);
 
     const touching = Input.touchCount > 0;
     const pointer = touching ? Input.getTouch(0).position : Input.mousePosition;
