@@ -12,7 +12,7 @@ const GAMES = [chess, codenames, imposter, battleship, tictactoe, snakes, ludo];
 const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 // Games with their own page instead of a shared room.
 const SOLO = [
-  { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1 player · vs computer", blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
+  { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1–2 players · vs computer or online", room: (id) => `cricket/#online/${id}`, blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
 ];
 const AVATARS = ["🦁", "🐯", "🐼", "🦊", "🐸", "🐵", "🦄", "🐙", "🐢", "🦖", "🐝", "🦉", "🐬", "🐧", "🐨", "🚀", "⚡", "🌟"];
 const BOTS = ["🤖 Robo", "🤖 Chip", "🤖 Bolt", "🤖 Pixel", "🤖 Gizmo"];
@@ -105,10 +105,10 @@ function lobby() {
       const list = await api.list();
       if (!list.length) { rooms.replaceChildren(el("p", { class: "empty" }, "No games yet. Start one and tell everyone the code!")); return; }
       rooms.replaceChildren(...list.map((r) => {
-        const g = GAME[r.game];
+        const g = GAME[r.game] || SOLO.find((s) => s.id === r.game && s.room);
         if (!g) return null;
         const open = r.status === "waiting" && r.players.length < r.max;
-        return el("a", { class: "room-row", href: `#/r/${r.id}` },
+        return el("a", { class: "room-row", href: g.room ? g.room(r.id) : `#/r/${r.id}` },
           el("span", { class: "room-emoji" }, g.emoji),
           el("div", { class: "grow" },
             el("strong", {}, `${g.name} `), el("code", {}, r.id),
@@ -289,6 +289,8 @@ function roomView(id) {
     if (!next || (room && next.version < room.version)) return;
     const same = room && next.version === room.version;
     room = next;
+    const solo = SOLO.find((s) => s.id === room.game && s.room);
+    if (solo) { location.href = solo.room(room.id); return; }
     game = GAME[room.game];
     if (!game) { body.replaceChildren(el("p", { class: "notice" }, `Unknown game ${room.game}.`)); return; }
     if (same) { renderHead(); return; }

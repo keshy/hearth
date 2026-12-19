@@ -339,6 +339,22 @@
 .mh-zone-good { background: rgba(77, 230, 102, 0.9); }
 .mh-needle { position: absolute; top: -8px; bottom: -8px; width: 6px; margin-left: -3px; background: #fff; border-radius: 2px; box-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
 
+/* ---- Online status ---- */
+
+.mh-net {
+  position: absolute;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 32px));
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(8, 13, 26, 0.82);
+  font-size: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* ---- Batting ----------------------------------------------------------------------------------- */
 
 .mh-aim {

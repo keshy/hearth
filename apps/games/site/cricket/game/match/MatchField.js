@@ -66,8 +66,9 @@ export class MatchField {
     if (!this.fieldEditing) return;
     this.fieldEditing = false;
     if (apply && this._editField != null) {
-      this.s.setUserField(this.s.bowler.id, this._editField);
-      this.s.setField(this._editField);
+      const field = this.online ? this._onlineSendField(this._editField) : this._editField;
+      this.s.setUserField(this.s.bowler.id, field);
+      this.s.setField(field);
     }
     this._editField = null;
     this._dragIndex = -1;

@@ -51,7 +51,7 @@ async function call(method, path, body) {
 
 export const api = {
   list: () => call("GET", "/_api/rooms").then((d) => d.rooms),
-  create: (game, max, title) => call("POST", "/_api/rooms", { game, max, title, name: playerName() }),
+  create: (game, max, title, state) => call("POST", "/_api/rooms", { game, max, title, name: playerName(), state }),
   get: (id, since = 0, signal) => fetch(`/_api/rooms/${id}?since=${since}`, { headers: { "X-Player": token() }, cache: "no-store", signal })
     .then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok) throw new RoomError(r.status, d); return d; }),
   join: (id, bot) => call("POST", `/_api/rooms/${id}/players`, bot ? { name: bot, bot: true } : { name: playerName() }),

@@ -742,3 +742,14 @@ body.in-match .ui { background: none; }
 @media (prefers-reduced-motion: reduce) {
   body.cricket *, body.cricket *::before, body.cricket *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- Play a Friend ------------------------------------------------------------------------- */
+
+.online-actions { display: grid; gap: 14px; margin: 8px 0 4px; }
+.online-join { display: flex; gap: 10px; align-items: center; }
+.online-join .row { flex: 1; margin: 0; }
+.online-join .field { text-transform: uppercase; letter-spacing: 0.2em; }
+.online-rooms { display: grid; gap: 8px; }
+.online-code { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 12px 16px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.online-code-big { font-size: 40px; font-weight: 800; letter-spacing: 0.22em; }
+.online-status { text-align: center; font-weight: 600; margin: 6px 0 10px; }

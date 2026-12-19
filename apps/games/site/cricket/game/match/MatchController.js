@@ -32,8 +32,9 @@ import { PracticeMode } from "./MatchConfig.js";
 import { ScoreSnapshot } from "./ScoreSnapshot.js";
 import { MatchField } from "./MatchField.js";
 import { MatchHud, typeName } from "./MatchHud.js";
+import { MatchOnline } from "./MatchOnline.js";
 
-export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished");
+export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote");
 
 const UI_GOLD = new Color(0.98, 0.76, 0.18);
 const UI_BAD = new Color(1, 0.42, 0.36);
@@ -145,6 +146,7 @@ export class MatchController {
 
     this._initField();
     this._initHud();
+    this._initOnline();
   }
 
   get awaitingUserBowler() { return this.phase === Phase.PreOver && this.s.state === SessionState.AwaitingBowler && this.userControlsBowling; }
@@ -156,7 +158,7 @@ export class MatchController {
 
   begin(cfg) {
     this.cfg = cfg;
-    const players = GameApp.instance.roster.players;
+    const players = cfg.players ?? GameApp.instance.roster.players;
     const setup = new MatchSetup({
       rules: cfg.rules,
       home: cfg.home,
@@ -164,15 +166,15 @@ export class MatchController {
       homeSquad: cfg.homeSquad,
       awaySquad: cfg.awaySquad,
       players,
-      pitch: new PitchConditions({
+      pitch: cfg.pitchConditions ? new PitchConditions(cfg.pitchConditions) : new PitchConditions({
         type: cfg.pitch,
         humidity: cfg.stadium.humidity,
         altitudeM: cfg.stadium.altitudeM,
         overcast: cfg.night ? 0.2 : 0.3,
       }),
-      boundaryRadius: Mathf.clamp(cfg.stadium.averageBoundary, 55, 80),
+      boundaryRadius: cfg.boundaryRadius ?? Mathf.clamp(cfg.stadium.averageBoundary, 55, 80),
       userTeamId: cfg.userTeamId,
-      assist: this.settings.assist,
+      assist: cfg.assist ?? this.settings.assist,
       seed: cfg.seed,
     });
     this.s = new MatchSession(setup);
@@ -196,7 +198,8 @@ export class MatchController {
     this.audio.crowdOn = true;
 
     this.phase = Phase.Toss;
-    if (cfg.practice !== PracticeMode.None) this._startPractice();
+    if (cfg.online) this._beginOnline();
+    else if (cfg.practice !== PracticeMode.None) this._startPractice();
     else if (cfg.userTeamId == null) { this.s.autoToss(); this._afterToss(); }
 
     this._unsubUpdate = Engine.onUpdate((dt) => this._update(dt));
@@ -220,7 +223,9 @@ export class MatchController {
   }
 
   chooseAfterToss(bat) {
+    if (this.s.state !== SessionState.AwaitingToss) return;
     this.s.toss(this.cfg.userTeamId, bat);
+    if (this.online) this.online.send("toss", { bat });
     this._afterToss();
   }
 
@@ -296,6 +301,8 @@ export class MatchController {
   _step(dt) {
     this._phaseTime += dt;
     switch (this.phase) {
+      case Phase.Toss: if (this.online) this._onlineToss(); break;
+      case Phase.Remote: this._stepRemote(); break;
       case Phase.PreOver: this._stepPreOver(); break;
       case Phase.PreBall: this._stepPreBall(); break;
       case Phase.RunUp: this._stepRunUp(dt); break;
@@ -324,6 +331,7 @@ export class MatchController {
         return;
       case SessionState.AwaitingBowler:
         if (this.userControlsBowling) return; // HUD shows the bowler picker.
+        if (this.online) { this._onlineAwaitOver(); return; }
         if (this.cfg.practice === PracticeMode.Batting && this.cfg.practiceOpponentId != null && S.innings.canBowlNextOver(this.cfg.practiceOpponentId) == null)
           this.startOver(this.cfg.practiceOpponentId);
         else this.startOver(null);
@@ -331,8 +339,12 @@ export class MatchController {
     }
   }
 
-  startOver(bowlerId) {
+  /** field: the opponent's field for their over (online). */
+  startOver(bowlerId, field = null) {
+    if (this.s.state !== SessionState.AwaitingBowler) return;
     this.s.startOver(bowlerId ?? undefined);
+    if (field) this.s.setField(field);
+    else if (this.online && this.userControlsBowling) this._onlineSendOver();
     this.thisOver.length = 0;
     this._flushEvents();
     if (this.userControlsBowling) this.bowling.setBowler(this.s.bowler);
@@ -355,6 +367,7 @@ export class MatchController {
     this._plannedIntent = null;
     this._whooshed = false;
     this._ballOver = this.s.innings.currentOver;
+    this._resetOnlineBall();
     this.batting.preset = this.settings.controls;
     this.batting.resetBall();
     this.bowling.resetBall();
@@ -387,7 +400,7 @@ export class MatchController {
 
     const bowler = S.bowler;
     const spinner = bowler.isSpinner;
-    const side = this.userControlsBowling ? this.bowling.side : BowlingSide.OverTheWicket;
+    const side = this._remoteBowl?.side ?? this._pendingBowl?.side ?? (this.userControlsBowling ? this.bowling.side : BowlingSide.OverTheWicket);
     const release = DeliveryPlanner.releasePoint(new BowlingIntent({ side }), bowler.bowlingArm, spinner);
     const armSign = bowler.bowlingArm === Handedness.Right ? 1 : -1;
     this._bowlerBodyX = release.x + 0.25 * armSign;
@@ -649,6 +662,8 @@ export class MatchController {
   // ---- Phases -------------------------------------------------------------------------------
 
   _stepPreBall() {
+    if (this.online && this._pendingBowl) { this._marker.visible = false; this._setPhase(Phase.Remote); return; }
+    if (this.online && !this.userControlsBowling) { this._onlineAwaitDelivery(); return; }
     this._marker.visible = this.userControlsBowling;
     if (this.userControlsBowling) {
       const go = this.bowling.pollSetup(this._strikerHand);
@@ -697,8 +712,15 @@ export class MatchController {
   }
 
   _release() {
-    let intent = null;
-    if (this.userControlsBowling) intent = this.bowling.build(this._runUpDur);
+    if (this.online && this.userControlsBowling && !this._pendingBowl) {
+      this._onlineSendDelivery();
+      this._marker.visible = false;
+      this._movePreview.visible = false;
+      this._setPhase(Phase.Remote);
+      return;
+    }
+    let intent = this._pendingBowl ?? this._remoteBowl;
+    if (intent == null && this.userControlsBowling) intent = this.bowling.build(this._runUpDur);
     this._incoming = this.s.bowl(intent ?? undefined);
     this._track = new BallTrack();
     this._track.addSim(this._incoming.path, 0);
@@ -715,12 +737,15 @@ export class MatchController {
       this._bounceHint.position.copy(Conv.toUnity(this._incoming.bouncePoint));
     }
 
-    if (!this.userBattingNow) this._resolve(null);
+    if (!this.userBattingNow) this._resolve(this._remoteShot);
     this._setPhase(Phase.Flight);
   }
 
   _resolve(intent) {
+    let sendShot = null;
+    if (this.online && this.userBattingNow && intent != null) ({ shot: intent, send: sendShot } = this._onlineSendShot(intent));
     this._report = this.s.playShot(intent ?? undefined);
+    sendShot?.();
     this._userIntent = intent;
     const used = this._report.intent;
     this._swingTime = used != null && used.swingTime != null && used.command !== ShotCommand.Leave ? used.swingTime : -1;
@@ -1404,4 +1429,5 @@ function mixin(target, source) {
 }
 mixin(MatchController, MatchField);
 mixin(MatchController, MatchHud);
+mixin(MatchController, MatchOnline);
 MatchController.typeName = typeName;

@@ -13,6 +13,7 @@ import { CommentaryPlayer } from "../audio/CommentaryPlayer.js";
 import { Menus } from "./Menus.js";
 import { Portal } from "./Portal.js";
 import { TournamentScreens } from "./TournamentScreens.js";
+import { OnlineScreens } from "./OnlineScreens.js";
 import { makeEnum } from "../../sim/core/Enum.js";
 import { randomSeed } from "../../sim/core/SimRandom.js";
 import { DefaultContent } from "../../sim/data/DefaultContent.js";
@@ -121,6 +122,7 @@ export class GameApp {
     this._hubStage = null;
     this._portalTeam = 0; this._portalPlayer = null; this._portalSquad = null; this._portalSquadTeam = null;
     this._portalPane = "squad";
+    this._online = null; this._onCode = null; this._onName = null; this._onRooms = null; this._onRoomsKey = ""; this._onRoomsTimer = null; this._onPicking = false;
   }
 
   get current() { return this._current; }
@@ -137,10 +139,13 @@ export class GameApp {
   /** Opens the screen named by location.hash (#quick, #portal, …). */
   start() {
     if (!this._applyHash(true)) this.current = AppScreen.MainMenu;
+    this.resumeOnline();
   }
 
   _applyHash(force = false) {
     const key = location.hash.replace(/^#\/?/, "").split(/[?&]/)[0];
+    const code = key.match(/^online\/([A-Za-z]{4})$/);
+    if (code && this._current !== AppScreen.InMatch) { this.openOnline(code[1].toUpperCase()); return true; }
     if (this._current === AppScreen.InMatch || !(key in Routes)) return false;
     let screen = Routes[key];
     if (screen === AppScreen.TournamentHub && !this.tournament) screen = AppScreen.TournamentNew;
@@ -198,6 +203,7 @@ export class GameApp {
         case AppScreen.Portal: return this.drawPortal();
         case AppScreen.Settings: return this.drawSettings();
         case AppScreen.Controls: return this.drawControls();
+        case AppScreen.Online: return this.drawOnline();
       }
     } catch (e) {
       console.error(e);
@@ -287,6 +293,7 @@ export class GameApp {
 
   _endMatch(m) {
     const tournament = m.cfg?.tournament != null;
+    if (m.cfg?.online) { this._forgetOnline(); m.cfg.online.leave(); if (this._online === m.cfg.online) this._online = null; }
     try { m.dispose(); } catch (e) { console.error(e); }
     if (this._match === m) this._match = null;
     this._voice.clear();
@@ -453,4 +460,4 @@ export class GameApp {
   }
 }
 
-Object.assign(GameApp.prototype, Menus, Portal, TournamentScreens);
+Object.assign(GameApp.prototype, Menus, Portal, TournamentScreens, OnlineScreens);

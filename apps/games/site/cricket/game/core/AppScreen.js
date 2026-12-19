@@ -1,6 +1,6 @@
 import { makeEnum } from "../../sim/core/Enum.js";
 
-export const AppScreen = makeEnum("MainMenu", "QuickMatch", "Practice", "TournamentNew", "TournamentHub", "Portal", "Settings", "Controls", "InMatch");
+export const AppScreen = makeEnum("MainMenu", "QuickMatch", "Practice", "TournamentNew", "TournamentHub", "Portal", "Settings", "Controls", "InMatch", "Online");
 
 /** Hash routes that open a screen directly (#quick, #portal, …). */
 export const Routes = {
@@ -12,6 +12,7 @@ export const Routes = {
   portal: AppScreen.Portal,
   settings: AppScreen.Settings,
   controls: AppScreen.Controls,
+  online: AppScreen.Online,
 };
 
 export function routeOf(screen) {

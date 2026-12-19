@@ -168,6 +168,7 @@ export class MatchHud {
     const H = (this._hud = { root });
 
     // Toss.
+    H.net = h("div", "mh-net", root);
     H.toss = h("div", "mh-panel mh-toss", root);
     H.tossTitle = h("h2", "mh-h1", H.toss);
     H.tossSub = h("div", "mh-small", H.toss);
@@ -349,6 +350,8 @@ export class MatchHud {
     const inToss = this.phase === Phase.Toss;
 
     if (show(H.toss, inToss)) this._drawToss();
+    const net = this.netStatus;
+    if (show(H.net, !!net && !inToss)) txt(H.net, net);
     const sc = this.score;
     show(H.topLeft, !inToss);
     show(H.bug, !inToss && sc != null);
@@ -405,7 +408,7 @@ export class MatchHud {
     txt(H.tossTitle, `${cfg.home.name} v ${cfg.away.name}`);
     txt(H.tossSub, `${cfg.stadium.name}, ${cfg.stadium.city} · ${this._formatName()}`);
     const won = this.tossCalled && this.tossWinnerId === cfg.userTeamId;
-    txt(H.tossPrompt, !this.tossCalled ? "Call the toss" : won ? "You won the toss! You will…" : "");
+    txt(H.tossPrompt, !this.tossCalled ? "Call the toss" : won ? "You won the toss! You will…" : this.online ? this.netStatus : "");
     show(H.tossRow1, !this.tossCalled);
     show(H.tossRow2, won);
   }
@@ -660,6 +663,7 @@ export class MatchHud {
     const between = this.phase === Phase.PreBall || this.phase === Phase.PreOver || this.phase === Phase.Outcome || this.phase === Phase.InningsBreak;
     const live = this.cfg.practice === PracticeMode.None && S.state !== SessionState.Finished;
     H.pSimOver.disabled = H.pSimInn.disabled = H.pSimMatch.disabled = !(between && live);
+    for (const b of [H.pSimOver, H.pSimInn, H.pSimMatch, H.pAssist]) show(b, !this.online);
     show(H.pDeclare, !this.cfg.rules.isLimitedOvers && this.userBattingNow);
     H.pDeclare.disabled = !between;
     html(H.pControls, `<span>Controls</span><b>${CONTROL_NAMES[this.settings.controls] ?? ""}</b>`);

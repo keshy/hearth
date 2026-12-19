@@ -47,6 +47,7 @@ export const Menus = {
     const items = [
       item("Quick Match", "T20, ODI or Test · any teams, venue and conditions", () => { this.current = AppScreen.QuickMatch; }, true),
       item("Practice Nets", "Unlimited balls with timing feedback", () => { this.current = AppScreen.Practice; }),
+      item("Play a Friend", "Online 1v1 on two devices · you bat, they bowl", () => { this.openOnline(); }),
     ];
     if (t && !t.isComplete) {
       const n = t.next;
