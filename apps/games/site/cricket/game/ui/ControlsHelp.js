@@ -44,7 +44,7 @@ export const ControlsHelp = {
     ["1 – 9 / ◀ ▶", "Choose the delivery (swing, cutter, yorker, bouncer, spin…)"],
     ["[ / ]", "Less / more swing or turn (also the slider on the bar)"],
     ["M", "More options: crease, side"],
-    ["+ / − / wheel", "Effort: faster, but less accurate"],
+    ["− / + (=) / wheel", "Pace down / up (km/h on the bar); above ~85% effort costs accuracy"],
     ["O", "Over / round the wicket"],
     ["Space", "Start the run-up"],
     ["Space again", "Release when the needle is in the green"],

@@ -57,21 +57,25 @@ export class BallTrack {
     }
   }
 
+  /** Free flight with drag and damped bounces; returns where it first lands (with .t, its time), or null. */
   addBallistic(from, velocity, t0, duration, floorY = 0.036) {
     const p = from.clone();
     const v = velocity.clone();
     const dt = 1 / 60;
+    let land = null;
     for (let t = dt; t <= duration; t += dt) {
       v.y -= 9.81 * dt;
       v.multiplyScalar(1 - 0.08 * dt);
       p.addScaledVector(v, dt);
       if (p.y < floorY) {
         p.y = floorY;
+        if (!land) { land = p.clone(); land.t = t0 + t; }
         v.y = -v.y * 0.35;
         v.x *= 0.7;
         v.z *= 0.7;
       }
       this.add(t0 + t, p);
     }
+    return land;
   }
 }

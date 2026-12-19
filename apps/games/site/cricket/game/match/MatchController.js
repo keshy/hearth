@@ -19,7 +19,7 @@ import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
 import { BowlingIntent, DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
 import { MatchEventKind } from "../../sim/events/MatchEvents.js";
 import { PitchEnd } from "../../sim/rules/UmpireCrew.js";
-import { StadiumBuilder } from "../world/StadiumBuilder.js";
+import { StadiumBuilder, ROPE_RADIUS } from "../world/StadiumBuilder.js";
 import { Mats } from "../world/Mats.js";
 import { Rig, Anim, UmpireSignal, ShotAnim } from "../characters/Rig.js";
 import { Kit, Headwear } from "../characters/Kit.js";
@@ -42,6 +42,18 @@ const UI_BAD = new Color(1, 0.42, 0.36);
 const simPos = (x, z) => Conv.toUnity(new Vec3(x, 0, z));
 
 /** IncomingDelivery.AtZ returns a (time, state) tuple in C#; accept either JS shape. */
+/** Where a boundary ball first pitched in the outfield (sim coords), or null if it ran along the ground from the bat. */
+function firstBounce(path) {
+  if (path.length === 0) return null;
+  const start = path[0].position;
+  for (let i = 1; i < path.length; i++) {
+    const p = path[i].position;
+    if (p.y > Geometry.ballRadius + 0.005 || path[i - 1].position.y <= p.y) continue;
+    return Math.hypot(p.x - start.x, p.z - start.z) > 25 ? p : null;
+  }
+  return null;
+}
+
 function atZ(inc, z) {
   const r = inc.atZ(z);
   return Array.isArray(r) ? { time: r[0], state: r[1] } : r;
@@ -124,6 +136,11 @@ export class MatchController {
     this._bowlerRelease = v3();
     this._bowlerBodyX = 0;
     this._contactBt = Number.MAX_VALUE;
+    this._throwArriveBt = 0;
+    this._bowlerReceiving = false;
+    this._boundaryNote = "";
+    this._boundaryMarkAt = null;
+    if (this._boundaryMark) this._boundaryMark.visible = false;
     this._plannedIntent = null;
     this._whooshed = false;
     this._ballOver = 0;
@@ -272,7 +289,7 @@ export class MatchController {
   _scaleMarkers() {
     const cam = Engine.camera?.position;
     if (!cam) return;
-    for (const r of [this._marker, this._bounceHint]) {
+    for (const r of [this._marker, this._bounceHint, this._boundaryMark]) {
       if (!r?.visible) continue;
       const k = Mathf.clamp(cam.distanceTo(r.getWorldPosition(_tmp)) / 16, 1, 2.6);
       r.scale.set(k, 1, k);
@@ -499,10 +516,11 @@ export class MatchController {
     const ballColor = white ? new Color(0.97, 0.97, 0.95) : new Color(0.65, 0.06, 0.06);
     this._ball = part("Ball", "sphere", this.root, V.zero, V.mul(V.one, 0.1), Mats.lit(ballColor, 0.7));
     this._ball.castShadow = true;
-    this._trail = new BallTrail(this.root, { time: 0.12, startWidth: 0.07, startAlpha: 0.5 });
+    this._trail = new BallTrail(this.root, { time: 0.12, startWidth: 0.07, startAlpha: white ? 0.5 : 0.7, color: white ? null : ballColor.toThree() });
     this._ballShadow = part("BallShadow", "cylinder", this.root, V.zero, v3(0.09, 0.001, 0.09), Mats.unlit(new Color(0.05, 0.08, 0.04)));
     this._marker = this._buildRing("PitchMarker", new Color(1, 0.85, 0.1), 0.36);
     this._bounceHint = this._buildRing("BounceHint", new Color(0.4, 0.9, 1), 0.3);
+    this._boundaryMark = this._buildBoundaryMark();
     this._marker.visible = false;
     this._bounceHint.visible = false;
     this._buildMovePreview();
@@ -581,6 +599,22 @@ export class MatchController {
     layers.forEach(([n, k, c], i) => {
       part(n, "cylinder", root, v3(0, 0.012 + 0.002 * i, 0), v3(size * k, 0.002, size * k), overlayMat(c)).renderOrder = 20 + i;
     });
+    return root;
+  }
+
+  /** A flat ring left where a six landed (gold) or a four bounced (white), so the call is easy to read. */
+  _buildBoundaryMark() {
+    const root = new THREE.Group();
+    root.name = "BoundaryMark";
+    this.root.add(root);
+    const edge = overlayMat(new Color(0.04, 0.04, 0.04));
+    const six = overlayMat(new Color(1, 0.78, 0.1)), four = overlayMat(new Color(0.95, 0.97, 1));
+    part("Edge", "cylinder", root, v3(0, 0.02, 0), v3(1.5, 0.002, 1.5), edge).renderOrder = 20;
+    const fill = part("Fill", "cylinder", root, v3(0, 0.022, 0), v3(1.25, 0.002, 1.25), four);
+    fill.renderOrder = 21;
+    part("Dot", "cylinder", root, v3(0, 0.024, 0), v3(0.4, 0.002, 0.4), edge).renderOrder = 22;
+    root.userData.color = (isSix) => { fill.material = isSix ? six : four; };
+    root.visible = false;
     return root;
   }
 
@@ -800,9 +834,8 @@ export class MatchController {
           this._endBt = this._contactBt + f.collectTime + 1.6;
         } else if (f.boundary > 0) {
           track.addSim(f.ballPath, this._contactBt, this._contactBt + f.boundaryTime);
-          const v = track.velocityAt(track.end - 0.03);
-          track.addBallistic(track.last, f.boundary === 6 ? v : V.mul(v, 0.6), track.end, 1.0);
-          this._endBt = this._contactBt + f.boundaryTime + 1.0;
+          this._ropeFinish(track, f);
+          this._endBt = this._contactBt + f.boundaryTime + 1.2;
         } else {
           track.addSim(f.ballPath, this._contactBt, this._contactBt + f.collectTime);
           const collect = Conv.toUnity(f.collectPoint);
@@ -810,11 +843,20 @@ export class MatchController {
           track.add(this._contactBt + f.collectTime + 0.02, V.add(collect, V.mul(V.up, 0.6)));
           const throwStart = this._contactBt + f.collectTime + 0.35;
           const arrive = Math.max(this._contactBt + f.throwArrivalTime, throwStart + 0.25);
-          const target = V.add(simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ : Geometry.bowlerStumpsZ), V.mul(V.up, 0.7));
-          const dist = V.distance(collect, target);
-          track.add(throwStart, V.add(collect, V.mul(V.up, 1.2)));
-          track.addArc(V.add(collect, V.mul(V.up, 1.2)), target, throwStart, arrive, Mathf.clamp(dist * 0.05, 0.3, 6));
-          this._endBt = arrive + 0.6;
+          const receiver = f.throwToStrikersEnd ? inc.context.keeper?.id : inc.context.bowler.id;
+          if (receiver != null && receiver === f.fielderId) {
+            // The keeper (or bowler) fielded it at their own end: nothing to throw.
+            this._throwArriveBt = this._contactBt + f.collectTime;
+            this._endBt = this._contactBt + f.collectTime + 1.0;
+          } else {
+            // Into the gloves of whoever is over the stumps, not at bare stumps.
+            const target = V.add(this._receiverStand(f.throwToStrikersEnd), V.mul(V.up, 0.85));
+            const dist = V.distance(collect, target);
+            track.add(throwStart, V.add(collect, V.mul(V.up, 1.2)));
+            track.addArc(V.add(collect, V.mul(V.up, 1.2)), target, throwStart, arrive, Mathf.clamp(dist * 0.05, 0.3, 6));
+            this._throwArriveBt = arrive;
+            this._endBt = arrive + 0.6;
+          }
         }
       }
     } else if (r.hitPad) {
@@ -945,7 +987,7 @@ export class MatchController {
     if (bowlT <= 1) bowler.bowl(bowlT, this._ballBowler.bowlingArm === Handedness.Left);
     else if (bowler.current === Anim.Bowl) bowler.idle();
     const veer = v3(-Mathf.sign(this._bowlerBodyX), 0, 0);
-    setRpos(bowler, V.add(V.add(this._bowlerRelease, V.mul(V.forward, 3.2 * (1 - (1 - ft) * (1 - ft)))), V.mul(veer, 1.6 * ft * ft)));
+    if (!this._bowlerReceiving) setRpos(bowler, V.add(V.add(this._bowlerRelease, V.mul(V.forward, 3.2 * (1 - (1 - ft) * (1 - ft)))), V.mul(veer, 1.6 * ft * ft)));
 
     // Striker.
     const striker = this._rigOf(this._ballStriker.id);
@@ -1017,6 +1059,52 @@ export class MatchController {
       t === ShotType.Sweep || t === ShotType.SlogSweep || t === ShotType.ReverseSweep || t === ShotType.Paddle || t === ShotType.Ramp;
   }
 
+  /**
+   * What the ball does at the rope, and how the four or six is read out. A six carries on over it;
+   * a four still in the air bounces on over; one along the ground pops over the cushion if it is
+   * running hard, or dies against it.
+   */
+  _ropeFinish(track, f) {
+    const v = track.velocityAt(track.end - 0.03);
+    const at = track.last.clone();
+    const flat = (p) => Math.hypot(p.x, p.z);
+    const hSpeed = Math.hypot(v.x, v.z);
+    const out = v3(at.x, 0, at.z).normalize();
+    let land = null, note;
+    if (f.boundary === 6) {
+      land = track.addBallistic(at, v, track.end, 1.2);
+      const from = Conv.toUnity(f.ballPath[0].position);
+      const carry = land ? Math.hypot(land.x - from.x, land.z - from.z) : 0;
+      note = carry > 0 ? `Carried the rope · ${Math.round(carry)} m` : "Carried the rope";
+    } else {
+      if (at.y > ROPE_RADIUS * 1.8) track.addBallistic(at, V.mul(v, 0.85), track.end, 1.2);
+      else if (hSpeed > 3.2) {
+        const kick = Math.min(4.5, 0.35 * hSpeed + 0.8);
+        track.addBallistic(at, v3(v.x * 0.5, kick, v.z * 0.5), track.end, 1.2);
+      } else {
+        // Dies against the cushion.
+        const rest = V.sub(at, V.mul(out, ROPE_RADIUS + 0.04));
+        rest.y = 0.036;
+        track.add(track.end + 0.35, rest);
+      }
+      const bounce = firstBounce(f.ballPath);
+      if (bounce) {
+        land = Conv.toUnity(bounce);
+        const inside = Math.max(0, this._stadium.boundaryRadius - flat(land));
+        note = inside < 0.5 ? "Bounced just inside the rope" : `Bounced ${Math.round(inside)} m inside the rope`;
+      } else note = "Raced along the ground";
+    }
+    this._boundaryNote = note;
+    this._boundaryMark.visible = false;
+    this._boundaryMarkAt = land;
+    this._boundaryMark.userData.color(f.boundary === 6);
+  }
+
+  /** Where the keeper (striker's end) or bowler (other end) stands to take a return: just behind the stumps. */
+  _receiverStand(strikersEnd) {
+    return strikersEnd ? simPos(0.15 * this._batterSign, Geometry.strikerStumpsZ + 0.7) : simPos(-0.55 * this._batterSign, Geometry.bowlerStumpsZ - 0.35);
+  }
+
   _keeperRig() {
     const id = this._incoming?.context.keeper?.id ?? this.s.squadOf(this.s.innings.bowlingTeamId).wicketKeeperId;
     return id != null ? this._rigs.get(id) ?? null : null;
@@ -1047,23 +1135,30 @@ export class MatchController {
         else if (k >= 1 && rig.current === Anim.Dive && tc > m.endTime + 0.8) rig.idle();
       }
 
+      if (f.boundary > 0 && this._boundaryMarkAt && this._bt >= (this._boundaryMarkAt.t ?? this._contactBt + f.boundaryTime) && !this._boundaryMark.visible) {
+        this._boundaryMark.position.set(this._boundaryMarkAt.x, 0, this._boundaryMarkAt.z);
+        this._boundaryMark.visible = true;
+      }
+
       const fielder = this._rigs.get(f.fielderId ?? "");
       if (!f.caught && f.boundary === 0 && fielder) {
+        const receiver = f.throwToStrikersEnd ? this._keeperRig() : this._rigOf(this._ballBowler.id);
         const throwT = (tc - f.collectTime) / 0.4;
-        if (throwT >= 0 && throwT <= 1.2) {
-          const target = simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ : Geometry.bowlerStumpsZ);
-          fielder.face(V.sub(target, rpos(fielder)), 20);
+        if (throwT >= 0 && throwT <= 1.2 && receiver !== fielder) {
+          fielder.face(V.sub(this._receiverStand(f.throwToStrikersEnd), rpos(fielder)), 20);
           fielder.throw(Mathf.clamp01(throwT));
         } else if (throwT > 1.2 && fielder.current === Anim.Throw) fielder.idle();
 
-        // The receiving player gets over the stumps.
-        if (tc > f.collectTime) {
-          const receiver = f.throwToStrikersEnd ? this._keeperRig() : this._rigOf(this._ballBowler.id);
-          if (receiver != null) {
-            const stand = simPos(0, f.throwToStrikersEnd ? Geometry.strikerStumpsZ + 0.6 : Geometry.bowlerStumpsZ - 0.6);
-            setRpos(receiver, V.moveTowards(rpos(receiver), stand, 7 * this._frameDt));
-            receiver.face(V.neg(stand));
-          }
+        // The receiver hurries over the stumps in time to take the return.
+        if (receiver != null && receiver !== fielder && tc > 0.35) {
+          if (!f.throwToStrikersEnd) this._bowlerReceiving = true;
+          const stand = this._receiverStand(f.throwToStrikersEnd);
+          const left = this._throwArriveBt - this._bt - 0.15;
+          const dist = V.distance(rpos(receiver), stand);
+          const speed = Math.max(6, left > 0.05 ? dist / left : 40);
+          setRpos(receiver, V.moveTowards(rpos(receiver), stand, speed * this._frameDt));
+          receiver.face(V.sub(rpos(fielder), stand));
+          if (dist < 0.05 && receiver.current !== Anim.Ready) receiver.ready();
         }
       } else if (f.caught && this._caughtAttached) {
         this._rigOf(this._ballBowler.id).celebrate();
@@ -1143,12 +1238,12 @@ export class MatchController {
       }
       this._rigOf(this._ballBowler.id).celebrate();
     } else if (o.boundary === 6) {
-      this._showBanner("SIX!", UI_GOLD);
+      this._showBanner("SIX!", UI_GOLD, this._boundaryNote);
       ballText = "6";
       this._signal(UmpireSignal.Six);
       this.audio.cheer(1);
     } else if (o.boundary === 4) {
-      this._showBanner(o.offBat ? "FOUR!" : "FOUR BYES", UI_GOLD);
+      this._showBanner(o.offBat ? "FOUR!" : "FOUR BYES", UI_GOLD, this._boundaryNote);
       ballText = "4";
       this._signal(UmpireSignal.Four);
       this.audio.cheer(0.75);

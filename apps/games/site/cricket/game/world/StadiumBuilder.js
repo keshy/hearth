@@ -152,8 +152,7 @@ export const StadiumBuilder = {
 
     // Boundary rope and the advertising boards just behind it.
     const ropeColor = Conv.hex(stadium.primaryColor, new Color(0.1, 0.2, 0.5));
-    MeshUtil.fromMesh("Rope", MeshUtil.ellipseRing(R - 0.12, R - 0.12, 0.28, 160, 0.03), root, Mats.unlit(ropeColor)).castShadow = false;
-    MeshUtil.fromMesh("RopeTop", MeshUtil.ellipseWall(R, R, 0, 0.12, 160, true), root, Mats.lit(ropeColor));
+    buildRope(root, R, ropeColor);
     const boardTex = adBoardTexture(ropeColor, Conv.hex(stadium.seatColor, Color.white));
     MeshUtil.fromMesh("AdBoards", MeshUtil.ellipseWall(R + 5, R + 5, 0, 0.9, 160, true, 24), venue, Mats.unlitTextured(boardTex));
 
@@ -168,6 +167,29 @@ export const StadiumBuilder = {
 };
 
 /** LED advertising boards: four 32-texel blocks per repeat (white, a, b, a) as in the C#, lettered. */
+/** A padded boundary rope: a thick sponsor-striped cushion lying on the grass at radius R, with a mown apron inside it. */
+function buildRope(root, R, color) {
+  MeshUtil.fromMesh("RopeApron", MeshUtil.ellipseRing(R - 0.9, R - 0.9, 0.8, 200, 0.012), root, Mats.unlit(new Color(0.2, 0.42, 0.17))).castShadow = false;
+  const cv = canvas(256, 8);
+  const g = cv.getContext("2d");
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = (i % 2 === 0 ? color : Color.white).toCss();
+    g.fillRect(i * 64, 0, 64, 8);
+  }
+  const tex = configure(new THREE.CanvasTexture(cv), "Rope");
+  const mat = Mats.textured(tex, { x: 36, y: 1 }, 0.25);
+  const rope = new THREE.Mesh(new THREE.TorusGeometry(R, ROPE_RADIUS, 10, 320), mat);
+  rope.name = "Rope";
+  rope.rotation.x = Math.PI / 2;
+  rope.position.y = ROPE_RADIUS * 0.8;
+  rope.castShadow = true;
+  rope.receiveShadow = true;
+  root.add(rope);
+}
+
+/** Thickness of the cushioned rope (m); the ball track uses it to pop balls over. */
+export const ROPE_RADIUS = 0.11;
+
 function adBoardTexture(a, b) {
   const w = 1024, h = 64, block = w / 4;
   const cv = canvas(w, h);

@@ -234,8 +234,9 @@ export class MatchHud {
     btn(H.bowlBar, "◀", () => { const n = this.bowling.repertoire.length; this.bowling.select((this.bowling.deliveryIndex + n - 1) % n); }, "mh-arrow");
     H.bowlName = h("div", "mh-bowlname", H.bowlBar);
     btn(H.bowlBar, "▶", () => { const n = this.bowling.repertoire.length; this.bowling.select((this.bowling.deliveryIndex + 1) % n); }, "mh-arrow");
-    H.pace = slider(H.bowlBar, "Pace", 0.3, 1, 0.01, () => this.bowling.effort, (v) => { this.bowling.effort = v; });
+    H.pace = slider(H.bowlBar, "Pace", 0.3, 1, 0.01, () => this.bowling.effort, (v) => { this.bowling.effort = v; }, (v) => this._paceText(v));
     H.move = slider(H.bowlBar, "Swing", 0, 1, 0.01, () => this.bowling.variation, (v) => { this.bowling.variation = v; }, (v) => `${Math.round(v * 100)}%`);
+    html(H.pace.name, "Pace <kbd>−</kbd><kbd>+</kbd>");
     H.sideBtn = btn(H.bowlBar, "Over", () => this.bowling.toggleSide(), "mh-side");
     btn(H.bowlBar, "Options<small>M</small>", () => { this.bowlingOptionsOpen = true; }, "mh-opt");
     btn(H.bowlBar, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl");
@@ -537,6 +538,16 @@ export class MatchHud {
     btn(col, "Let the captain decide", () => this.startOver(null), "mh-pick mh-dimbtn");
   }
 
+  /** Effort as the speed it should come out at (the planner's formula, before release noise). */
+  _paceText(effort) {
+    const skills = this.s.bowler?.bowling;
+    const profile = DeliveryProfiles.get(this.bowling.delivery);
+    if (!skills || !profile) return `${Math.round(effort * 100)}%`;
+    const base = skills.paceKph > 0 ? skills.paceKph : DeliveryProfiles.isSpin(skills.type) ? 88 : 130;
+    const kph = base * profile.speedFactor * (0.9 + 0.14 * effort);
+    return `${Math.round(kph)} km/h${effort > 0.85 ? " ⚠" : ""}`;
+  }
+
   _drawBowlingPanel() {
     const H = this._hud;
     const S = this.s;
@@ -546,7 +557,7 @@ export class MatchHud {
     if (!this.bowlingOptionsOpen) {
       html(H.bowlName, `<small>${b.deliveryIndex + 1}</small> ${esc(n ? deliveryName(b.repertoire[b.deliveryIndex]) : "")}`);
       H.pace.sync();
-      txt(H.move.name, movementLabel(DeliveryProfiles.get(b.delivery)));
+      html(H.move.name, `${movementLabel(DeliveryProfiles.get(b.delivery))} <kbd>[</kbd><kbd>]</kbd>`);
       H.move.sync();
       txt(H.sideBtn, b.side === BowlingSide.OverTheWicket ? "Over" : "Round");
       const m = this.movement;

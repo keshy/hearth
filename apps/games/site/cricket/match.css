@@ -291,7 +291,8 @@
 
 .mh-slider { display: flex; align-items: center; gap: 10px; pointer-events: auto; min-height: 44px; }
 .mh-slider-label { font-size: 14px; color: var(--mh-dim); white-space: nowrap; }
-.mh-slider-val { font-size: 14px; width: 48px; text-align: right; }
+.mh-slider-label kbd { display: inline-block; min-width: 1.4em; margin-left: 3px; padding: 0 4px; border: 1px solid rgba(255,255,255,0.3); border-radius: 4px; font: 600 11px/1.5 ui-monospace, monospace; text-align: center; color: #fff; background: rgba(255,255,255,0.08); }
+.mh-slider-val { font-size: 14px; min-width: 48px; text-align: right; white-space: nowrap; }
 .mh-slider input[type="range"] {
   flex: 1 1 auto;
   min-width: 90px;

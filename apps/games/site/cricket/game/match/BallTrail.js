@@ -8,10 +8,12 @@ const MAX = 64;
  * last `time` seconds, tapering from startWidth to 0 and fading from startAlpha to 0.
  */
 export class BallTrail {
-  constructor(parent, { time = 0.12, startWidth = 0.07, startAlpha = 0.5 } = {}) {
+  constructor(parent, { time = 0.12, startWidth = 0.07, startAlpha = 0.5, color = null } = {}) {
     this.time = time;
     this.startWidth = startWidth;
     this.startAlpha = startAlpha;
+    /** Linear RGB of the trail (a THREE.Color); white by default. */
+    this.rgb = color ? [color.r, color.g, color.b] : [1, 1, 1];
     this.emitting = false;
     this._pts = [];
     const g = new THREE.BufferGeometry();
@@ -65,7 +67,8 @@ export class BallTrail {
       const a = V.add(p, V.mul(side, w)), b = V.sub(p, V.mul(side, w));
       this._pos.set([a.x, a.y, a.z, b.x, b.y, b.z], i * 6);
       const alpha = this.startAlpha * k;
-      this._col.set([1, 1, 1, alpha, 1, 1, 1, alpha], i * 8);
+      const [cr, cg, cb] = this.rgb;
+      this._col.set([cr, cg, cb, alpha, cr, cg, cb, alpha], i * 8);
     }
     g.attributes.position.needsUpdate = true;
     g.attributes.color.needsUpdate = true;
