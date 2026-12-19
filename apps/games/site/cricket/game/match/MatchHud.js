@@ -10,6 +10,7 @@ import { AssistLevel } from "../../sim/batting/ShotResolver.js";
 import { DeliveryProfiles } from "../../sim/bowling/DeliveryProfiles.js";
 import { FieldPresets } from "../../sim/fielding/FieldSetting.js";
 import { SessionState } from "../../sim/play/MatchSession.js";
+import { WeaknessNames } from "../../sim/batting/BatterForm.js";
 import { BattingInput } from "./BattingInput.js";
 import { BowlingInput } from "./BowlingInput.js";
 import { PracticeMode } from "./MatchConfig.js";
@@ -197,6 +198,7 @@ export class MatchHud {
     h("div", "mh-bug-label", bowl, "Bowling");
     H.bugBowler = h("div", "mh-bug-line", bowl);
     H.bugSituation = h("div", "mh-bug-situation", H.bug);
+    H.form = h("div", "mh-bug-form", H.bug);
     H.practice = h("div", "mh-bug-practice", H.bug);
     h("div", "mh-h2", H.practice, "PRACTICE NETS");
     H.practiceStats = h("div", "mh-body", H.practice);
@@ -422,6 +424,30 @@ export class MatchHud {
 
   // ---- Scoreboard -----------------------------------------------------------------------------
 
+  /** The striker's state and what the fielding side has learned about them; the bowler's spell. */
+  _drawForm() {
+    const H = this._hud;
+    const S = this.s;
+    const form = S.innings ? S.strikerForm : null;
+    if (!show(H.form, !!form && S.state !== SessionState.Finished)) return;
+    const focus = form.effectiveFocus;
+    const hue = Math.round(Mathf.clamp01((focus - 0.3) / 0.6) * 110);
+    const tags = form.describe().map((t) => `<span class="mh-chip">${esc(t)}</span>`).join("");
+    const names = (list) => list.map((w) => WeaknessNames[w.kind]).join(" and ");
+    let weak;
+    if (S.userBatting) {
+      weak = `<span class="mh-weak mh-weak-own">Your weak spot: ${esc(names(form.weaknesses))}</span>`;
+    } else if (form.known.length) {
+      weak = `<span class="mh-weak">Spotted: struggles against ${esc(names(form.known))}</span>`;
+    } else {
+      weak = S.userBowling ? `<span class="mh-weak mh-dimtxt">No weakness spotted yet: vary line, length and pace</span>` : "";
+    }
+    const bowlerId = S.innings.currentBowlerId;
+    const tired = S.bowlerFatigue(bowlerId);
+    const spell = tired > 0.05 ? `<span class="mh-weak mh-dimtxt">${esc(S.bowler?.shortName ?? "Bowler")} tiring · ${S.spellOvers(bowlerId)}-over spell</span>` : "";
+    html(H.form, `<div class="mh-form-row"><span class="mh-form-label">Focus</span><span class="mh-focus"><i style="width:${Math.round(focus * 100)}%;background:hsl(${hue} 75% 50%)"></i></span>${tags}</div>${weak}${spell}`);
+  }
+
   _drawScoreBug() {
     const H = this._hud;
     const sc = this.score;
@@ -431,6 +457,7 @@ export class MatchHud {
     show(H.bugPlayers, !practice);
     show(H.bugSituation, !practice);
     if (practice) {
+      show(H.form, false);
       txt(H.practiceStats, `Balls ${this.practiceBalls} · Runs ${this.practiceRuns} · Out ${this.practiceOuts}`);
       txt(H.practiceLine, `${sc.striker.trim()}     ${sc.bowler}`);
       return;
@@ -444,6 +471,7 @@ export class MatchHud {
     html(H.bugNonStriker, sc.nonStrikerName ? `<span class="mh-strike"></span><span class="mh-name">${esc(sc.nonStrikerName)}</span><span class="mh-fig">${esc(sc.nonStrikerFigures)}</span>` : "");
     html(H.bugBowler, sc.bowlerName ? `<span class="mh-name">${esc(sc.bowlerName)}</span><span class="mh-fig">${esc(sc.bowlerFigures)}</span>` : "");
     txt(H.bugSituation, sc.situation);
+    this._drawForm();
 
     const balls = this.thisOver.slice(-10);
     const key = balls.join("|");

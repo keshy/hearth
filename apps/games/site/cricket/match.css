@@ -152,6 +152,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.mh-bug-form { padding: 5px 14px 7px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.mh-form-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mh-form-label { color: var(--mh-dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.mh-focus { width: 70px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.mh-focus i { display: block; height: 100%; border-radius: 4px; transition: width 0.4s; }
+.mh-chip { padding: 1px 7px; border-radius: 9px; background: rgba(255, 255, 255, 0.1); font-size: 12px; white-space: nowrap; }
+.mh-weak { color: var(--mh-accent); }
+.mh-weak-own { color: #ff9d7a; }
+.mh-dimtxt { color: var(--mh-dim); }
 .mh-bug-practice { padding: 8px 14px 10px; }
 .mh-bug-practice .mh-h2 { margin: 0 0 4px; font-size: 24px; font-weight: 900; letter-spacing: 0.04em; }
 

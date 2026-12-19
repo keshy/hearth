@@ -18,7 +18,7 @@ import { makeEnum } from "../../sim/core/Enum.js";
 import { BodyMeshes, Ring } from "./BodyMeshes.js";
 import { Headwear } from "./Kit.js";
 
-export const Anim = makeEnum("Idle", "Ready", "Stance", "Swing", "Bowl", "Keep", "Dive", "Throw", "Celebrate", "Signal", "Appeal");
+export const Anim = makeEnum("Idle", "Ready", "Stance", "Swing", "Bowl", "Keep", "Dive", "Throw", "Celebrate", "Signal", "Appeal", "Gather");
 
 export const UmpireSignal = makeEnum("None", "Out", "Four", "Six", "Wide", "NoBall", "Bye", "LegBye", "FreeHit");
 
@@ -197,6 +197,8 @@ export class Rig {
     this._bowlT = 0;
     this._throwT = 0;
     this._diveT = 0;
+    this._gatherT = 0;
+    this._gatherLow = 1;
     this._diveSide = 0;
     this._signal = UmpireSignal.None;
     this._runPhase = 0;
@@ -537,6 +539,16 @@ export class Rig {
     this._throwT = t;
   }
 
+  /**
+   * Fielding the ball: t 0 = setting the body, 0.5 = glove at the ball, 1 = back up, ball in hand.
+   * low: 1 for a ball along the ground (long barrier crouch), 0 for one taken at waist height.
+   */
+  gather(t, low = 1) {
+    this._anim = Anim.Gather;
+    this._gatherT = t;
+    this._gatherLow = low;
+  }
+
   dive(side, t) {
     this._anim = Anim.Dive;
     this._diveSide = side;
@@ -588,7 +600,7 @@ export class Rig {
     const a = this._anim;
     const moving = this._speed > 0.6 && (a === Anim.Idle || a === Anim.Ready || a === Anim.Stance || a === Anim.Keep || a === Anim.Celebrate);
     const p = moving ? this._runPose(this._runPhase, Mathf.clamp01(this._speed / 7)) : this._poseFor(a);
-    const snap = a === Anim.Swing || a === Anim.Bowl || a === Anim.Throw || a === Anim.Dive;
+    const snap = a === Anim.Swing || a === Anim.Bowl || a === Anim.Throw || a === Anim.Dive || a === Anim.Gather;
     this._apply(p, snap ? 1 : 1 - Math.exp(-14 * dt));
     this._placeBat(p, moving);
   }
@@ -711,6 +723,9 @@ export class Rig {
         break;
       case Anim.Dive:
         p = Rig._divePose(this._diveSide, this._diveT);
+        break;
+      case Anim.Gather:
+        p = Rig._gatherPose(this._gatherT, this._gatherLow);
         break;
       case Anim.Celebrate: {
         const w = Math.sin(Time.time * 9) * 12;
@@ -843,6 +858,23 @@ export class Rig {
     p.spine = v3(t < 0.5 ? -8 : 25, t < 0.5 ? 30 : -20, 0);
     p.lHip = v3(-30, 0, 0); p.rHip = v3(20, 0, 0);
     p.lKn = v3(20, 0, 0); p.rKn = v3(20, 0, 0);
+    return p;
+  }
+
+  static _gatherPose(t, low) {
+    const p = Rig._base();
+    // Down into the crouch by t = 0.5, then up into the throwing stance.
+    const k = t < 0.5 ? Mathf.smoothStep(0, 1, t / 0.5) : 1 - Mathf.smoothStep(0, 1, (t - 0.5) / 0.5) * 0.75;
+    const d = k * Mathf.lerp(0.45, 1, low);
+    p.hipsY = -0.42 * d;
+    p.spine = v3(62 * d, -10 * d, 0);
+    p.neck = v3(-30 * d, 0, 0);
+    // Left leg forward, right knee dropping toward the turf behind the ball.
+    p.lHip = v3(-80 * d, 0, -6); p.lKn = v3(95 * d, 0, 0);
+    p.rHip = v3(-20 * d, 0, 10); p.rKn = v3(110 * d, 0, 0);
+    // Throwing hand reaches down in front of the left foot; the other hand cups beside it.
+    p.rSh = v3(-60 * d - 10, 0, 14 - 6 * d); p.rEl = v3(-15, 0, 0);
+    p.lSh = v3(-50 * d - 8, 0, -12); p.lEl = v3(-25, 0, 0);
     return p;
   }
 

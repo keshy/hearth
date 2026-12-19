@@ -21,20 +21,24 @@ export class BattingAI {
    * @param {BattingSituation} situation
    * @returns {ShotIntent}
    */
-  static choose(ball, batter, situation, rng) {
+  /** form: the batter's FormModifiers for this ball (state, weaknesses, a lapse), or null. */
+  static choose(ball, batter, situation, rng, form = null) {
     const skills = batter.batting;
     const skill = (skills.technique + (ball.isSpinner ? skills.vsSpin : skills.vsPace)) / 200;
-    const aggression = clamp(0.75 * situation.intent + (0.25 * skills.aggression) / 100 + 0.1 * rng.nextGaussian(), 0, 1);
+    const aggression = clamp(0.75 * situation.intent + (0.25 * skills.aggression) / 100 + (form?.aggression ?? 0) +
+      0.1 * rng.nextGaussian(), 0, 1);
 
-    // Batters sometimes misread length/line, more so against movement.
+    // Batters sometimes misread length/line, more so against movement, early on, or at a weakness.
     let length = ball.length;
     const line = ball.line;
-    if (rng.chance(0.12 * (1 - skill) + 0.15 * ball.movement)) {
+    if (rng.chance(0.12 * (1 - skill) + 0.15 * ball.movement + (form?.misread ?? 0) + (form?.lapse ? 0.3 : 0))) {
       length = clamp(length + (rng.chance(0.5) ? 1 : -1), 1, 5);
     }
 
     const intent = new ShotIntent({ power: 0.3 + 0.65 * Math.pow(aggression, 1.5) });
 
+    // A lapse can mean shouldering arms to one that is hitting the stumps.
+    if (form?.lapse && line === LineBand.Stumps && length >= LengthBand.Good && rng.chance(0.3)) return ShotIntent.leave();
     if (shouldLeave(line, length, aggression, situation, rng)) return ShotIntent.leave();
 
     const goodLength = length === LengthBand.Good;
@@ -56,7 +60,7 @@ export class BattingAI {
     const spec = ShotCatalog.select(intent, length, line, ball.isSpinner);
     const contactZ = ShotResolver.contactZ(spec, intent.footwork);
     const contactTime = ball.atZ(contactZ).time;
-    const sd = 0.012 + 0.075 * (1 - skills.timing / 100) * (1 + 0.8 * ball.movement);
+    const sd = (0.012 + 0.075 * (1 - skills.timing / 100) * (1 + 0.8 * ball.movement)) * (form?.sdMult ?? 1) * (form?.lapse ? 1.8 : 1);
     intent.swingTime = contactTime - spec.swingDuration + rng.nextGaussian() * sd;
     return intent;
   }

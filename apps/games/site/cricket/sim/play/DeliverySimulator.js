@@ -4,7 +4,7 @@ import { SimRandom } from "../core/SimRandom.js";
 import { Vec3 } from "../core/Vec3.js";
 import { AssistLevel, IncomingBall, ShotResolver } from "../batting/ShotResolver.js";
 import { ShotCommand } from "../batting/ShotCatalog.js";
-import { DeliveryPlanner } from "../bowling/DeliveryPlanner.js";
+import { BowlingIntent, DeliveryPlanner } from "../bowling/DeliveryPlanner.js";
 import { DeliveryProfiles } from "../bowling/DeliveryProfiles.js";
 import { Umpiring } from "../decisions/Umpiring.js";
 import { FielderState, FieldingSim, RunningPolicy } from "../fielding/FieldingSim.js";
@@ -40,6 +40,8 @@ export class DeliveryContext {
     this.boundaryRadius = Geometry.defaultBoundaryRadius;
     this.assist = AssistLevel.Pro;
     this.running = RunningPolicy.normal;
+    /** 0 = fresh, 1 = spent (from the bowler's spell). */
+    this.bowlerFatigue = 0;
     /** C# ulong: number or BigInt. */
     this.seed = 0;
     assignInit(this, init);
@@ -120,6 +122,8 @@ export class DeliveryReport {
     this.wasBouncer = false;
     this.headHighNoBall = false;
     this.deadBallTime = 0;
+    /** The striker's FormModifiers for this ball (set by the session), or null. */
+    this.form = null;
     assignInit(this, init);
   }
 }
@@ -128,6 +132,12 @@ export class DeliverySimulator {
   /** @returns {IncomingDelivery} */
   static bowl(ctx, intent) {
     const rng = new SimRandom(ctx.seed);
+    if (ctx.bowlerFatigue > 0) {
+      // A tired bowler loses a yard of pace and some control.
+      const tired = new SimRandom(seedXor(ctx.seed, 0x7135ED00n));
+      const f = ctx.bowlerFatigue;
+      intent = new BowlingIntent({ ...intent, effort: intent.effort * (1 - 0.15 * f), releaseError: intent.releaseError + tired.nextGaussian() * 0.022 * f });
+    }
     const plan = DeliveryPlanner.plan(intent, ctx.bowler, ctx.striker.battingHand, ctx.ball, ctx.pitch, rng);
     const incoming = new IncomingDelivery({
       context: ctx,
@@ -181,9 +191,14 @@ export class DeliverySimulator {
     return incoming;
   }
 
-  /** @returns {DeliveryReport} */
-  static resolve(incoming, intent) {
+  /**
+   * @param {{ human?: boolean, form?: import("../batting/BatterForm.js").FormModifiers }} opts
+   *   human: the shot came from a player (timing assist applies only then); form: the batter's state.
+   * @returns {DeliveryReport}
+   */
+  static resolve(incoming, intent, opts = {}) {
     const ctx = incoming.context;
+    const assist = opts.human === false ? AssistLevel.Pro : ctx.assist;
     const rng = new SimRandom(seedXor(ctx.seed, 0x5EED5EEDn));
     const report = new DeliveryReport({ incoming, intent });
     const limited = ctx.rules.isLimitedOvers;
@@ -197,7 +212,7 @@ export class DeliverySimulator {
       movement: incoming.movement,
       atZ: (z) => incoming.atZ(z),
     });
-    const shot = ShotResolver.resolve(intent, ctx.striker, ball, ctx.assist, rng);
+    const shot = ShotResolver.resolve(intent, ctx.striker, ball, assist, rng, opts.form ?? null);
     report.shot = shot;
 
     let noBall = incoming.plan.frontFootNoBall;

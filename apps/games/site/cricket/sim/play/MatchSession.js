@@ -5,6 +5,7 @@ import { SimRandom, seedMix } from "../core/SimRandom.js";
 import { BattingAI, BattingSituation } from "../ai/BattingAI.js";
 import { BowlingAI } from "../ai/BowlingAI.js";
 import { AssistLevel } from "../batting/ShotResolver.js";
+import { BatterForm, BowlerSpell, FormModifiers } from "../batting/BatterForm.js";
 import { EventBus, MatchEvent, MatchEventKind } from "../events/MatchEvents.js";
 import { RunningPolicy } from "../fielding/FieldingSim.js";
 import { BallCondition, ContactQuality, ExtraType, MatchFormat } from "../model/Enums.js";
@@ -66,7 +67,50 @@ export class MatchSession {
     this._bouncersThisOver = 0;
     /** @type {Map<string, import("../fielding/FieldSetting.js").FieldSetting>} */
     this._userFields = new Map();
+    /** Batter states for the current innings, by player id. @type {Map<string, BatterForm>} */
+    this._forms = new Map();
+    /** Bowlers' spells for the current innings, by player id. @type {Map<string, BowlerSpell>} */
+    this._spells = new Map();
+    /** @type {FormModifiers|null} the striker's modifiers for the delivery in flight */
+    this._pendingForm = null;
   }
+
+  /** The batter's state this innings (created on first use). */
+  formOf(playerId) {
+    if (playerId == null) return null;
+    let f = this._forms.get(playerId);
+    if (!f) {
+      const p = this.p(playerId);
+      if (!p) return null;
+      f = new BatterForm(p, this.setup.seed, this.setup.rules.format);
+      this._forms.set(playerId, f);
+    }
+    return f;
+  }
+
+  get strikerForm() { return this.formOf(this.innings?.striker.playerId); }
+
+  /** 0 = fresh, 1 = spent. */
+  bowlerFatigue(playerId) {
+    const spell = this._spells.get(playerId);
+    const p = this.p(playerId);
+    return spell && p ? spell.fatigue(p) : 0;
+  }
+
+  /** How tired the bowler would be if they bowled the next over. */
+  _nextOverFatigue(playerId) {
+    const spell = this._spells.get(playerId);
+    const p = this.p(playerId);
+    if (!spell || !p) return 0;
+    const probe = new BowlerSpell();
+    probe.lastOver = spell.lastOver;
+    probe.spell = spell.spell;
+    probe.startOver(this.innings.currentOver);
+    return probe.fatigue(p);
+  }
+
+  /** Overs in the bowler's current spell. */
+  spellOvers(playerId) { return this._spells.get(playerId)?.spell ?? 0; }
 
   get state() { return this._state; }
   get field() { return this._field; }
@@ -122,9 +166,12 @@ export class MatchSession {
     const phase = BowlingAI.phase(this.innings);
     const bowler = bowlerId != null
       ? this.p(bowlerId)
-      : BowlingAI.pickBowler(this.innings, this.xi(this.innings.bowlingTeamId), phase, this.setup.pitch);
+      : BowlingAI.pickBowler(this.innings, this.xi(this.innings.bowlingTeamId), phase, this.setup.pitch, (id) => this._nextOverFatigue(id));
     this.innings.startOver(bowler.id);
     this._bouncersThisOver = 0;
+    let spell = this._spells.get(bowler.id);
+    if (!spell) this._spells.set(bowler.id, spell = new BowlerSpell());
+    spell.startOver(this.innings.currentOver);
 
     const userField = this.userBowling ? this._userFields.get(bowler.id) : undefined;
     this._field = userField ? userField.clone() : BowlingAI.pickField(phase, bowler, this.setup.rules.format);
@@ -162,6 +209,7 @@ export class MatchSession {
       boundaryRadius: this.setup.boundaryRadius,
       assist: this.setup.assist,
       running: this.userBatting ? this.userRunning : RunningPolicy.normal,
+      bowlerFatigue: this.bowlerFatigue(this.innings.currentBowlerId),
       seed: seedMix(this.setup.seed, 1000003, ++this._deliveryCounter),
     });
   }
@@ -170,7 +218,8 @@ export class MatchSession {
   bowl(intent = null) {
     if (this._state !== SessionState.AwaitingDelivery) throw new Error(`Not ready to bowl (${nameOf(SessionState, this._state)}).`);
     const ctx = this.buildContext();
-    intent ??= BowlingAI.choose(ctx.bowler, ctx.striker.battingHand, BowlingAI.phase(this.innings), ctx.ball, this._rng);
+    intent ??= BowlingAI.choose(ctx.bowler, ctx.striker.battingHand, BowlingAI.phase(this.innings), ctx.ball, this._rng,
+      this.strikerForm, ctx.maxBouncersPerOver - ctx.bouncersThisOver);
     this._pending = DeliverySimulator.bowl(ctx, intent);
     this.events.publish(new MatchEvent(MatchEventKind.DeliveryBowled, { innings: this.innings, bowlerId: ctx.bowler.id, batterId: ctx.striker.id }));
     this._state = SessionState.AwaitingShot;
@@ -182,9 +231,16 @@ export class MatchSession {
     if (this._state !== SessionState.AwaitingShot) throw new Error(`No delivery in flight (${nameOf(SessionState, this._state)}).`);
     const situation = new BattingSituation({ intent: this._battingIntent(), test: this.setup.rules.format === MatchFormat.Test });
     const pending = this._pending;
-    intent ??= BattingAI.choose(pending, pending.context.striker, situation, this._rng);
+    const form = this.formOf(pending.context.striker.id);
+    const mods = form ? form.modifiers(pending) : FormModifiers.neutral;
+    mods.lapse = this._rng.chance(mods.lapseChance);
+    this._pendingForm = mods;
+    const human = intent != null;
+    intent ??= BattingAI.choose(pending, pending.context.striker, situation, this._rng, mods);
 
-    const report = DeliverySimulator.resolve(pending, intent);
+    const report = DeliverySimulator.resolve(pending, intent, { human, form: mods });
+    report.form = mods;
+    form?.afterBall(report, mods);
     this._lastReport = report;
     if (report.wasBouncer) this._bouncersThisOver++;
 
@@ -256,6 +312,8 @@ export class MatchSession {
 
   _beginInnings() {
     this._bouncersThisOver = 0;
+    this._forms = new Map();
+    this._spells = new Map();
     this.umpires.firstOverFrom = this.match.inningsList.length % 2 === 1 ? PitchEnd.Pavilion : PitchEnd.Far;
     const inn = this.innings;
     this.events.publish(new MatchEvent(MatchEventKind.InningsStart, { innings: inn }));

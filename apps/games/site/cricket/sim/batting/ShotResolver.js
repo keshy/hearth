@@ -72,7 +72,8 @@ export class ShotResolver {
     return TimingGrade.Missed;
   }
 
-  static resolve(intent, batter, ball, assist, rng) {
+  /** form: the batter's FormModifiers for this ball (a set, focused batter when omitted). */
+  static resolve(intent, batter, ball, assist, rng, form = null) {
     const bandLength = intent.footwork === Footwork.Advance && ball.bounced
       ? Bands.length(ball.bounceZ + 1.6)
       : ball.length;
@@ -99,11 +100,12 @@ export class ShotResolver {
 
     const error = intent.swingTime + shot.swingDuration - idealTime;
     result.timingError = error;
-    result.timing = ShotResolver.grade(error, ShotResolver.timingWindowScale(skills.timing, assist));
+    result.timing = ShotResolver.grade(error, ShotResolver.timingWindowScale(skills.timing, assist) * (form?.windowMult ?? 1));
 
     const suit = ShotCatalog.suitability(shot, bandLength, ball.line, ball.spinner);
     const tech = (skills.technique + (ball.spinner ? skills.vsSpin : skills.vsPace)) / 200;
-    result.contact = rollContact(result.timing, shot, suit, tech, intent.power, ball, rng);
+    const falseMult = (form?.falseMult ?? 1) * (form?.lapse ? 2.6 : 1);
+    result.contact = rollContact(result.timing, shot, suit, tech, intent.power, ball, falseMult, rng);
 
     if (!result.madeContact) return result;
 
@@ -112,7 +114,7 @@ export class ShotResolver {
   }
 }
 
-function rollContact(timing, shot, suit, tech, power, ball, rng) {
+function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng) {
   if (timing === TimingGrade.Missed) return ContactQuality.Miss;
 
   // False-shot probability: timing sets the base, then technique, movement and shot risk scale it.
@@ -125,7 +127,7 @@ function rollContact(timing, shot, suit, tech, power, ball, rng) {
   const shotRisk = defensive
     ? 0.35
     : (1 + 2 * shot.risk * (1 - suit) + (1 - suit)) * (0.5 + 0.5 * clamp(power, 0, 1));
-  const pFalse = baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk;
+  const pFalse = Math.min(0.92, baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk * falseMult);
 
   if (rng.nextFloat() >= pFalse) return ContactQuality.Middle;
 
