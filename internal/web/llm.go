@@ -75,6 +75,7 @@ type llmRequest struct {
 		Data []byte `json:"data"` // base64 in JSON
 	} `json:"media"`
 	Search bool `json:"search"`
+	Stream bool `json:"stream"`
 }
 
 // llmAsk answers one prompt with JSON for apps that declare the llm
@@ -128,6 +129,10 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
 	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast, Media: media, Search: req.Search}
+	if req.Stream {
+		s.llmStream(ctx, w, a.Name, req, opt)
+		return
+	}
 	reply, err := s.builder.Ask(ctx, req.System, req.Prompt, opt)
 	if err != nil {
 		s.log.Printf("llm %s: %v", a.Name, err)
@@ -135,6 +140,30 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"text": reply.Text, "sources": reply.Sources, "model": s.builder.ModelFor(opt)})
+}
+
+// llmStream writes the reply as newline-delimited JSON while the model
+// writes it: {"text": piece} lines, then {"done": true, "sources", "model"},
+// or {"error"} if the call fails part way.
+func (s *Server) llmStream(ctx context.Context, w http.ResponseWriter, app string, req llmRequest, opt builder.Options) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	enc := json.NewEncoder(w)
+	send := func(v any) {
+		enc.Encode(v)
+		rc.Flush()
+	}
+	reply, err := s.builder.AskStream(ctx, req.System, req.Prompt, opt, func(t string) {
+		send(map[string]string{"text": t})
+	})
+	if err != nil {
+		s.log.Printf("llm %s: %v", app, err)
+		send(map[string]string{"error": "the model call failed: " + err.Error()})
+		return
+	}
+	send(map[string]any{"done": true, "sources": reply.Sources, "model": s.builder.ModelFor(opt)})
 }
 
 func llmMedia(req llmRequest) ([]builder.Image, string) {

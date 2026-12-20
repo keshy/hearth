@@ -127,6 +127,23 @@ func (b *Builder) Ask(ctx context.Context, system, prompt string, opt Options) (
 	return Reply{Text: text}, err
 }
 
+// AskStream is Ask that hands the reply's text to onText as it's written,
+// or all at once when the model client can't stream.
+func (b *Builder) AskStream(ctx context.Context, system, prompt string, opt Options, onText func(string)) (Reply, error) {
+	g, err := b.generator(ctx)
+	if err != nil {
+		return Reply{}, err
+	}
+	if st, ok := g.(Streamer); ok {
+		return st.AskStream(ctx, system, prompt, opt, onText)
+	}
+	r, err := b.Ask(ctx, system, prompt, opt)
+	if err == nil {
+		onText(r.Text)
+	}
+	return r, err
+}
+
 // ModelFor names the model a completion with these options uses.
 func (b *Builder) ModelFor(opt Options) string {
 	if opt.Fast && b.cfg.FastModel != "" {

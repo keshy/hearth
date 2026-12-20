@@ -114,17 +114,17 @@ function renderChat() {
     }
     chat.append(el("div", { class: `msg mouli${m.error ? " error" : ""}` },
       el("img", { src: "icon.svg", alt: "", class: "avatar" }),
-      el("div", { class: "bubble" }, paragraphs(m.text),
+      el("div", { class: `bubble${m.streaming ? " streaming" : ""}` }, paragraphs(m.text),
         m.picture && artwork(m.picture),
         m.sources?.length && el("p", { class: "sources" }, "🔎 I looked it up: ",
           m.sources.flatMap((x, j) => [j ? " · " : "", el("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", text: x.title })])),
-        !m.error && el("button", { type: "button", class: "replay", title: "Read it again", "aria-label": "Read it again", onclick: () => { speaker.unlock(); speaker.speak(m.text); } }, "🔊"))));
+        !m.error && !m.streaming && el("button", { type: "button", class: "replay", title: "Read it again", "aria-label": "Read it again", onclick: () => { speaker.unlock(); speaker.speak(m.text); } }, "🔊"))));
     if (last && !state.thinking && m.suggestions?.length) {
       chat.append(el("div", { class: "chips follow" }, m.suggestions.map((q) => el("button", { type: "button", class: "chip", onclick: () => send({ text: q }) }, q))));
     }
   });
   if (state.listening) chat.append(el("div", { class: "msg kid live" }, el("div", { class: "bubble" }, "👂 I'm listening… tap the button when you're done.")));
-  if (state.thinking) {
+  if (state.thinking && !t.messages.at(-1)?.streaming) {
     chat.append(el("div", { class: "msg mouli" }, el("img", { src: "icon.svg", alt: "", class: "avatar" }),
       el("div", { class: "bubble thinking", "aria-label": "Thinking" }, el("i"), el("i"), el("i"))));
   }
@@ -195,7 +195,7 @@ function renderMic() {
 }
 
 const forHistory = (m) => ({ role: m.role, text: m.text, saw: m.saw, drew: m.picture?.state === "done" ? m.picture.prompt.slice(0, 300) : undefined });
-const forSaving = (messages) => messages.filter((m) => !m.error && !m.pending).map(({ local, ...m }) => m);
+const forSaving = (messages) => messages.filter((m) => !m.error && !m.pending && !m.streaming).map(({ local, ...m }) => m);
 
 function save(t) {
   return store.save({ id: t.id, messages: forSaving(t.messages) }, t.meta)
@@ -222,10 +222,18 @@ async function send({ text = "", audio = null } = {}, { spoken = false } = {}) {
   renderChat();
   renderMic();
   let reply;
+  const live = { role: "mouli", text: "", streaming: true };
+  let frame = 0;
+  const onPartial = ({ heard, reply: soFar }) => {
+    if (audio && heard) kid.text = [q, heard].filter(Boolean).join(" ");
+    if (soFar && !live.text) t.messages.push(live);
+    live.text = soFar;
+    if (!frame && state.thread === t) frame = requestAnimationFrame(() => { frame = 0; if (state.thread === t && state.thinking) renderChat(); });
+  };
   try {
     const shrunk = photo ? await photo.ready : null;
     const kept = shrunk ? upload(photo.key, shrunk.blob).then(() => true, (e) => { console.warn("photo not kept:", e.message); return false; }) : null;
-    const out = await ask(past, { text: q, audio, photo: shrunk && { mime: shrunk.mime, data: shrunk.data } }, { name: settings.name });
+    const out = await ask(past, { text: q, audio, photo: shrunk && { mime: shrunk.mime, data: shrunk.data } }, { name: settings.name }, onPartial);
     if (audio) {
       kid.text = [q, out.heard].filter(Boolean).join(" ") || "🎤 (I couldn't hear that)";
       kid.voice = true;
@@ -248,6 +256,9 @@ async function send({ text = "", audio = null } = {}, { spoken = false } = {}) {
     if (kid.pending) { kid.text = "🎤"; delete kid.pending; }
     reply = { role: "mouli", text: e.message.startsWith("I need") ? e.message : `Oops, I couldn't think of an answer just now. (${e.message})`, error: true, at: Date.now() };
   }
+  if (frame) cancelAnimationFrame(frame);
+  const at = t.messages.indexOf(live);
+  if (at >= 0) t.messages.splice(at, 1);
   t.messages.push(reply);
   state.thinking = false;
   if (state.thread === t) { renderChat(); renderMic(); }

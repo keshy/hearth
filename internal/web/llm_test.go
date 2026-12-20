@@ -41,6 +41,13 @@ func (f *fakeModel) Ask(ctx context.Context, system, prompt string, opt builder.
 	}
 	return r, nil
 }
+func (f *fakeModel) AskStream(ctx context.Context, system, prompt string, opt builder.Options, onText func(string)) (builder.Reply, error) {
+	r, err := f.Ask(ctx, system, prompt, opt)
+	for _, piece := range []string{r.Text[:4], r.Text[4:]} {
+		onText(piece)
+	}
+	return r, err
+}
 func (f *fakeModel) Speak(_ context.Context, text, voice, style string) ([]byte, error) {
 	f.said = append(f.said, voice+"|"+style+"|"+text)
 	return []byte("RIFFfake"), nil
@@ -172,6 +179,35 @@ func TestSpeech(t *testing.T) {
 		if w := say(s, "tutor", body); w.Code != want {
 			t.Fatalf("%.40s: got %d, want %d", body, w.Code, want)
 		}
+	}
+}
+
+func TestLLMStream(t *testing.T) {
+	s, _ := llmServer(t)
+	w := ask(s, "tutor", `{"system":"s","prompt":"hi","search":true,"stream":true}`, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/x-ndjson" {
+		t.Fatalf("stream: %d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+	var text string
+	var last struct {
+		Text    string
+		Done    bool
+		Sources []builder.Source
+	}
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	for _, l := range lines {
+		last = struct {
+			Text    string
+			Done    bool
+			Sources []builder.Source
+		}{}
+		if err := json.Unmarshal([]byte(l), &last); err != nil {
+			t.Fatalf("line %q: %v", l, err)
+		}
+		text += last.Text
+	}
+	if len(lines) != 3 || text != `{"ok":true}` || !last.Done || len(last.Sources) != 1 {
+		t.Fatalf("stream body %s", w.Body)
 	}
 }
 

@@ -67,7 +67,8 @@ export function prompt(history, turn, { name = "Adi" } = {}) {
 }
 
 // turn: {text, audio: {mime, data}, photo: {mime, data}} with base64 data.
-export async function ask(history, turn, who = {}) {
+// onPartial({heard, reply}) is called as the answer is written.
+export async function ask(history, turn, who = {}, onPartial = () => {}) {
   const media = [turn.photo, turn.audio].filter(Boolean);
   const res = await fetch("/_api/llm", {
     method: "POST",
@@ -75,13 +76,75 @@ export async function ask(history, turn, who = {}) {
     body: JSON.stringify({
       system: system(who),
       prompt: prompt(history, { text: turn.text, audio: !!turn.audio, photo: !!turn.photo }, who),
-      media, search: true, fast: true, temperature: 0.8, maxTokens: 3072,
+      media, search: true, fast: true, temperature: 0.8, maxTokens: 3072, stream: true,
     }),
   });
-  const body = await res.json().catch(() => ({}));
   if (res.status === 429) throw new Error("I need a little rest! Let's talk again in a few minutes.");
-  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-  return { ...parse(body.text), sources: sources(body.sources) };
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `HTTP ${res.status}`);
+  }
+  // A host without streaming answers with one JSON object.
+  if (!/ndjson/.test(res.headers.get("Content-Type") || "")) {
+    const body = await res.json().catch(() => ({}));
+    return { ...parse(body.text), sources: sources(body.sources) };
+  }
+  let text = "", end = null;
+  for await (const line of lines(res.body)) {
+    let msg;
+    try { msg = JSON.parse(line); } catch { continue; }
+    if (msg.error) throw new Error(msg.error);
+    if (msg.done) { end = msg; continue; }
+    if (typeof msg.text === "string") {
+      text += msg.text;
+      onPartial({ heard: partial(text, "heard"), reply: partial(text, "reply") });
+    }
+  }
+  if (!end) throw new Error("the answer was cut off");
+  return { ...parse(text), sources: sources(end.sources) };
+}
+
+async function* lines(stream) {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) yield line;
+    }
+  }
+  if (buf.trim()) yield buf.trim();
+}
+
+// partial reads a string field out of JSON that is still being written:
+// as much of its value as has arrived so far.
+export function partial(raw, key) {
+  const m = new RegExp(`"${key}"\\s*:\\s*"`).exec(raw);
+  if (!m) return "";
+  const ESC = { n: "\n", t: " ", r: "", b: "", f: "" };
+  let out = "";
+  for (let i = m.index + m[0].length; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === '"') break;
+    if (c !== "\\") { out += c; continue; }
+    const n = raw[i + 1];
+    if (n === undefined) break;
+    if (n === "u") {
+      const hex = raw.slice(i + 2, i + 6);
+      if (hex.length < 4) break;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 5;
+    } else {
+      out += ESC[n] ?? n;
+      i++;
+    }
+  }
+  return out;
 }
 
 const ASPECTS = ["1:1", "3:4", "4:3", "16:9", "9:16"];

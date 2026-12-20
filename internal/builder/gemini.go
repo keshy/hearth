@@ -51,6 +51,11 @@ type Asker interface {
 	Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error)
 }
 
+// Streamer is an Asker that hands over the reply's text as it's written.
+type Streamer interface {
+	AskStream(ctx context.Context, system, prompt string, opt Options, onText func(string)) (Reply, error)
+}
+
 // Speaker reads text aloud and returns WAV audio.
 type Speaker interface {
 	Speak(ctx context.Context, text, voice, style string) ([]byte, error)
@@ -148,6 +153,57 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 const maxSources = 6
 
 func (g *gemini) Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error) {
+	model, contents, conf := g.request(system, prompt, opt)
+	resp, err := g.client.Models.GenerateContent(ctx, model, contents, conf)
+	if err != nil && conf.ThinkingConfig != nil && badRequest(err) {
+		// Not every model takes a thinking level; ask again without one.
+		conf.ThinkingConfig = nil
+		resp, err = g.client.Models.GenerateContent(ctx, model, contents, conf)
+	}
+	if err != nil {
+		return Reply{}, err
+	}
+	text := resp.Text()
+	if text == "" {
+		return Reply{}, errors.New("the model returned an empty response")
+	}
+	return Reply{Text: text, Sources: addSources(nil, resp)}, nil
+}
+
+// AskStream is Ask that hands each piece of the reply's text to onText as
+// the model writes it.
+func (g *gemini) AskStream(ctx context.Context, system, prompt string, opt Options, onText func(string)) (Reply, error) {
+	model, contents, conf := g.request(system, prompt, opt)
+	r, started, err := g.stream(ctx, model, contents, conf, onText)
+	if err != nil && !started && conf.ThinkingConfig != nil && badRequest(err) {
+		conf.ThinkingConfig = nil
+		r, _, err = g.stream(ctx, model, contents, conf, onText)
+	}
+	return r, err
+}
+
+func (g *gemini) stream(ctx context.Context, model string, contents []*genai.Content, conf *genai.GenerateContentConfig, onText func(string)) (Reply, bool, error) {
+	var text strings.Builder
+	var srcs []Source
+	for resp, err := range g.client.Models.GenerateContentStream(ctx, model, contents, conf) {
+		if err != nil {
+			return Reply{}, text.Len() > 0, err
+		}
+		if t := resp.Text(); t != "" {
+			text.WriteString(t)
+			if onText != nil {
+				onText(t)
+			}
+		}
+		srcs = addSources(srcs, resp)
+	}
+	if text.Len() == 0 {
+		return Reply{}, false, errors.New("the model returned an empty response")
+	}
+	return Reply{Text: text.String(), Sources: srcs}, true, nil
+}
+
+func (g *gemini) request(system, prompt string, opt Options) (string, []*genai.Content, *genai.GenerateContentConfig) {
 	if opt.MaxTokens <= 0 {
 		opt.MaxTokens = 8192
 	}
@@ -176,35 +232,25 @@ func (g *gemini) Ask(ctx context.Context, system, prompt string, opt Options) (R
 		parts = append(parts, genai.NewPartFromBytes(m.Data, m.MIME))
 	}
 	parts = append(parts, genai.NewPartFromText(prompt))
-	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
-	resp, err := g.client.Models.GenerateContent(ctx, model, contents, conf)
-	if err != nil && conf.ThinkingConfig != nil && badRequest(err) {
-		// Not every model takes a thinking level; ask again without one.
-		conf.ThinkingConfig = nil
-		resp, err = g.client.Models.GenerateContent(ctx, model, contents, conf)
-	}
-	if err != nil {
-		return Reply{}, err
-	}
-	text := resp.Text()
-	if text == "" {
-		return Reply{}, errors.New("the model returned an empty response")
-	}
-	return Reply{Text: text, Sources: sources(resp)}, nil
+	return model, []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}, conf
 }
 
-func sources(resp *genai.GenerateContentResponse) []Source {
-	var out []Source
-	seen := map[string]bool{}
+// addSources appends the web pages a response's search drew on to out.
+func addSources(out []Source, resp *genai.GenerateContentResponse) []Source {
 	for _, c := range resp.Candidates {
 		if c.GroundingMetadata == nil {
 			continue
 		}
+	next:
 		for _, ch := range c.GroundingMetadata.GroundingChunks {
-			if ch.Web == nil || ch.Web.URI == "" || seen[ch.Web.URI] || len(out) == maxSources {
+			if ch.Web == nil || ch.Web.URI == "" || len(out) == maxSources {
 				continue
 			}
-			seen[ch.Web.URI] = true
+			for _, s := range out {
+				if s.URL == ch.Web.URI {
+					continue next
+				}
+			}
 			out = append(out, Source{Title: ch.Web.Title, URL: ch.Web.URI})
 		}
 	}

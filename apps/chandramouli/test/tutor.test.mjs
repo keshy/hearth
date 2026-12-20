@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { chunks, parse, prompt, sources, system } from "../site/js/tutor.js";
+import { ask, chunks, parse, partial, prompt, sources, system } from "../site/js/tutor.js";
 import { cleanIndex, upsertIndex } from "../site/js/threads.js";
 import { speakable, toBase64, wav } from "../site/js/voice.js";
 
@@ -82,4 +82,35 @@ test("recordings become 16 kHz mono WAV", () => {
   assert.equal(v.getInt16(44, true), 16383);
   assert.equal(v.getInt16(w.length - 2, true), -16384);
   assert.equal(toBase64(new TextEncoder().encode("RIFF")), "UklGRg==");
+});
+
+test("half-written replies are read as they stream", () => {
+  const raw = '{"heard": "why is the sky", "saw": "", "reply": "Great question! Sunlight is a \\"mix\\" of colours\\nand the air sca';
+  assert.equal(partial(raw, "heard"), "why is the sky");
+  assert.equal(partial(raw, "reply"), 'Great question! Sunlight is a "mix" of colours\nand the air sca');
+  assert.equal(partial('{"reply": "Hi \\u00e9', "reply"), "Hi \u00e9");
+  assert.equal(partial('{"reply": "Hi \\u00', "reply"), "Hi ");
+  assert.equal(partial('{"heard": "x"', "reply"), "");
+});
+
+test("ask streams the reply and finishes with sources", async () => {
+  const answer = JSON.stringify({ heard: "", saw: "", reply: "The sky is blue because of the air.", title: "Blue sky", emoji: "🌤", suggestions: ["Why?"], picture: null });
+  const pieces = [answer.slice(0, 30), answer.slice(30, 55), answer.slice(55)];
+  const body = pieces.map((t) => JSON.stringify({ text: t })).join("\n") + "\n" +
+    JSON.stringify({ done: true, sources: [{ title: "nasa.gov", url: "https://nasa.gov/sky" }] }) + "\n";
+  const seen = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(JSON.parse(init.body).stream, true);
+    return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
+  };
+  try {
+    const out = await ask([], { text: "why is the sky blue?" }, { name: "Adi" }, (p) => seen.push(p.reply));
+    assert.equal(out.reply, "The sky is blue because of the air.");
+    assert.equal(out.title, "Blue sky");
+    assert.deepEqual(out.sources, [{ title: "nasa.gov", url: "https://nasa.gov/sky" }]);
+    assert.ok(seen.length === 3 && seen[1].length > 0 && seen[1].length < out.reply.length);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
