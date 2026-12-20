@@ -222,6 +222,9 @@ func TestEveryAppGetsAWebAppManifest(t *testing.T) {
 		t.Errorf("the admin page isn't an installable app: %d", w.Code)
 	}
 
+	if js := do(s, "GET", "/_hearth/hearth.js", "notes", "", nil).Body.String(); !strings.Contains(js, `var PORTAL = "https://apps.home/"`) {
+		t.Errorf("hearth.js must point All apps at the portal: %.200s", js[strings.Index(js, "var PORTAL"):])
+	}
 	if js := do(s, "GET", "/_hearth/hearth.js", "notes", "", nil).Body.String(); !strings.Contains(js, "/_hearth/manifest.webmanifest") {
 		t.Error("hearth.js must link the manifest")
 	}

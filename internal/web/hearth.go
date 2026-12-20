@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,7 @@ func (s *Server) hearthScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b = bytes.Replace(b, []byte(`"__PREF__"`), []byte(`"`+themePref(r)+`"`), 1)
+	b = bytes.Replace(b, []byte(`"__PORTAL__"`), []byte(strconv.Quote(s.cfg.PortalURL()+"/")), 1)
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Vary", "Cookie")

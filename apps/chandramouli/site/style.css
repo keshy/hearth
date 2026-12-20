@@ -108,11 +108,11 @@ button { font-family: var(--fun); cursor: pointer; }
 .composer textarea:focus { outline: none; border-color: var(--moon); }
 .send { flex: none; width: 54px; height: 54px; border-radius: 50%; border: 0; background: var(--moon); color: #fff; font-size: 1.3rem; }
 .send:disabled { opacity: 0.4; cursor: wait; }
-.mic { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 76px; height: 76px; margin-top: -22px; border-radius: 50%; border: 0;
+.mic { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 50%; border: 0;
   background: linear-gradient(135deg, var(--sun), #ff9f43); color: #3a2c00; box-shadow: var(--shadow-2); font-weight: 600; transition: transform 0.15s; }
 .mic:hover { transform: scale(1.04); }
 .mic[hidden] { display: none; }
-.mic-icon { font-size: 1.8rem; line-height: 1; }
+.mic-icon { font-size: 1.6rem; line-height: 1; }
 .mic-label { font-size: 0.8rem; }
 .mic.listening { background: var(--live); color: #fff; box-shadow: 0 0 0 calc(4px + var(--level, 0) * 22px) color-mix(in srgb, var(--live) 35%, transparent); transition: box-shadow 0.1s; }
 .mic.speaking { background: linear-gradient(135deg, var(--moon), var(--moon-2)); color: #fff; }
@@ -149,5 +149,6 @@ button { font-family: var(--fun); cursor: pointer; }
 }
 @media (max-width: 480px) {
   .brand span { display: none; }
-  .mic { width: 66px; height: 66px; }
+  .mic { width: 56px; height: 56px; }
+  .mic-label { font-size: 0.72rem; }
 }

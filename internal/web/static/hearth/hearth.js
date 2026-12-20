@@ -110,6 +110,27 @@
   else wire();
   document.addEventListener("visibilitychange", resync);
 
+  // "All apps" links go back to the portal. An installed app opens in its own
+  // window with no portal behind it, so there the links are hidden.
+  var PORTAL = "__PORTAL__"; // filled in by the server
+  function portalLinks() {
+    var installed = (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: fullscreen)").matches)) || navigator.standalone === true;
+    var links = document.querySelectorAll("a");
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i];
+      if (!(a.id === "portal-link" || a.hasAttribute("data-hearth-portal") || /^\W*All apps$/.test((a.textContent || "").trim()))) continue;
+      if (installed) {
+        a.hidden = true;
+        a.style.display = "none";
+      } else {
+        a.href = PORTAL;
+      }
+    }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", portalLinks);
+  else portalLinks();
+
   // Error reports: uncaught errors, rejected promises and files that fail to load.
   var sent = 0, seen = {};
   function report(kind, message, source, line, col, stack) {
