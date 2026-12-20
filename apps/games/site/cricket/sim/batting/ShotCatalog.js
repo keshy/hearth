@@ -178,6 +178,7 @@ export class ShotCatalog {
     for (const s of ALL) {
       if (s.type === T.ForwardDefence || s.type === T.BackDefence) continue;
       if (s.type === T.SwitchHit || (s.type === T.Ramp && !intent.lofted)) continue;
+      if (s.spinOnly && !spinner) continue;
 
       const angleScore = s.coversAngle(intent.directionDeg)
         ? 1

@@ -482,6 +482,7 @@ export class MatchController {
     this.batting.preset = this.settings.controls;
     this.sledgeQueued = false;
     this.batting.resetBall();
+    this._unaimedSwing = null;
     this.bowling.resetBall();
     this._stadium.strikerStumps.reset();
     this._stadium.bowlerStumps.reset();
@@ -888,7 +889,8 @@ export class MatchController {
     if (intent != null && intent.command !== ShotCommand.Leave) {
       const shot = this._report.shot;
       const ms = Mathf.roundToInt(shot.timingError * 1000);
-      this.timingFeedback = shot.timing === TimingGrade.Missed ? "Missed" : `${MatchController.timingName(shot.timing)} (${ms >= 0 ? "+" : ""}${ms} ms) · ${shot.shot.name}`;
+      const edge = MatchController.edgeName(shot.contact);
+      this.timingFeedback = shot.timing === TimingGrade.Missed ? "Missed" : `${MatchController.timingName(shot.timing)} (${ms >= 0 ? "+" : ""}${ms} ms) · ${shot.shot.name}${edge ? ` · ${edge}` : ""}`;
     } else if (intent != null) this.timingFeedback = "Left alone";
     if (this.cfg.practice === PracticeMode.Batting || this.cfg.practice === PracticeMode.Bowling) {
       this.practiceBalls++;
@@ -897,7 +899,19 @@ export class MatchController {
     }
   }
 
-  static timingName(g) {
+  /** A mis-hit sends the ball away from the aim; say so, or it reads as the controls ignoring you. */
+  static edgeName(c) {
+    switch (c) {
+      case ContactQuality.InsideEdge: return "inside edge";
+      case ContactQuality.OutsideEdge: return "outside edge";
+      case ContactQuality.TopEdge: return "top edge";
+      case ContactQuality.BottomEdge: return "bottom edge";
+      case ContactQuality.Miss: return "beaten";
+      default: return "";
+    }
+  }
+
+    static timingName(g) {
     switch (g) {
       case TimingGrade.Perfect: return "Perfect";
       case TimingGrade.Good: return "Good";
@@ -1001,10 +1015,22 @@ export class MatchController {
     this._bt += dt;
 
     if (this._report == null && this.userBattingNow) {
-      const auto = this._autoShotAngle();
-      const intent = this.batting.poll(this._bt, this.settings.inputLatency, rpos(this._rigOf(this._ballStriker.id)), this._strikerHand, auto);
-      if (intent != null) this._resolve(intent);
-      else if (this._bt > this._incoming.timeAtCrease + 0.12) this._resolve(ShotIntent.leave());
+      const held = this._unaimedSwing;
+      if (held != null) {
+        // A swing with no direction yet waits a moment: "left and Space together" rarely lands in one frame.
+        const deg = this.batting.keyAngle(this._strikerHand);
+        if (deg != null) held.intent.directionDeg = deg;
+        if (deg != null || Time.unscaledTime - held.at >= MatchController.AimGrace || this._bt >= held.intent.swingTime + 0.12) {
+          this._unaimedSwing = null;
+          this._resolve(held.intent);
+        }
+      } else {
+        const auto = this._autoShotAngle();
+        const intent = this.batting.poll(this._bt, this.settings.inputLatency, rpos(this._rigOf(this._ballStriker.id)), this._strikerHand, auto);
+        if (intent != null && this.batting.lastSwingUnaimed && intent.command === ShotCommand.Play) this._unaimedSwing = { intent, at: Time.unscaledTime };
+        else if (intent != null) this._resolve(intent);
+        else if (this._bt > this._incoming.timeAtCrease + 0.12) this._resolve(ShotIntent.leave());
+      }
     }
 
     this._updateBall(prev);
@@ -1013,6 +1039,9 @@ export class MatchController {
 
     if (this._report != null && this._bt >= this._endBt) this._enterOutcome();
   }
+
+  /** Seconds a swing with no direction waits for an arrow pressed a beat after the shot key. */
+  static AimGrace = 0.1;
 
   /** When the player gives no direction, play the natural shot for the line and length. */
   _autoShotAngle() {

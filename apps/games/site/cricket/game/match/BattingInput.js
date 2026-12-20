@@ -37,6 +37,8 @@ export class BattingInput {
     /** Batter-frame aim (0 straight, +off side, -leg side). Null until the player aims; then the shot goes there. */
     this.aimDeg = null;
     this._aimHeld = false;
+    /** The last classic-keys swing had no direction yet (no aim, no arrow down), so it's playing the auto angle. */
+    this.lastSwingUnaimed = false;
     /** 0 soft, 1 normal, 2 power; kept from ball to ball. */
     this.powerLevel = 1;
     this._touchStart = { x: 0, y: 0 };
@@ -60,9 +62,17 @@ export class BattingInput {
     this._touching = false;
   }
 
+  /** Batter-frame angle of the direction keys down this frame, or null. */
+  keyAngle(hand) {
+    if (this.preset !== ControlPreset.Classic) return null;
+    const held = BattingInput.heldDirection(BattingInput.camForward(), BattingInput.camRight());
+    return V.sqrMagnitude(held) >= 1e-4 ? BattingInput.batterAngle(held, hand) : null;
+  }
+
   /** Returns an intent once the player commits to a shot this frame, else null. */
   poll(ballTime, latency, strikerPos, hand, autoAngle) {
     const t = ballTime - latency;
+    this.lastSwingUnaimed = false;
     switch (this.preset) {
       case ControlPreset.Mouse: return this._pollMouse(t, strikerPos, hand, autoAngle);
       case ControlPreset.Touch: return this._pollTouch(t, hand);
@@ -108,14 +118,13 @@ export class BattingInput {
     this._aimHeld = true;
   }
 
-  /** World ground direction from the held arrow/WASD keys: up = past the bowler, down = behind, left/right = screen sides. */
+  /**
+   * World ground direction from the arrow/WASD keys: up = past the bowler, down = behind, left/right = screen
+   * sides. A key tapped and released between two frames still counts for the frame it went down in.
+   */
   static heldDirection(camFwd, camRight, keys = null) {
-    const k = keys ?? {
-      up: Input.getKey("ArrowUp") || Input.getKey("KeyW"),
-      down: Input.getKey("ArrowDown") || Input.getKey("KeyS"),
-      left: Input.getKey("ArrowLeft") || Input.getKey("KeyA"),
-      right: Input.getKey("ArrowRight") || Input.getKey("KeyD"),
-    };
+    const on = (a, b) => Input.getKey(a) || Input.getKey(b) || Input.getKeyDown(a) || Input.getKeyDown(b);
+    const k = keys ?? { up: on("ArrowUp", "KeyW"), down: on("ArrowDown", "KeyS"), left: on("ArrowLeft", "KeyA"), right: on("ArrowRight", "KeyD") };
     return BattingInput.screenToGround((k.right ? 1 : 0) - (k.left ? 1 : 0), (k.up ? 1 : 0) - (k.down ? 1 : 0), camFwd, camRight);
   }
 
@@ -157,9 +166,10 @@ export class BattingInput {
     if (!ground && !loft && !defend) return null;
     if (defend) return ShotIntent.defend(t, BattingInput.keyFoot());
 
-    // Keys held as the swing starts say where it goes, even if the aim arrow hasn't caught up.
-    const held = BattingInput.heldDirection(BattingInput.camForward(), BattingInput.camRight());
-    const angle = V.sqrMagnitude(held) >= 1e-4 ? BattingInput.batterAngle(held, hand) : this.aimDeg ?? autoAngle;
+    // Keys down as the swing starts say where it goes, even if the aim arrow hasn't caught up.
+    const keyed = this.keyAngle(hand);
+    this.lastSwingUnaimed = keyed == null && this.aimDeg == null;
+    const angle = keyed ?? this.aimDeg ?? autoAngle;
     return new ShotIntent({
       command: ShotCommand.Play,
       directionDeg: angle,
