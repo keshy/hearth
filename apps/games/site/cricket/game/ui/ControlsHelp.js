@@ -20,7 +20,7 @@ export const ControlsHelp = {
         ];
       case ControlPreset.Touch:
         return [
-          ["Swipe", "In the direction of the shot; longer = harder"],
+          ["Flick", "Toward the gap; a faster flick hits harder"],
           ["Tap", "Block (defend)"],
           ["LOFT", "Toggle: next shot goes in the air"],
           ["FRONT / BACK", "Toggle footwork"],
@@ -57,6 +57,7 @@ export const ControlsHelp = {
     ["Tab (hold)", "Scorecard"],
     ["Space / click", "Skip the replay after a ball"],
     ["H", "Show / hide this card"],
+    ["G / Sledge", "A word with the opposition, once an over"],
   ],
 
   battingTip:

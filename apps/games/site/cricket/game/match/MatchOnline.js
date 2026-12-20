@@ -18,15 +18,15 @@ const r2 = (v) => Math.round(v * 100) / 100;
 
 export const Wire = {
   bowl: {
-    encode: (b) => [b.delivery, b.side, b.crease, r4(b.targetX), r4(b.targetZ), r4(b.effort), r4(b.variation), r4(b.releaseError)],
+    encode: (b) => [b.delivery, b.side, b.crease, r4(b.targetX), r4(b.targetZ), r4(b.effort), r4(b.variation), r4(b.releaseError), b.sledge ? 1 : 0],
     decode: (a) => new BowlingIntent({
-      delivery: a[0], side: a[1], crease: a[2], targetX: a[3], targetZ: a[4], effort: a[5], variation: a[6], releaseError: a[7],
+      delivery: a[0], side: a[1], crease: a[2], targetX: a[3], targetZ: a[4], effort: a[5], variation: a[6], releaseError: a[7], sledge: a[8] === 1,
     }),
   },
   shot: {
-    encode: (s) => [s.command, r2(s.directionDeg), s.lofted ? 1 : 0, s.footwork, r4(s.power), s.swingTime == null ? null : r4(s.swingTime), s.explicit ?? null],
+    encode: (s) => [s.command, r2(s.directionDeg), s.lofted ? 1 : 0, s.footwork, r4(s.power), s.swingTime == null ? null : r4(s.swingTime), s.explicit ?? null, s.sledge ? 1 : 0],
     decode: (a) => new ShotIntent({
-      command: a[0], directionDeg: a[1], lofted: a[2] === 1, footwork: a[3], power: a[4], swingTime: a[5], explicit: a[6],
+      command: a[0], directionDeg: a[1], lofted: a[2] === 1, footwork: a[3], power: a[4], swingTime: a[5], explicit: a[6], sledge: a[7] === 1,
     }),
   },
   field: {

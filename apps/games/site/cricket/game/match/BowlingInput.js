@@ -59,6 +59,7 @@ export class BowlingInput {
   resetBall() {
     this.runUpStarted = false;
     this.releaseMeterHit = null;
+    this.sledge = false;
   }
 
   /** Handles marker/selection input while waiting to bowl. Returns true when the run-up should start. */
@@ -136,6 +137,7 @@ export class BowlingInput {
       effort: this.effort,
       variation: this.variation,
       releaseError: this.releaseError(runUpSeconds),
+      sledge: !!this.sledge,
     });
   }
 }

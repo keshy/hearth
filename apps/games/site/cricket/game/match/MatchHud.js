@@ -240,14 +240,15 @@ export class MatchHud {
     H.move = slider(H.bowlBar, "Swing", 0, 1, 0.01, () => this.bowling.variation, (v) => { this.bowling.variation = v; }, (v) => `${Math.round(v * 100)}%`);
     html(H.pace.name, "Pace <kbd>−</kbd><kbd>+</kbd>");
     H.sideBtn = btn(H.bowlBar, "Over", () => this.bowling.toggleSide(), "mh-side");
-    btn(H.bowlBar, "Options<small>M</small>", () => { this.bowlingOptionsOpen = true; }, "mh-opt");
-    btn(H.bowlBar, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl");
+    H.sledgeBowl = btn(H.bowlBar, "", () => this.sledge(), "mh-opt mh-sledge");
+    btn(H.bowlBar, "Options<small class='mh-key'>M</small>", () => { this.bowlingOptionsOpen = true; }, "mh-opt");
+    btn(H.bowlBar, "BOWL<small class='mh-key'>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl");
 
     // Full bowling options.
     H.opts = h("div", "mh-panel mh-opts", root);
     const optsHead = h("div", "mh-opts-head", H.opts);
     H.optsTitle = h("div", "mh-h2", optsHead);
-    btn(optsHead, "Hide<small>M</small>", () => { this.bowlingOptionsOpen = false; }, "mh-opt");
+    btn(optsHead, "Hide<small class='mh-key'>M</small>", () => { this.bowlingOptionsOpen = false; }, "mh-opt");
     H.optsDeliveries = h("div", "mh-opts-deliveries", H.opts);
     const optsBody = h("div", "mh-opts-body", H.opts);
     const sliders = h("div", "mh-opts-sliders", optsBody);
@@ -259,7 +260,7 @@ export class MatchHud {
     const optInfo = h("div", "mh-opts-info", optsBody);
     H.optLength = h("div", "mh-small", optInfo);
     h("div", "mh-small mh-dim", optInfo, "Drag the yellow marker (or WASD) to set line and length. 1–9 picks a delivery, O switches sides.");
-    btn(optsBody, "BOWL<small>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl-big");
+    btn(optsBody, "BOWL<small class='mh-key'>Space</small>", () => this.startRunUp(), "mh-primary mh-bowl-big");
 
     // Release meter.
     H.release = h("div", "mh-release", root);
@@ -282,8 +283,10 @@ export class MatchHud {
     H.backBtn = btn(H.touch, "BACK", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Back ? Footwork.Auto : Footwork.Back; }, "mh-big");
     H.power = h("div", "mh-power", root);
     h("div", "mh-power-label", H.power, "Power");
-    H.powerBtns = BattingInput.PowerNames.map((name, i) => btn(H.power, `${name}<small>${i + 1}</small>`, () => { this.batting.powerLevel = i; }, "mh-power-btn"));
+    H.powerBtns = BattingInput.PowerNames.map((name, i) => btn(H.power, `${name}<small class='mh-key'>${i + 1}</small>`, () => { this.batting.powerLevel = i; }, "mh-power-btn"));
     H.timing = h("div", "mh-timing", root);
+    H.sledgeWrap = h("div", "mh-sledgewrap", root);
+    H.sledgeBat = btn(H.sledgeWrap, "", () => this.sledge(), "mh-sledge");
 
     // Field editor.
     H.fieldLabels = h("div", "mh-fieldlabels", root);
@@ -362,7 +365,7 @@ export class MatchHud {
     if (!inToss && sc) this._drawScoreBug();
     if (show(H.top, !inToss)) this._drawTopButtons();
     this._drawBanner(!inToss);
-    this._drawCaption(!inToss);
+    this._drawCaption(!inToss && !this.awaitingUserBowler && !(this.awaitingUserDelivery && this.bowlingOptionsOpen) && !this.fieldEditing);
 
     const editing = !inToss && this.fieldEditing;
     show(H.fieldLabels, editing);
@@ -374,18 +377,18 @@ export class MatchHud {
     const picker = live && this.awaitingUserBowler;
     const bowlPanel = live && !picker && this.awaitingUserDelivery;
     if (show(H.picker, picker)) this._drawBowlerPicker();
-    H.caption.classList.toggle("mh-above-bowl", show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen));
+    show(H.bowlWrap, bowlPanel && !this.bowlingOptionsOpen);
     show(H.opts, bowlPanel && this.bowlingOptionsOpen);
     if (bowlPanel) this._drawBowlingPanel();
-    const metering = show(H.release, live && this.showReleaseMeter);
-    H.caption.classList.toggle("mh-above-meter", metering);
-    if (metering) this._drawReleaseMeter();
+    if (show(H.release, live && this.showReleaseMeter)) this._drawReleaseMeter();
 
     const battingHelp = live && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
     show(H.aim, battingHelp);
     show(H.touch, battingHelp && this.settings.controls === ControlPreset.Touch);
     show(H.power, battingHelp && this.settings.controls !== ControlPreset.Touch);
     if (battingHelp) this._drawBattingHelp();
+    if (show(H.sledgeWrap, battingHelp && this.settings.sledging)) this._drawSledge(H.sledgeBat, false);
+    if (bowlPanel && !this.bowlingOptionsOpen && show(H.sledgeBowl, this.settings.sledging)) this._drawSledge(H.sledgeBowl, true);
     let card = null;
     if (this.settings.controlsCard) {
       if (battingHelp) card = { title: "Batting · H hides", rows: rowsOf(ControlsHelp.batting(this.settings.controls)), tip: ControlsHelp.battingTip };
@@ -401,6 +404,19 @@ export class MatchHud {
     const cardOn = live && (this._showCard || Input.getKey("Tab")) && S.match.inningsList.length > 0;
     if (show(H.sc, cardOn)) this._drawScorecard();
     if (show(H.pause, live && this.paused)) this._drawPause();
+    this._stackAboveControls();
+  }
+
+  /** Lifts the caption and timing read-out clear of whichever bottom controls are showing, whatever their size. */
+  _stackAboveControls() {
+    const H = this._hud;
+    const vh = window.innerHeight;
+    let clear = 0;
+    for (const e of [H.bowlWrap, H.release, H.touch, H.power, H.sledgeWrap]) if (!e.hidden) clear = Math.max(clear, vh - e.getBoundingClientRect().top);
+    const base = clear > 0 ? clear + 10 : null;
+    const set = (e, px) => { const v = px == null ? "" : `${Math.round(px)}px`; if (e.style.bottom !== v) e.style.bottom = v; };
+    set(H.caption, base);
+    set(H.timing, base == null ? null : base + (H.caption.hidden ? 0 : H.caption.offsetHeight + 8));
   }
 
   // ---- Toss ---------------------------------------------------------------------------------
@@ -445,7 +461,11 @@ export class MatchHud {
     const bowlerId = S.innings.currentBowlerId;
     const tired = S.bowlerFatigue(bowlerId);
     const spell = tired > 0.05 ? `<span class="mh-weak mh-dimtxt">${esc(S.bowler?.shortName ?? "Bowler")} tiring · ${S.spellOvers(bowlerId)}-over spell</span>` : "";
-    html(H.form, `<div class="mh-form-row"><span class="mh-form-label">Focus</span><span class="mh-focus"><i style="width:${Math.round(focus * 100)}%;background:hsl(${hue} 75% 50%)"></i></span>${tags}</div>${weak}${spell}`);
+    const riled = S.bowlerRiled(bowlerId);
+    const bname = esc(S.bowler?.shortName ?? "Bowler");
+    const mood = riled == null ? "" : riled.needle > 0.1 ? `<span class="mh-weak">${bname} rattled by the chat</span>`
+      : riled.fire > 0.1 ? `<span class="mh-weak-own">${bname} fired up</span>` : "";
+    html(H.form, `<div class="mh-form-row"><span class="mh-form-label">Focus</span><span class="mh-focus"><i style="width:${Math.round(focus * 100)}%;background:hsl(${hue} 75% 50%)"></i></span>${tags}</div>${weak}${spell}${mood}`);
   }
 
   _drawScoreBug() {
@@ -507,8 +527,27 @@ export class MatchHud {
     H.banner.style.setProperty("--banner-color", this.bannerColor.toCss());
   }
 
+  /** The Sledge button: ready, said this ball, or spent for the over, plus any umpire's warning. */
+  _drawSledge(b, bowling) {
+    const S = this.s;
+    const warned = S.sledgeWarned(bowling);
+    const state = this.sledgeQueued ? "Said it" : this.canSledge ? "Sledge" : "Next over";
+    const sub = this.sledgeQueued ? "" : warned ? "Warned" : "G";
+    html(b, `${state}${sub ? `<small class='${sub === "G" ? "mh-key" : "mh-warn"}'>${sub}</small>` : ""}`);
+    b.disabled = !this.canSledge && !this.sledgeQueued;
+    cls(b, "mh-sel", this.sledgeQueued);
+    b.title = bowling ? "Have a word with the batter: it may cost them focus, or fire them up" : "Have a word with the bowler: it may put them off their line, or fire them up";
+  }
+
   _drawCaption(allowed) {
     const H = this._hud;
+    const chirp = Time.time - this.sledgeLineAt;
+    if (allowed && chirp < 2.6 && this.sledgeLine && !(this.voice?.captionTime > this.sledgeLineAt)) {
+      show(H.caption, true);
+      txt(H.caption, this.sledgeTarget ? `To ${this.sledgeTarget} — ${this.sledgeLine}` : this.sledgeLine);
+      H.caption.style.opacity = Mathf.clamp01((2.6 - chirp) * 2).toFixed(3);
+      return;
+    }
     const v = this.voice;
     const caption = v?.caption;
     const age = v ? Time.time - (v.captionTime ?? 0) : 99;
@@ -583,7 +622,7 @@ export class MatchHud {
     const n = b.repertoire.length;
     const deliveryName = (d) => DeliveryProfiles.get(d)?.displayName ?? "";
     if (!this.bowlingOptionsOpen) {
-      html(H.bowlName, `<small>${b.deliveryIndex + 1}</small> ${esc(n ? deliveryName(b.repertoire[b.deliveryIndex]) : "")}`);
+      html(H.bowlName, `<small class='mh-key'>${b.deliveryIndex + 1}</small> ${esc(n ? deliveryName(b.repertoire[b.deliveryIndex]) : "")}`);
       H.pace.sync();
       html(H.move.name, `${movementLabel(DeliveryProfiles.get(b.delivery))} <kbd>[</kbd><kbd>]</kbd>`);
       H.move.sync();
@@ -599,7 +638,7 @@ export class MatchHud {
     if (H.optsDeliveries._k !== key) {
       H.optsDeliveries._k = key;
       H.optsDeliveries.textContent = "";
-      H.deliveryBtns = b.repertoire.map((d, i) => btn(H.optsDeliveries, `<small>${i + 1}</small> ${esc(deliveryName(d))}`, () => b.select(i), "mh-delivery"));
+      H.deliveryBtns = b.repertoire.map((d, i) => btn(H.optsDeliveries, `<small class='mh-key'>${i + 1}</small> ${esc(deliveryName(d))}`, () => b.select(i), "mh-delivery"));
     }
     H.deliveryBtns?.forEach((e, i) => cls(e, "mh-sel", i === b.deliveryIndex));
     H.effort.sync();
@@ -628,7 +667,7 @@ export class MatchHud {
     const field = !f ? ""
       : `   ·   Along the ground: ${f.ground ? `fielder at ${f.ground.region}` : "gap"}   ·   In the air: ${f.air ? `deep fielder at ${f.air.region}` : "clear to the rope"}`;
     const touch = this.settings.controls === ControlPreset.Touch;
-    txt(H.aim, `${aim}${field}   ·   ${touch ? "Longer swipe = more power" : "H: controls"}`);
+    txt(H.aim, `${aim}${field}   ·   ${touch ? "Flick toward the gap · faster = harder" : "H: controls"}`);
     if (!touch) {
       const level = this.batting.effectivePower;
       H.powerBtns.forEach((b, i) => cls(b, "mh-sel", i === level));
@@ -748,7 +787,7 @@ export class MatchHud {
     });
     table(["Batter", "", "R", "B", "4s", "6s", "SR"], bat, 2);
     const e = inn.extras;
-    h("div", "mh-small mh-extras", H.sc, `Extras ${e.total} (w ${e.wides}, nb ${e.noBalls}, b ${e.byes}, lb ${e.legByes})`);
+    h("div", "mh-small mh-extras", H.sc, `Extras ${e.total} (w ${e.wides}, nb ${e.noBalls}, b ${e.byes}, lb ${e.legByes}${e.penalty ? `, pen ${e.penalty}` : ""})`);
     const bowl = inn.bowlers.map((b) => [S.p(b.playerId)?.shortName ?? b.playerId, b.oversText, String(b.maidens), String(b.runs), String(b.wickets), b.economy.toFixed(2)]);
     table(["Bowler", "O", "M", "R", "W", "Econ"], bowl, 1);
   }

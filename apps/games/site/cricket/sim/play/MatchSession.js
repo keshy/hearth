@@ -14,6 +14,7 @@ import { FormatRules } from "../rules/FormatRules.js";
 import { Match, MatchSide } from "../rules/Match.js";
 import { PitchEnd, UmpireCrew } from "../rules/UmpireCrew.js";
 import { DeliveryContext, DeliverySimulator } from "./DeliverySimulator.js";
+import { SledgePenaltyRuns, SledgeResult, Sledging } from "./Sledging.js";
 
 export class MatchSetup {
   constructor(init = {}) {
@@ -32,6 +33,8 @@ export class MatchSetup {
     this.boundaryRadius = Geometry.defaultBoundaryRadius;
     this.userTeamId = null;
     this.assist = AssistLevel.Pro;
+    /** Computer-controlled sides sometimes sledge. */
+    this.aiSledging = true;
     /** C# ulong: number or BigInt. */
     this.seed = 12345;
     assignInit(this, init);
@@ -73,6 +76,56 @@ export class MatchSession {
     this._spells = new Map();
     /** @type {FormModifiers|null} the striker's modifiers for the delivery in flight */
     this._pendingForm = null;
+    this._sledging = new Sledging();
+    this._sledgeRng = new SimRandom(seedMix(setup.seed, 0x51ED6E, 7));
+    this._pendingPenalty = 0;
+  }
+
+  /** Whether the fielding side (or the batting side) still has its word this over. */
+  canSledge(fielding) {
+    const inn = this.innings;
+    if (inn == null || inn.isComplete) return false;
+    return this._sledging.canSledge(fielding ? inn.bowlingTeamId : inn.battingTeamId, inn.currentOver);
+  }
+
+  /** Whether the umpires have already warned that side this innings. */
+  sledgeWarned(fielding) {
+    const inn = this.innings;
+    return inn != null && this._sledging.warned(fielding ? inn.bowlingTeamId : inn.battingTeamId);
+  }
+
+  /** The current bowler's state from the batters' sledging, or null. */
+  bowlerRiled(playerId) { return this._sledging.bowlerState(playerId); }
+
+  /** Whether a computer side fancies a word this ball. */
+  _aiSledges(fielding, ctx) {
+    if (!this.setup.aiSledging || !this.canSledge(fielding)) return false;
+    const inn = this.innings;
+    const team = fielding ? inn.bowlingTeamId : inn.battingTeamId;
+    if (this._sledging.warned(team) && this._sledging.heat(team) > 0.5) return false;
+    const form = this.formOf(ctx.striker.id);
+    const last = this._lastReport;
+    const hitForFour = last != null && last.outcome.boundary > 0 && last.incoming?.context?.bowler?.id === ctx.bowler.id;
+    let p;
+    if (fielding) {
+      p = 0.02;
+      if (form && form.settled > 0.7 && form.confidence > 0.6) p += 0.05;
+      if (form && form.balls < 3) p += 0.03;
+      if (hitForFour) p += 0.06;
+    } else {
+      p = 0.006 + (hitForFour ? 0.04 * ctx.striker.batting.aggression / 100 : 0);
+    }
+    if (this._sledging.heat(team) > 1.2) p *= 0.3;
+    return this._sledgeRng.chance(p);
+  }
+
+  _publishSledge(res, fielding) {
+    const inn = this.innings;
+    const o = res.outcome;
+    const team = fielding ? inn.bowlingTeamId : inn.battingTeamId;
+    const ids = fielding ? { bowlerId: o.fromId, batterId: o.toId } : { bowlerId: o.toId, batterId: o.fromId };
+    this.events.publish(new MatchEvent(MatchEventKind.Sledge, { innings: inn, ...ids, sledge: o, teamId: team }));
+    if (res.warning) this.events.publish(new MatchEvent(MatchEventKind.UmpireWarning, { innings: inn, ...ids, teamId: team }));
   }
 
   /** The batter's state this innings (created on first use). */
@@ -210,6 +263,8 @@ export class MatchSession {
       assist: this.setup.assist,
       running: this.userBatting ? this.userRunning : RunningPolicy.normal,
       bowlerFatigue: this.bowlerFatigue(this.innings.currentBowlerId),
+      bowlerNeedle: this._sledging.bowlerState(this.innings.currentBowlerId)?.needle ?? 0,
+      bowlerFire: this._sledging.bowlerState(this.innings.currentBowlerId)?.fire ?? 0,
       seed: seedMix(this.setup.seed, 1000003, ++this._deliveryCounter),
     });
   }
@@ -218,6 +273,12 @@ export class MatchSession {
   bowl(intent = null) {
     if (this._state !== SessionState.AwaitingDelivery) throw new Error(`Not ready to bowl (${nameOf(SessionState, this._state)}).`);
     const ctx = this.buildContext();
+    const inn = this.innings;
+    if ((intent != null ? !!intent.sledge : this._aiSledges(true, ctx)) && this.canSledge(true)) {
+      const res = this._sledging.bowlerSledges(inn.bowlingTeamId, inn.currentOver, ctx.bowler, ctx.striker, this.formOf(ctx.striker.id), this._sledgeRng);
+      if (res.outcome.result === SledgeResult.Penalty) this._pendingPenalty += SledgePenaltyRuns;
+      this._publishSledge(res, true);
+    }
     intent ??= BowlingAI.choose(ctx.bowler, ctx.striker.battingHand, BowlingAI.phase(this.innings), ctx.ball, this._rng,
       this.strikerForm, ctx.maxBouncersPerOver - ctx.bouncersThisOver);
     this._pending = DeliverySimulator.bowl(ctx, intent);
@@ -236,11 +297,13 @@ export class MatchSession {
     mods.lapse = this._rng.chance(mods.lapseChance);
     this._pendingForm = mods;
     const human = intent != null;
+    const answerBack = human ? !!intent.sledge : this._aiSledges(false, pending.context);
     intent ??= BattingAI.choose(pending, pending.context.striker, situation, this._rng, mods);
 
     const report = DeliverySimulator.resolve(pending, intent, { human, form: mods });
     report.form = mods;
     form?.afterBall(report, mods);
+    this._sledging.afterDelivery(pending.context.bowler.id);
     this._lastReport = report;
     if (report.wasBouncer) this._bouncersThisOver++;
 
@@ -249,9 +312,20 @@ export class MatchSession {
     const strikerRunsBefore = strikerBefore.runs;
     const bowlerCard = inn.bowlerCard(pending.context.bowler.id);
     const bowlerWicketsBefore = bowlerCard.wickets;
+    const canAnswer = answerBack && this.canSledge(false);
+    const overOfBall = inn.currentOver;
 
     const result = inn.apply(report.outcome);
     this._publishBallEvents(report, result, strikerBefore, strikerRunsBefore, bowlerWicketsBefore);
+    if (this._pendingPenalty > 0 && !inn.isComplete) {
+      inn.awardPenalty(this._pendingPenalty);
+      this.events.publish(new MatchEvent(MatchEventKind.PenaltyRuns, { innings: inn, value: this._pendingPenalty, teamId: inn.battingTeamId }));
+    }
+    this._pendingPenalty = 0;
+    if (canAnswer && !inn.isComplete && !result.wicketFell) {
+      const res = this._sledging.batterSledges(inn.battingTeamId, overOfBall, pending.context.striker, pending.context.bowler, form, this._sledgeRng);
+      this._publishSledge(res, false);
+    }
 
     this._pending = null;
     const rules = this.setup.rules;
@@ -314,6 +388,8 @@ export class MatchSession {
     this._bouncersThisOver = 0;
     this._forms = new Map();
     this._spells = new Map();
+    this._sledging = new Sledging();
+    this._pendingPenalty = 0;
     this.umpires.firstOverFrom = this.match.inningsList.length % 2 === 1 ? PitchEnd.Pavilion : PitchEnd.Far;
     const inn = this.innings;
     this.events.publish(new MatchEvent(MatchEventKind.InningsStart, { innings: inn }));

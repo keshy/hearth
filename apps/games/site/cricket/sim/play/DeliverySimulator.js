@@ -42,6 +42,9 @@ export class DeliveryContext {
     this.running = RunningPolicy.normal;
     /** 0 = fresh, 1 = spent (from the bowler's spell). */
     this.bowlerFatigue = 0;
+    /** 0–1 from a batter's sledge: rattled (loses control) and fired up (steams in harder). */
+    this.bowlerNeedle = 0;
+    this.bowlerFire = 0;
     /** C# ulong: number or BigInt. */
     this.seed = 0;
     assignInit(this, init);
@@ -137,6 +140,15 @@ export class DeliverySimulator {
       const tired = new SimRandom(seedXor(ctx.seed, 0x7135ED00n));
       const f = ctx.bowlerFatigue;
       intent = new BowlingIntent({ ...intent, effort: intent.effort * (1 - 0.15 * f), releaseError: intent.releaseError + tired.nextGaussian() * 0.022 * f });
+    }
+    if (ctx.bowlerNeedle > 0 || ctx.bowlerFire > 0) {
+      const riled = new SimRandom(seedXor(ctx.seed, 0x51ED6E00n));
+      const n = ctx.bowlerNeedle, f = ctx.bowlerFire;
+      intent = new BowlingIntent({
+        ...intent,
+        effort: Math.min(1, intent.effort * (1 + 0.05 * f)),
+        releaseError: intent.releaseError + riled.nextGaussian() * (0.03 * n + 0.008 * f),
+      });
     }
     const plan = DeliveryPlanner.plan(intent, ctx.bowler, ctx.striker.battingHand, ctx.ball, ctx.pitch, rng);
     const incoming = new IncomingDelivery({

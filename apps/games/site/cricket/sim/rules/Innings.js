@@ -316,6 +316,13 @@ export class Innings {
     }
   }
 
+  /** Penalty runs to the batting side (Law 41), outside any delivery. */
+  awardPenalty(runs) {
+    this.extras.penalty += runs;
+    this.runs += runs;
+    this._checkInningsEnd();
+  }
+
   _checkInningsEnd() {
     if (this.isComplete) return;
     if (this.target != null && this.runs >= this.target) this.endReason = InningsEndReason.TargetReached;

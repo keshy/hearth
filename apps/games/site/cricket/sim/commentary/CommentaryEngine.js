@@ -4,6 +4,7 @@ import { ShotCommand } from "../batting/ShotCatalog.js";
 import { MatchEventKind } from "../events/MatchEvents.js";
 import { ContactQuality, DismissalType, TimingGrade } from "../model/Enums.js";
 import { Voice } from "./CommentaryBank.js";
+import { SledgeBy, SledgeResult } from "../play/Sledging.js";
 
 /**
  * One spoken line. Segments alternate between fixed phrases (clip key "phrase:<templateId>:<n>")
@@ -110,6 +111,16 @@ export class CommentaryEngine {
       case MatchEventKind.NewBatter: this._say(lines, "new_batter", tokens, 0.2); break;
       case MatchEventKind.InningsEnd: this._say(lines, "innings_end", tokens, 0.6); break;
       case MatchEventKind.MatchEnd: this._say(lines, "match_end", tokens, 1); break;
+      case MatchEventKind.Sledge: {
+        const s = e.sledge;
+        const prefix = s.by === SledgeBy.Bowler ? "sledge" : "chirp";
+        const kind = s.result === SledgeResult.Rattled ? "rattled" : s.result === SledgeResult.FiredUp ? "fired"
+          : s.result === SledgeResult.Stopped ? "stopped" : s.result === SledgeResult.Penalty ? null : "shrug";
+        if (kind) this._say(lines, `${prefix}_${kind}`, tokens, 0.5);
+        break;
+      }
+      case MatchEventKind.UmpireWarning: this._say(lines, "umpire_warning", tokens, 0.5); break;
+      case MatchEventKind.PenaltyRuns: this._say(lines, "penalty_runs", tokens, 0.7); break;
     }
 
     if (e.kind === MatchEventKind.Four || e.kind === MatchEventKind.Six || e.kind === MatchEventKind.Dot ||
@@ -229,6 +240,7 @@ export class CommentaryEngine {
     }
 
     if (e.value > 0) t.set("runs", String(e.value));
+    if (e.teamId) t.set("side", this._teamName(e.teamId));
     if (e.text) t.set("result", e.text);
 
     const shot = e.report?.shot;

@@ -27,6 +27,9 @@ export const MatchEventKind = makeEnum(
   "NewBatter",
   "InningsEnd",
   "MatchEnd",
+  "Sledge",
+  "UmpireWarning",
+  "PenaltyRuns",
 );
 
 /** A sim fact the presentation (audio, crowd, commentary, cameras, HUD) can react to. */
@@ -47,6 +50,9 @@ export class MatchEvent {
     this.dismissal = DismissalType.None;
     this.value = 0;
     this.text = null;
+    /** @type {import("../play/Sledging.js").SledgeOutcome|null} */
+    this.sledge = null;
+    this.teamId = null;
     assignInit(this, fields);
   }
 }

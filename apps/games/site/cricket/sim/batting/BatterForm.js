@@ -84,6 +84,8 @@ export class BatterForm {
     this.fatigue = 0;
     /** Focus knocked off by a milestone just reached, recovering over the next few balls. */
     this.relief = 0;
+    /** Focus lost to a sledge that got under their skin, wearing off over a few balls. */
+    this.needle = 0;
     this.lastBeaten = false;
 
     const rng = new SimRandom(seedMix(matchSeed, 2654435761, idHash(player.id)));
@@ -121,7 +123,7 @@ export class BatterForm {
 
   /** Concentration after fatigue, nerves and post-milestone relief. */
   get effectiveFocus() {
-    return clamp(this.focus * (1 - 0.35 * this.fatigue) - this.nerves * 0.25 - this.relief, 0.05, 1);
+    return clamp(this.focus * (1 - 0.35 * this.fatigue) - this.nerves * 0.25 - this.relief - this.needle, 0.05, 1);
   }
 
   /** The weaknesses the bowling side may target: spotted or scouted ones. */
@@ -177,11 +179,12 @@ export class BatterForm {
     return new FormModifiers({
       windowMult: 1 / ((1 + 0.08 * unset) * (1 + 0.12 * exposure) * (1 + 0.05 * fat)),
       falseMult: K.base * (1 + K.unset * unset) * (1 + K.lax * lax) * (1 + K.exposure * exposure) * (1 + 0.25 * fat) *
-        (1 + 0.25 * pressure * (1 - this.temperament)) * (1.1 - 0.2 * this.confidence),
+        (1 + 0.25 * pressure * (1 - this.temperament)) * (1.1 - 0.2 * this.confidence) * (1 + 2 * this.needle),
       sdMult: 0.92 * (1 + 0.25 * unset) * (1 + 0.15 * lax) * (1 + 0.3 * exposure) * (1 + 0.1 * fat),
-      misread: 0.04 * unset + 0.08 * exposure + 0.03 * lax,
-      aggression: 0.25 * pressure * (1 - this.temperament) + 0.15 * (this.confidence - 0.5) - 0.1 * this.nerves,
-      lapseChance: 0.002 + 0.012 * lax * lax + 0.006 * fat,
+      misread: 0.04 * unset + 0.08 * exposure + 0.03 * lax + 0.15 * this.needle,
+      // A needled batter wants to hit the bowler out of the attack.
+      aggression: 0.25 * pressure * (1 - this.temperament) + 0.15 * (this.confidence - 0.5) - 0.1 * this.nerves + 0.6 * this.needle,
+      lapseChance: 0.002 + 0.012 * lax * lax + 0.006 * fat + 0.12 * this.needle,
       exposure,
       weakness: kind,
     });
@@ -207,6 +210,7 @@ export class BatterForm {
     this.fatigue = clamp(this.fatigue + perBall + 0.005 * (o.boundary > 0 ? 0 : o.runsRun), 0, 0.7);
 
     this.relief = Math.max(0, this.relief * 0.7 - 0.005);
+    this.needle = this.needle * 0.6 < 0.01 ? 0 : this.needle * 0.6;
     this.focus += (this.baseFocus - this.focus) * 0.12;
     const edged = shot != null && (shot.contact === ContactQuality.OutsideEdge || shot.contact === ContactQuality.InsideEdge ||
       shot.contact === ContactQuality.TopEdge || shot.contact === ContactQuality.BottomEdge);
@@ -229,6 +233,21 @@ export class BatterForm {
     this.lastBeaten = beaten;
   }
 
+  /**
+   * A sledge landed: +1 got under their skin, -1 fired them up, 0 shrugged off.
+   * @param {number} strength 0–1, less each time the same batter is targeted
+   */
+  sledged(effect, strength) {
+    if (effect > 0) this.needle = Math.min(0.45, this.needle + (0.15 + 0.25 * (1 - this.temperament)) * strength);
+    else if (effect < 0) {
+      this.focus = clamp(this.focus + 0.06 * strength, 0.1, 1);
+      this.confidence = clamp(this.confidence + 0.06 * strength, 0, 1);
+    }
+  }
+
+  /** Concentration spent on something other than the next ball. */
+  distract(amount) { this.focus = clamp(this.focus - amount, 0.1, 1); }
+
   /** Short status lines for the HUD. */
   describe() {
     const tags = [];
@@ -238,6 +257,7 @@ export class BatterForm {
     if (this.pressure >= 0.5) tags.push(`Pressure · ${this.dots} dots`);
     if (this.nerves > 0) tags.push(this.runs < 50 ? "Nervous near 50" : "Nervous in the 90s");
     if (this.relief > 0.05) tags.push("Lost focus after the milestone");
+    if (this.needle > 0.05) tags.push("Needled");
     if (this.confidence < 0.3) tags.push("Rattled");
     return tags;
   }

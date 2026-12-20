@@ -28,6 +28,9 @@ export class ShotIntent {
 
     /** Optional explicit ShotType (e.g. a dedicated sweep button). null = pick from direction. */
     this.explicit = null;
+
+    /** The batter has a word with the bowler after this ball. */
+    this.sledge = false;
     assignInit(this, init);
   }
 

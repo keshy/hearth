@@ -173,8 +173,6 @@
   border-radius: 8px;
   pointer-events: none;
 }
-.mh-caption.mh-above-meter { bottom: 170px; }
-.mh-caption.mh-above-bowl { bottom: 128px; }
 .mh-over-label { font-size: 13px; color: var(--mh-dim); width: 72px; }
 .mh-over-balls { display: flex; gap: 4px; }
 .mh-ball {
@@ -197,7 +195,7 @@
 
 .mh-top { position: absolute; right: 16px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .mh-top-row { display: flex; gap: 8px; pointer-events: auto; }
-.mh-top-row .mh-btn { min-width: 96px; min-height: 48px; background: rgba(9, 14, 28, 0.82); }
+.mh-top-row .mh-btn { min-width: 96px; min-height: 48px; background: rgba(9, 14, 28, 0.82); white-space: nowrap; }
 .mh-top-row .mh-btn.mh-sel { background: var(--mh-accent); }
 .mh-camline { text-shadow: 0 1px 3px #000; }
 
@@ -267,6 +265,7 @@
   width: min(720px, calc(100vw - 24px));
   max-height: calc(100vh - 200px);
   overflow: auto;
+  z-index: 2;
 }
 .mh-pick { justify-content: space-between; min-height: 46px; text-align: left; }
 .mh-pick-name { font-size: 18px; }
@@ -278,30 +277,32 @@
   left: 50%;
   bottom: 16px;
   transform: translateX(-50%);
-  width: min(1040px, calc(100vw - 24px));
+  width: min(1180px, calc(100vw - 24px));
 }
 .mh-bowlhint { margin-bottom: 6px; text-shadow: 0 1px 3px #000; color: var(--mh-ink); }
 .mh-bowlbar {
   pointer-events: auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 10px;
   background: rgba(8, 13, 26, 0.88);
   border-radius: 12px;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
 }
-.mh-bowlbar .mh-arrow { min-height: 56px; width: 48px; font-size: 18px; }
-.mh-bowlname { flex: 1 1 220px; min-width: 140px; text-align: center; font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mh-bowlbar .mh-slider { flex: 1 1 220px; }
-.mh-side { min-width: 78px; min-height: 56px; }
-.mh-opt { min-height: 56px; flex-direction: column; gap: 0; }
-.mh-bowl { min-height: 56px; min-width: 130px; flex-direction: column; gap: 0; font-size: 19px; }
+.mh-bowlbar .mh-arrow { min-height: 56px; width: 48px; font-size: 18px; flex: 0 0 auto; }
+.mh-bowlname { flex: 1 1 160px; min-width: 120px; text-align: center; font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mh-bowlbar .mh-slider { flex: 1 1 180px; min-width: 0; }
+.mh-bowlbar .mh-slider input[type="range"] { min-width: 0; }
+.mh-side { min-width: 78px; min-height: 56px; flex: 0 0 auto; white-space: nowrap; }
+.mh-opt { min-height: 56px; flex: 0 0 auto; flex-direction: column; gap: 0; white-space: nowrap; }
+.mh-bowl { min-height: 56px; min-width: 130px; flex: 0 0 auto; margin-left: auto; flex-direction: column; gap: 0; font-size: 19px; white-space: nowrap; }
 
 .mh-slider { display: flex; align-items: center; gap: 10px; pointer-events: auto; min-height: 44px; }
-.mh-slider-label { font-size: 14px; color: var(--mh-dim); white-space: nowrap; }
+.mh-slider-label { flex: 0 0 auto; font-size: 14px; color: var(--mh-dim); white-space: nowrap; }
 .mh-slider-label kbd { display: inline-block; min-width: 1.4em; margin-left: 3px; padding: 0 4px; border: 1px solid rgba(255,255,255,0.3); border-radius: 4px; font: 600 11px/1.5 ui-monospace, monospace; text-align: center; color: #fff; background: rgba(255,255,255,0.08); }
-.mh-slider-val { font-size: 14px; min-width: 48px; text-align: right; white-space: nowrap; }
+.mh-slider-val { flex: 0 0 auto; font-size: 14px; min-width: 48px; text-align: right; white-space: nowrap; }
 .mh-slider input[type="range"] {
   flex: 1 1 auto;
   min-width: 90px;
@@ -312,7 +313,7 @@
   background: transparent;
 }
 
-.mh-opts { left: 12px; right: 12px; bottom: 12px; max-height: calc(100vh - 220px); overflow: auto; }
+.mh-opts { left: 12px; right: 12px; bottom: 12px; max-height: calc(100vh - 220px); overflow: auto; z-index: 2; }
 .mh-opts-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mh-opts-head .mh-h2 { margin: 0; }
 .mh-opts-deliveries { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
@@ -382,8 +383,13 @@
 .mh-power .mh-btn { min-width: 84px; min-height: 44px; background: rgba(8, 13, 26, 0.82); }
 .mh-power .mh-btn.mh-sel { background: var(--mh-accent); color: #111; }
 .mh-touch { position: absolute; right: 16px; bottom: 70px; display: flex; gap: 10px; pointer-events: auto; }
-.mh-touch .mh-btn { width: 150px; min-height: 70px; background: rgba(8, 13, 26, 0.82); }
+.mh-touch .mh-btn { width: 150px; min-height: 70px; background: rgba(8, 13, 26, 0.82); white-space: nowrap; }
 .mh-touch .mh-btn.mh-sel { background: var(--mh-accent); }
+
+.mh-sledgewrap { position: absolute; left: 16px; bottom: 112px; pointer-events: auto; }
+.mh-sledgewrap .mh-btn { min-width: 96px; min-height: 48px; flex-direction: column; gap: 0; background: rgba(8, 13, 26, 0.82); white-space: nowrap; }
+.mh-sledge small.mh-warn { display: block; color: var(--mh-bad); font-weight: 800; }
+.mh-btn.mh-sledge.mh-sel { background: #e0463a; color: #fff; }
 
 .mh-timing {
   position: absolute;
@@ -509,7 +515,6 @@
   .mh-fieldpanel { width: 250px; }
   .mh-fielddone .mh-btn { width: 140px; min-height: 56px; }
   .mh-caption { bottom: 84px; font-size: 15px; padding: 8px 12px; }
-  .mh-caption.mh-above-bowl { bottom: 196px; }
   .mh-timing { bottom: 132px; font-size: 15px; padding: 8px 10px; }
   .mh-bowlbar { flex-wrap: wrap; gap: 6px; padding: 8px; }
   .mh-bowlbar .mh-arrow, .mh-side, .mh-opt, .mh-bowl { min-height: 48px; }
@@ -523,4 +528,33 @@
   .mh-scorecard { top: 12px; max-height: calc(100vh - 24px); }
   .mh-keycap { flex-basis: 120px; font-size: 12px; }
   .mh-keyrow { font-size: 13px; }
+}
+
+/* Keyboard hints mean nothing on a touch screen. */
+@media (hover: none) and (pointer: coarse) {
+  .mh kbd, .mh .mh-key { display: none; }
+}
+
+/* ---- Portrait phones: the top buttons get their own row above the score bug ------------------- */
+
+@media (max-width: 600px) {
+  .mh-top { left: 10px; right: 10px; align-items: stretch; }
+  .mh-top-row .mh-btn { flex: 1 1 0; min-width: 0; padding: 6px 4px; }
+  .mh-topleft { top: 62px; right: 10px; }
+  .mh-bug { width: 100%; min-width: 0; }
+  .mh-net { top: auto; bottom: 50%; }
+  .mh-bowlname { flex-basis: 100px; min-width: 0; }
+  .mh-bowlbar .mh-slider { flex-basis: 100%; }
+  .mh-side, .mh-opt { flex: 1 1 0; }
+  .mh-bowl { flex: 1.4 1 0; min-width: 0; }
+  .mh-touch { left: 10px; right: 10px; }
+  .mh-touch .mh-btn { flex: 1 1 0; width: auto; }
+  .mh-opts { top: 62px; bottom: 10px; max-height: none; z-index: 2; }
+  .mh-picker { top: 62px; transform: translateX(-50%); max-height: calc(100vh - 72px); z-index: 2; }
+  .mh-delivery { max-width: none; }
+  .mh-opts-sliders .mh-slider-label { width: 96px; }
+  .mh-fieldpanel { width: auto; right: 10px; max-height: 38vh; }
+  .mh-fielddone { left: 10px; right: 10px; gap: 10px; }
+  .mh-fielddone .mh-btn { flex: 1 1 0; width: auto; }
+  .mh-keycap { flex-basis: 96px; }
 }

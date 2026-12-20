@@ -25,6 +25,9 @@ export class BowlingIntent {
 
     /** Release timing error in seconds (0 = perfect, negative = early, positive = late). */
     this.releaseError = 0;
+
+    /** The bowler has a word with the striker before this ball. */
+    this.sledge = false;
     assignInit(this, init);
   }
 }

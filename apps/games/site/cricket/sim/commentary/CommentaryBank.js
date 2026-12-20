@@ -155,6 +155,33 @@ export class CommentaryBank {
       "Here comes {batter}.");
     P("innings_end",
       "That's the end of the innings. {team} finish on {score}.");
+    P("sledge_rattled",
+      "{bowler} has a few words for {batter} on the follow-through. That's got under his skin.",
+      "A long stare and a word from {bowler}. {batter} doesn't like it one bit.",
+      "{bowler} is in {batter}'s ear, and he's chuntering away to himself now.");
+    P("sledge_shrug",
+      "{bowler} has a go at {batter}, who just smiles and looks away.",
+      "Some chat from {bowler}. {batter} isn't interested.");
+    P("sledge_fired",
+      "{bowler} has woken {batter} up there. He looks even more determined now.",
+      "Words from {bowler}, and {batter} bristles. That might have fired him up.");
+    P("chirp_rattled",
+      "{batter} answers back! {bowler} stomps back to his mark, steam coming out of his ears.",
+      "{batter} gives {bowler} a few words of his own. The bowler's lost his cool.");
+    P("chirp_shrug",
+      "{batter} has a word with {bowler}, who simply turns and walks back.",
+      "A little chat from {batter}. {bowler} ignores it.");
+    P("chirp_fired",
+      "{batter} says something to {bowler}, and he's charging in even harder now.",
+      "Careful what you wish for, {batter}. {bowler} is fired up.");
+    P("chirp_stopped",
+      "The umpire steps in between {batter} and {bowler}. Enough of that.");
+    P("umpire_warning",
+      "The umpire calls the {side} captain over. That's a formal warning for their conduct.",
+      "That's a warning from the umpire. {side} need to cool it.");
+    P("penalty_runs",
+      "Five penalty runs! The umpire has had enough of the chat.",
+      "The umpire signals five penalty runs to {team}. That's what happens after a warning.");
     P("match_end",
       "{result}. What a game of cricket.",
       "And that's it. {result}.");

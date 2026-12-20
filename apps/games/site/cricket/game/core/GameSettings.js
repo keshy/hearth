@@ -19,6 +19,8 @@ export class GameSettings {
     this.showPitchMarkerWhenBatting = false;
     this.controlsCard = false;
     this.commentary = true;
+    /** Sledging: the Sledge button, and computer sides having a word. */
+    this.sledging = true;
     this.commentaryVoice = true;
     /** Web only: a speechSynthesis voice name for the lead commentator, or "" to pick automatically. */
     this.voiceName = "";

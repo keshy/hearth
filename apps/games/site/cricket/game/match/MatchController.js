@@ -82,6 +82,12 @@ export class MatchController {
     this.s = null;
     this.phase = Phase.Toss;
     this.paused = false;
+    this.sledgeQueued = false;
+    /** The user's last sledge, shown briefly. */
+    this.sledgeLine = "";
+    this.sledgeLineAt = -99;
+    this.sledgeTarget = "";
+    this._sledgeIdx = 0;
     this.fieldEditing = false;
 
     this.settings = null;
@@ -192,6 +198,7 @@ export class MatchController {
       boundaryRadius: cfg.boundaryRadius ?? Mathf.clamp(cfg.stadium.averageBoundary, 55, 80),
       userTeamId: cfg.userTeamId,
       assist: cfg.assist ?? this.settings.assist,
+      aiSledging: this.settings.sledging && !cfg.online,
       seed: cfg.seed,
     });
     this.s = new MatchSession(setup);
@@ -306,6 +313,40 @@ export class MatchController {
     if (Input.getKeyDown("KeyH")) { this.settings.controlsCard = !this.settings.controlsCard; this.settings.save(); }
     if (Input.getKeyDown("KeyM") && this.awaitingUserDelivery) this.bowlingOptionsOpen = !this.bowlingOptionsOpen;
     if (Input.getKeyDown("KeyF") && this.canEditField) this.openFieldEditor();
+    if (Input.getKeyDown("KeyG")) this.sledge();
+    // A finger on the field means a touch screen, whatever the saved preset says.
+    if (Input.touchCount > 0 && this.settings.controls !== ControlPreset.Touch && matchMedia("(hover: none)").matches) {
+      this.settings.controls = ControlPreset.Touch;
+      this.batting.preset = ControlPreset.Touch;
+      this.settings.save();
+    }
+  }
+
+  /** Whether the user can have a word with the opposition right now. */
+  get canSledge() {
+    if (!this.settings.sledging || this.sledgeQueued || this.paused || this.fieldEditing || this.s.innings == null) return false;
+    if (this.awaitingUserDelivery) return this.s.canSledge(true);
+    if (this.userBattingNow && this._report == null && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight))
+      return this.s.canSledge(false);
+    return false;
+  }
+
+  /** Queues a sledge: the bowler's lands as they bowl, the batter's after the ball. */
+  sledge() {
+    if (!this.canSledge) return;
+    this.sledgeQueued = true;
+    if (this.userControlsBowling) this.bowling.sledge = true;
+    const target = this.userControlsBowling ? this.s.striker : this.s.bowler;
+    this.sledgeLine = `You: "${MatchController.sledgeLine(this.userControlsBowling, this._sledgeIdx++)}"`;
+    this.sledgeLineAt = Time.time;
+    this.sledgeTarget = target?.shortName ?? "";
+  }
+
+  static sledgeLine(bowling, i) {
+    const lines = bowling
+      ? ["Bring your bat next time?", "You won't last the over.", "Nice leave. Shame about the rest.", "Plenty of time for lunch, mate.", "Had a bet on you, you know. Against."]
+      : ["That all you've got?", "Bowl one at the stumps, go on.", "My nan bowls quicker.", "Keep 'em coming, I'm enjoying this.", "Is that the slower ball or the quick one?"];
+    return lines[i % lines.length];
   }
 
   cycleCamera() {
@@ -392,6 +433,7 @@ export class MatchController {
     this._boundaryMark.visible = false;
     this._resetOnlineBall();
     this.batting.preset = this.settings.controls;
+    this.sledgeQueued = false;
     this.batting.resetBall();
     this.bowling.resetBall();
     this._stadium.strikerStumps.reset();
@@ -765,6 +807,7 @@ export class MatchController {
     let intent = this._pendingBowl ?? this._remoteBowl;
     if (intent == null && this.userControlsBowling) intent = this.bowling.build(this._runUpDur);
     this._incoming = this.s.bowl(intent ?? undefined);
+    this._flushEvents();
     this._track = new BallTrack();
     this._track.addSim(this._incoming.path, 0);
     this._bt = 0;
@@ -786,6 +829,7 @@ export class MatchController {
 
   _resolve(intent) {
     let sendShot = null;
+    if (intent != null && this.userBattingNow && this.sledgeQueued) intent.sledge = true;
     if (this.online && this.userBattingNow && intent != null) ({ shot: intent, send: sendShot } = this._onlineSendShot(intent));
     this._report = this.s.playShot(intent ?? undefined);
     sendShot?.();
@@ -1514,7 +1558,7 @@ export class MatchController {
     this.s = new MatchSession(new MatchSetup({
       rules: setup.rules, home: setup.home, away: setup.away, homeSquad: setup.homeSquad, awaySquad: setup.awaySquad,
       players: setup.players, pitch: setup.pitch, boundaryRadius: setup.boundaryRadius, userTeamId: setup.userTeamId,
-      assist: this.settings.assist, seed: this.cfg.seed,
+      assist: this.settings.assist, aiSledging: setup.aiSledging, seed: this.cfg.seed,
     }));
     this._unsubEvents = this.s.events.subscribe((e) => this._pendingEvents.push(e));
     this._pendingEvents.length = 0;

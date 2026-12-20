@@ -60,6 +60,7 @@ export const Input = {
           t.x = e.clientX;
           t.y = e.clientY;
           t.moved = true;
+          this._buildTouches();
         }
         return;
       }
@@ -71,6 +72,7 @@ export const Input = {
         live.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, began: true, ended: false, moved: false });
         canvas.setPointerCapture?.(e.pointerId);
         e.preventDefault();
+        this._buildTouches();
         return;
       }
       mouse.x = e.clientX;
@@ -81,7 +83,7 @@ export const Input = {
     const release = (e, canceled) => {
       if (e.pointerType === "touch") {
         const t = live.get(e.pointerId);
-        if (t) { t.ended = true; t.canceled = canceled; t.x = e.clientX; t.y = e.clientY; }
+        if (t) { t.ended = true; t.canceled = canceled; t.x = e.clientX; t.y = e.clientY; this._buildTouches(); }
         return;
       }
       if (mouseHeld.delete(e.button)) mouseUp.add(e.button);
@@ -120,7 +122,9 @@ export const Input = {
     mouseDown = new Set();
     mouseUp = new Set();
     scroll = 0;
-    // A tap that began and ended within one frame reports Began now and Ended next frame.
+    // Touch events land between frames and rebuild the list as they arrive, so a touch is visible
+    // to the next Update. A tap that began and ended within one frame reports Began now and Ended
+    // next frame.
     for (const [id, t] of live) if (t.ended && !t.began) live.delete(id);
     for (const t of live.values()) { t.began = false; t.moved = false; t.dx = 0; t.dy = 0; }
     this._buildTouches();
@@ -139,10 +143,4 @@ export const Input = {
 // Unity: 0 left, 1 right, 2 middle. DOM: 0 left, 1 middle, 2 right.
 function unityButton(b) {
   return b === 1 ? 2 : b === 2 ? 1 : b;
-}
-
-// Touches that begin within a frame need to be visible to that frame's Update, so rebuild the
-// list as events arrive too (they land between frames).
-for (const type of ["pointerdown", "pointerup", "pointercancel", "pointermove"]) {
-  window.addEventListener(type, (e) => { if (e.pointerType === "touch") Input._buildTouches(); });
 }

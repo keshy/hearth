@@ -23,6 +23,8 @@ export function uiScale() {
 export class BattingInput {
   /** Degrees per second the aim turns while a direction is held (tap to nudge, hold to sweep). */
   static AimTurnRate = 220;
+  /** Swipe travel (reference px) at which a flick commits to a shot. */
+  static SwipeCommitPx = 70;
   static PowerNames = ["Soft", "Normal", "Power"];
   /** Bat power for each level: placing it along the ground, normal, going hard. */
   static GroundPower = [0.38, 0.62, 0.92];
@@ -104,7 +106,11 @@ export class BattingInput {
       left: Input.getKey("ArrowLeft") || Input.getKey("KeyA"),
       right: Input.getKey("ArrowRight") || Input.getKey("KeyD"),
     };
-    const up = k.up ? 1 : 0, down = k.down ? 1 : 0, left = k.left ? 1 : 0, right = k.right ? 1 : 0;
+    return BattingInput.screenToGround((k.right ? 1 : 0) - (k.left ? 1 : 0), (k.up ? 1 : 0) - (k.down ? 1 : 0), camFwd, camRight);
+  }
+
+  /** World ground direction for a screen direction (x right, y up) from the current camera. */
+  static screenToGround(x, y, camFwd, camRight) {
     const fwd = camFwd ? BattingInput.flat(camFwd) : V.forward;
     let upDir, rightDir;
     if (Math.abs(fwd.z) >= Math.abs(fwd.x)) {
@@ -115,7 +121,7 @@ export class BattingInput {
       upDir = fwd;
       rightDir = BattingInput.flat(camRight);
     }
-    return V.add(V.mul(upDir, up - down), V.mul(rightDir, right - left));
+    return V.add(V.mul(upDir, y), V.mul(rightDir, x));
   }
 
   static keyFoot() {
@@ -190,9 +196,21 @@ export class BattingInput {
       this._touchStartTime = Time.unscaledTime;
       return null;
     }
-    if (!this._touching || !ended) return null;
+    if (!this._touching) return null;
+    const scale = uiScale();
+    let dx = pos.x - this._touchStart.x, dy = pos.y - this._touchStart.y;
+    const mag = Math.hypot(dx, dy) / scale;
+    // A flick swings the moment its direction is clear rather than when the finger lifts, so the
+    // timing is the gesture, not the gesture plus the lift. Its speed stands in for the length.
+    const committed = mag >= BattingInput.SwipeCommitPx;
+    if (!committed && !ended) return null;
     this._touching = false;
-    return this.swipeIntent(t, hand, pos.x - this._touchStart.x, pos.y - this._touchStart.y, uiScale(), BattingInput.camForward(), BattingInput.camRight());
+    if (committed) {
+      const elapsed = Math.max(0.03, Time.unscaledTime - this._touchStartTime);
+      const reach = Math.max(mag, Math.min(420, (mag / elapsed) * 0.14));
+      dx *= reach / mag; dy *= reach / mag;
+    }
+    return this.swipeIntent(t, hand, dx, dy, scale, BattingInput.camForward(), BattingInput.camRight());
   }
 
   /** A finished swipe (CSS px, y down) as a shot. Pure: used by touch polling and tests. */
@@ -203,12 +221,7 @@ export class BattingInput {
     if (mag < 40) return ShotIntent.defend(t, this.touchFoot);
 
     let angle = 0;
-    if (camFwd) {
-      const right = BattingInput.flat(camRight);
-      const fwd = BattingInput.flat(camFwd);
-      const dir = V.add(V.mul(right, sx), V.mul(fwd, sy));
-      angle = BattingInput.batterAngle(dir, hand);
-    }
+    if (camFwd) angle = BattingInput.batterAngle(BattingInput.screenToGround(sx, sy, camFwd, camRight), hand);
     const power = Mathf.clamp01(Mathf.inverseLerp(40, 420, mag) * 0.6 + 0.4);
     return new ShotIntent({
       command: ShotCommand.Play,
