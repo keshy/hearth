@@ -41,6 +41,11 @@ const audit = () => {
     const a = hits[i].getBoundingClientRect(), b = hits[j].getBoundingClientRect();
     if (hits[i].contains(hits[j]) || hits[j].contains(hits[i])) continue;
     const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left), oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    // A panel or the pause menu deliberately sitting over the HUD covers it; that isn't crowding.
+    const modal = (e) => e.closest(".mh-panel, .mh-pause");
+    const cover = ox > 2 && oy > 2 && document.elementFromPoint((Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2, (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2);
+    const top = cover && modal(cover);
+    if (top && (modal(hits[i]) !== modal(hits[j]) || top !== modal(hits[i]))) continue;
     if (ox > 2 && oy > 2) bad.push(`overlap ${desc(hits[i])} / ${desc(hits[j])}`);
   }
   return [...new Set(bad)];
@@ -89,7 +94,20 @@ for (const spec of sizes) {
   const waitFor = async (pred, t = 15000) => { const t0 = Date.now(); for (;;) { const s = await st(); if (s && pred(s)) return s; if (Date.now() - t0 > t) return s; await sleep(50); } };
 
   await start("match");
-  await sleep(2500);
+  await sleep(1500);
+  await shot("match-toss");
+  await page.getByRole("button", { name: "Heads" }).click().catch(() => {});
+  await sleep(400);
+  const bat = page.getByRole("button", { name: "Bat", exact: true });
+  if (await bat.isVisible().catch(() => false)) await bat.click();
+  if ((await waitFor((s) => s.phase === 9, 4000))?.phase === 9) {
+    for (let k = 0; k < 4; k++) {
+      await sleep(k === 0 ? 900 : 2300);
+      await shot(`preview-${k}`);
+      await page.evaluate(() => window.cricket.match.nextPreviewSlide());
+    }
+  }
+  await sleep(1500);
   await shot("match-start");
   await waitFor((s) => s.phase === 4, 20000);
   await shot("match-flight");

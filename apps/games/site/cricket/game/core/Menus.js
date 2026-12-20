@@ -304,6 +304,7 @@ export const Menus = {
           Ui.slider("Input latency", s.inputLatency, 0, 0.12, set((v) => { s.inputLatency = v; }, false), { step: 0.005, format: (v) => `${Math.round(v * 1000)} ms`, hint: "Raise this if your shots feel late on a laggy screen or Bluetooth keyboard." }),
           Ui.toggle("Bounce marker when batting", s.showPitchMarkerWhenBatting, set((v) => { s.showPitchMarkerWhenBatting = v; })),
           Ui.toggle("Controls card every ball", s.controlsCard, set((v) => { s.controlsCard = v; }), "Press H in a match to show or hide it."),
+          Ui.toggle("Pre-match show", s.matchPreview, set((v) => { s.matchPreview = v; }), "Line-ups, team balance and the commentators' preview after the toss. Space skips it."),
           Ui.toggle("Sledging", s.sledging, set((v) => { s.sledging = v; }), "A word with the opposition (G or the Sledge button), once an over. Computer sides chirp too.")),
         el("h2", { class: "h2 section", text: "Commentary" }),
         el("div", { class: "form" },

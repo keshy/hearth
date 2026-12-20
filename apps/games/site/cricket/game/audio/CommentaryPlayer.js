@@ -65,6 +65,15 @@ export class CommentaryPlayer {
     }
   }
 
+  /** Replaces whatever is queued with these lines, all of them, in order (the pre-match show). */
+  play(lines) {
+    this.clear();
+    this._queue.push(...lines);
+  }
+
+  /** Nothing being said and nothing waiting. */
+  get idle() { return !this._busy && this._queue.length === 0; }
+
   clear() {
     this._queue.length = 0;
     this._holdUntil = 0;

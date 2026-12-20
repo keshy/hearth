@@ -170,6 +170,14 @@ export class MatchHud {
 
     // Toss.
     H.net = h("div", "mh-net", root);
+    H.preview = h("div", "mh-panel mh-preview", root);
+    H.previewBody = h("div", "mh-pv-body", H.preview);
+    H.previewBody.addEventListener("click", () => this.nextPreviewSlide());
+    H.previewSay = h("div", "mh-pv-say", H.preview);
+    const pvFoot = h("div", "mh-pv-foot", H.preview);
+    H.previewDots = h("div", "mh-pv-dots", pvFoot);
+    btn(pvFoot, "Next", () => this.nextPreviewSlide(), "mh-pv-next");
+    btn(pvFoot, "Skip to the game<small class='mh-key'>Space</small>", () => this.skipPreview(), "mh-primary mh-pv-skip");
     H.toss = h("div", "mh-panel mh-toss", root);
     H.tossTitle = h("h2", "mh-h1", H.toss);
     H.tossSub = h("div", "mh-small", H.toss);
@@ -353,9 +361,11 @@ export class MatchHud {
     const H = this._hud;
     if (!H || this.s == null) return;
     const S = this.s;
-    const inToss = this.phase === Phase.Toss;
+    // The toss and the pre-match show have the screen to themselves.
+    const inToss = this.phase === Phase.Toss || this.phase === Phase.Preview;
 
-    if (show(H.toss, inToss)) this._drawToss();
+    if (show(H.toss, this.phase === Phase.Toss)) this._drawToss();
+    if (show(H.preview, this.phase === Phase.Preview && this.preview != null)) this._drawPreview();
     const net = this.netStatus;
     if (show(H.net, !!net && !inToss)) txt(H.net, net);
     const sc = this.score;
@@ -416,7 +426,9 @@ export class MatchHud {
     const base = clear > 0 ? clear + 10 : null;
     const set = (e, px) => { const v = px == null ? "" : `${Math.round(px)}px`; if (e.style.bottom !== v) e.style.bottom = v; };
     set(H.caption, base);
-    set(H.timing, base == null ? null : base + (H.caption.hidden ? 0 : H.caption.offsetHeight + 8));
+    // A two-line caption is taller than the stylesheet allows for, so the timing read-out follows its real top.
+    const capTop = H.caption.hidden || !H.caption.offsetHeight ? null : vh - H.caption.getBoundingClientRect().top + 8;
+    set(H.timing, capTop ?? base);
   }
 
   // ---- Toss ---------------------------------------------------------------------------------
@@ -430,6 +442,82 @@ export class MatchHud {
     txt(H.tossPrompt, !this.tossCalled ? "Call the toss" : won ? "You won the toss! You will…" : this.online ? this.netStatus : "");
     show(H.tossRow1, !this.tossCalled);
     show(H.tossRow2, won);
+  }
+
+  // ---- Pre-match show -------------------------------------------------------------------------
+
+  _drawPreview() {
+    const H = this._hud;
+    const pv = this.preview;
+    const i = this.previewSlide;
+    const key = `${i}`;
+    if (H.preview._key !== key) {
+      H.preview._key = key;
+      const slide = pv.slides[i];
+      H.preview.dataset.kind = slide?.kind ?? "";
+      H.previewBody.innerHTML = slide ? this._previewSlideHtml(pv, slide) : "";
+      H.previewDots.innerHTML = pv.slides.map((_, k) => `<i class="${k === i ? "on" : k < i ? "done" : ""}"></i>`).join("");
+    }
+    const line = this.voice?.caption ?? "";
+    const own = pv.slides[i]?.lines.some((l) => l.text === line);
+    txt(H.previewSay, own ? line : "");
+  }
+
+  _previewSlideHtml(pv, slide) {
+    const colors = (t) => {
+      const k = t.kits?.limited;
+      return `--c1:${k?.primary ?? "#345"};--c2:${k?.secondary ?? "#678"}`;
+    };
+    const badge = (t) => `<div class="mh-pv-badge" style="${colors(t)}"><span>${esc(t.shortName || t.name.slice(0, 3))}</span></div>`;
+    const bar = (v, cls = "") => `<span class="mh-pv-bar ${cls}"><i style="width:${Math.round(Math.max(0, Math.min(100, v)))}%"></i></span>`;
+    const a = pv.first.team, b = pv.second.team;
+    switch (slide.kind) {
+      case "intro": {
+        const toss = pv.tossWinner ? `${esc(pv.tossWinner.name)} won the toss and chose to ${pv.choseBat ? "bat" : "bowl"}` : "";
+        return `<div class="mh-pv-kicker">${esc(this._formatName())} · ${esc(this.cfg.stadium.name)}${this.cfg.stadium.city ? `, ${esc(this.cfg.stadium.city)}` : ""}</div>
+          <div class="mh-pv-match">${badge(a)}<div class="mh-pv-vs">v</div>${badge(b)}</div>
+          <div class="mh-pv-names"><span>${esc(a.name)}</span><span>${esc(b.name)}</span></div>
+          <div class="mh-pv-toss">${toss}</div>
+          <div class="mh-pv-tags">${pv.conditions.map((c) => `<span class="mh-chip">${esc(c)}</span>`).join("")}</div>`;
+      }
+      case "team": {
+        const t = slide.team;
+        const batsFirst = t === pv.first;
+        const rows = t.xi.map((p, k) => `<div class="mh-pv-row" style="animation-delay:${(0.15 + k * 0.11).toFixed(2)}s">
+            <span class="mh-pv-no">${p.order}</span>
+            <span class="mh-pv-name">${esc(p.name)}${p.captain ? ` <b class="mh-pv-mark">C</b>` : ""}${p.keeper ? ` <b class="mh-pv-mark mh-pv-wk">WK</b>` : ""}</span>
+            <span class="mh-pv-role">${p.roleTag}</span>
+            <span class="mh-pv-style">${esc(p.style || p.hand)}</span>
+            <span class="mh-pv-skills">${bar(p.bat, "bat")}${bar(p.bowl, "bowl")}</span>
+          </div>`).join("");
+        const chips = [`Batting ${Math.round(t.batting)}`, `Pace ${Math.round(t.paceAttack)}`, `Spin ${Math.round(t.spinAttack)}`,
+          `Bats to #${t.depthTo}`, `${t.bowlingOptions} bowling options`, `${t.attackKind} attack`];
+        return `<div class="mh-pv-teamhead" style="${colors(t.team)}">${badge(t.team)}<div><div class="mh-pv-kicker">${batsFirst ? "Batting first" : "Bowling first"}</div>
+            <div class="mh-pv-title">${esc(t.team.name)} XI</div></div></div>
+          <div class="mh-pv-tags">${chips.map((c) => `<span class="mh-chip">${esc(c)}</span>`).join("")}</div>
+          <div class="mh-pv-key"><span>${bar(100, "bat")} Batting</span><span>${bar(100, "bowl")} Bowling</span></div>
+          <div class="mh-pv-xi">${rows}</div>`;
+      }
+      case "balance": {
+        const rows = pv.comparison.map((c, k) => {
+          const split = Math.max(12, Math.min(88, 50 + (c.a - c.b) * 2.5));
+          const lead = c.a > c.b + 1.5 ? "a" : c.b > c.a + 1.5 ? "b" : "";
+          return `<div class="mh-pv-cmp" style="animation-delay:${(0.1 + k * 0.15).toFixed(2)}s">
+            <span class="mh-pv-num ${lead === "a" ? "lead" : ""}">${Math.round(c.a)}</span>
+            <span class="mh-pv-split" style="${colors(a)}"><i class="l" style="width:${split.toFixed(1)}%"></i><i class="r" style="--c1:${b.kits?.limited?.primary ?? "#789"}"></i><em>${esc(c.label)}</em></span>
+            <span class="mh-pv-num ${lead === "b" ? "lead" : ""}">${Math.round(c.b)}</span>
+          </div>`;
+        }).join("");
+        const fav = pv.favourite ? `<b>${esc(pv.favourite.team.name)}</b> favourites · ${pv.favourite.pct}%` : "Too close to call";
+        const battle = pv.first.bestBatter && pv.second.bestBowler
+          ? `<div class="mh-pv-battle"><span class="mh-pv-kicker">Battle to watch</span><div>${esc(pv.first.bestBatter.name)} <small>${esc(a.shortName)}</small> <span class="mh-pv-vs">v</span> ${esc(pv.second.bestBowler.name)} <small>${esc(b.shortName)}</small></div></div>` : "";
+        return `<div class="mh-pv-kicker">Team balance</div>
+          <div class="mh-pv-h2h"><span>${badge(a)}${esc(a.name)}</span><span>${esc(b.name)}${badge(b)}</span></div>
+          ${rows}
+          <div class="mh-pv-verdict"><div><span class="mh-pv-kicker">On paper</span><div>${fav}</div></div>${battle}<div><span class="mh-pv-kicker">Par score</span><div>${pv.par}</div></div></div>`;
+      }
+    }
+    return "";
   }
 
   _formatName() {

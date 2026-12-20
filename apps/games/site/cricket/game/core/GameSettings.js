@@ -19,6 +19,8 @@ export class GameSettings {
     this.showPitchMarkerWhenBatting = false;
     this.controlsCard = false;
     this.commentary = true;
+    /** The pre-match show after the toss: line-ups, balance, conditions. */
+    this.matchPreview = true;
     /** Sledging: the Sledge button, and computer sides having a word. */
     this.sledging = true;
     this.commentaryVoice = true;

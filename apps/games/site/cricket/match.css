@@ -530,6 +530,144 @@
   .mh-keyrow { font-size: 13px; }
 }
 
+/* ---- Pre-match show ------------------------------------------------------------------------------ */
+
+.mh-preview {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(980px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px 16px;
+  background: linear-gradient(180deg, rgba(8, 14, 28, 0.9), rgba(6, 10, 22, 0.94));
+}
+.mh-pv-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; cursor: pointer; animation: mh-pv-in 0.35s ease-out; }
+.mh-pv-kicker { font-size: 12px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mh-accent); }
+.mh-pv-title { font-size: 28px; font-weight: 900; letter-spacing: 0.02em; line-height: 1.1; }
+.mh-pv-badge {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--c1) 0 50%, var(--c2) 50% 100%);
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+.mh-pv-badge span { font-weight: 900; font-style: italic; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px #000, 0 0 6px rgba(0, 0, 0, 0.6); }
+.mh-pv-match { display: flex; align-items: center; justify-content: center; gap: 28px; margin-top: 6px; }
+.mh-pv-match .mh-pv-badge { width: 104px; height: 104px; }
+.mh-pv-match .mh-pv-badge span { font-size: 28px; }
+.mh-pv-vs { font-size: 26px; font-weight: 900; font-style: italic; color: var(--mh-accent); }
+.mh-pv-names { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; text-align: center; font-size: 26px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; }
+.mh-pv-names span:first-child { text-align: right; }
+.mh-pv-names span:last-child { text-align: left; }
+.mh-pv-toss { text-align: center; font-size: 18px; color: var(--mh-ink); }
+.mh-pv-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.mh-pv-tags .mh-chip { font-size: 13px; padding: 3px 10px; }
+.mh-preview[data-kind="team"] .mh-pv-tags { justify-content: flex-start; }
+.mh-pv-teamhead { display: flex; align-items: center; gap: 14px; padding-left: 12px; border-left: 6px solid var(--c1); }
+.mh-pv-key { display: flex; gap: 16px; font-size: 12px; color: var(--mh-dim); }
+.mh-pv-key .mh-pv-bar { width: 18px; }
+.mh-pv-xi { column-width: 380px; column-gap: 18px; }
+.mh-pv-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 42px minmax(0, 0.9fr) 76px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin-bottom: 4px;
+  break-inside: avoid;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  opacity: 0;
+  animation: mh-pv-row 0.4s ease-out forwards;
+}
+.mh-pv-no { font-weight: 900; font-style: italic; color: var(--mh-accent); text-align: right; }
+.mh-pv-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mh-pv-mark { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11px; background: var(--mh-accent); color: #111; vertical-align: 2px; }
+.mh-pv-mark.mh-pv-wk { background: #3d8bfd; color: #fff; }
+.mh-pv-role { font-size: 11px; font-weight: 800; color: var(--mh-dim); letter-spacing: 0.06em; }
+.mh-pv-style { font-size: 13px; color: var(--mh-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mh-pv-skills { display: flex; flex-direction: column; gap: 3px; }
+.mh-pv-bar { display: block; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.mh-pv-bar i { display: block; height: 100%; border-radius: 3px; background: #7fc8ff; }
+.mh-pv-bar.bowl i { background: #ff9d5c; }
+.mh-pv-key .mh-pv-bar { display: inline-block; vertical-align: middle; margin-right: 4px; }
+.mh-pv-h2h { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 20px; font-weight: 900; text-transform: uppercase; }
+.mh-pv-h2h span { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mh-pv-h2h .mh-pv-badge { width: 44px; height: 44px; }
+.mh-pv-h2h .mh-pv-badge span { font-size: 13px; }
+.mh-pv-cmp { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 10px; opacity: 0; animation: mh-pv-row 0.4s ease-out forwards; }
+.mh-pv-num { font-size: 18px; font-weight: 800; text-align: center; color: var(--mh-dim); }
+.mh-pv-num.lead { color: var(--mh-ink); }
+.mh-pv-split { position: relative; display: flex; height: 28px; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
+.mh-pv-split i.l { background: var(--c1); opacity: 0.85; }
+.mh-pv-split i.r { flex: 1; background: var(--c1); opacity: 0.85; }
+.mh-pv-split em { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
+.mh-pv-verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 4px; }
+.mh-pv-verdict > div { padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); font-size: 17px; }
+.mh-pv-verdict small { color: var(--mh-dim); }
+.mh-pv-verdict .mh-pv-vs { font-size: 16px; margin: 0 4px; }
+.mh-pv-say { flex: 0 0 auto; min-height: 2.6em; padding: 8px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); font-style: italic; font-size: 16px; line-height: 1.3; }
+.mh-pv-say:empty { visibility: hidden; }
+.mh-pv-foot { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.mh-pv-dots { display: flex; gap: 6px; margin-right: auto; }
+.mh-pv-dots i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
+.mh-pv-dots i.done { background: rgba(250, 194, 46, 0.5); }
+.mh-pv-dots i.on { background: var(--mh-accent); width: 24px; border-radius: 5px; }
+.mh-pv-skip { flex-direction: column; gap: 0; white-space: nowrap; }
+.mh-pv-next { white-space: nowrap; }
+@keyframes mh-pv-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes mh-pv-row { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 900px), (max-height: 560px) {
+  .mh-preview { padding: 12px 14px 10px; gap: 8px; }
+  .mh-pv-title { font-size: 21px; }
+  .mh-pv-match .mh-pv-badge { width: 72px; height: 72px; }
+  .mh-pv-match .mh-pv-badge span { font-size: 20px; }
+  .mh-pv-names { font-size: 19px; }
+  .mh-pv-toss { font-size: 15px; }
+  .mh-pv-badge { width: 48px; height: 48px; }
+  .mh-pv-badge span { font-size: 14px; }
+  .mh-pv-row { min-height: 28px; font-size: 14px; grid-template-columns: 20px minmax(0, 1fr) 36px minmax(0, 0.8fr) 56px; gap: 6px; }
+  .mh-pv-xi { column-width: 300px; }
+  .mh-pv-say { font-size: 14px; min-height: 2.4em; padding: 6px 10px; }
+  .mh-pv-split { height: 24px; }
+  .mh-pv-verdict > div { font-size: 15px; padding: 8px 10px; }
+  .mh-pv-h2h { font-size: 16px; }
+}
+@media (max-height: 460px) {
+  .mh-preview { gap: 6px; padding: 10px 14px 8px; }
+  .mh-pv-body { gap: 6px; }
+  .mh-pv-key { display: none; }
+  .mh-pv-teamhead .mh-pv-badge { width: 38px; height: 38px; }
+  .mh-pv-teamhead .mh-pv-badge span { font-size: 11px; }
+  .mh-pv-title { font-size: 18px; }
+  .mh-pv-tags .mh-chip { font-size: 12px; padding: 2px 8px; }
+  .mh-pv-row { min-height: 24px; margin-bottom: 3px; font-size: 13px; }
+  .mh-pv-match .mh-pv-badge { width: 60px; height: 60px; }
+  .mh-pv-cmp { gap: 8px; }
+  .mh-pv-split { height: 20px; }
+  .mh-pv-say { min-height: 0; font-size: 13px; padding: 5px 10px; }
+  .mh-pv-foot .mh-btn { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
+}
+@media (max-width: 600px) {
+  .mh-pv-style { display: none; }
+  .mh-pv-row { grid-template-columns: 20px minmax(0, 1fr) 36px 56px; }
+  .mh-pv-match { gap: 16px; }
+  .mh-pv-h2h .mh-pv-badge { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mh-pv-row, .mh-pv-cmp, .mh-pv-body { animation: none; opacity: 1; }
+}
+
 /* Keyboard hints mean nothing on a touch screen. */
 @media (hover: none) and (pointer: coarse) {
   .mh kbd, .mh .mh-key { display: none; }

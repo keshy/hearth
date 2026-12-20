@@ -140,6 +140,15 @@ await page.getByRole("button", { name: "Heads" }).click();
 await sleep(400);
 const choose = page.getByRole("button", { name: "Bat", exact: true });
 if (await choose.isVisible().catch(() => false)) await choose.click();
+// Pre-match show: first slide, tap on to the XI, then Space skips to the game.
+await waitFor((s) => s.phase === 9, 5000);
+await sleep(1200);
+await shot("30b-preview-intro");
+await page.locator(".mh-pv-next").click();
+await sleep(2200);
+await shot("30c-preview-xi");
+await page.keyboard.press("Space");
+await waitFor((s) => s.phase !== 9, 3000);
 await sleep(800);
 let follow = false;
 for (let ball = 0; ball < 8; ball++) {

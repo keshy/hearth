@@ -15,6 +15,7 @@ import { PitchConditions } from "../../sim/physics/PitchConditions.js";
 import { BallPhysics } from "../../sim/physics/BallPhysics.js";
 import { CommentaryEngine } from "../../sim/commentary/CommentaryEngine.js";
 import { CommentaryBank } from "../../sim/commentary/CommentaryBank.js";
+import { MatchPreview } from "../../sim/commentary/MatchPreview.js";
 import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
 import { BowlingIntent, DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
 import { MatchEventKind } from "../../sim/events/MatchEvents.js";
@@ -34,7 +35,7 @@ import { MatchField } from "./MatchField.js";
 import { MatchHud, typeName } from "./MatchHud.js";
 import { MatchOnline } from "./MatchOnline.js";
 
-export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote");
+export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote", "Preview");
 
 const UI_GOLD = new Color(0.98, 0.76, 0.18);
 const UI_BAD = new Color(1, 0.42, 0.36);
@@ -255,8 +256,52 @@ export class MatchController {
 
   _afterToss() {
     this._flushEvents();
-    this.phase = Phase.PreOver;
     this._refreshScore();
+    const fresh = this.s.match.inningsList.length === 1 && this.s.innings.legalBalls === 0 && this.s.innings.currentOver === 0;
+    if (this.settings.matchPreview && fresh && !this.online && this.cfg.practice === PracticeMode.None && !this._previewShown) this._beginPreview();
+    else this._setPhase(Phase.PreOver);
+  }
+
+  // ---- Pre-match show ---------------------------------------------------------------------
+
+  _beginPreview() {
+    this._previewShown = true;
+    this.preview = MatchPreview.build({
+      session: this.s, stadium: this.cfg.stadium, formatName: this._formatName(), night: !!this.cfg.night, seed: this.cfg.seed,
+    });
+    this.previewSlide = -1;
+    this.director.mode = CamMode.Orbit;
+    this._setPhase(Phase.Preview);
+    this.nextPreviewSlide();
+  }
+
+  /** Moves the show on a slide; past the last one, starts the match. */
+  nextPreviewSlide() {
+    if (this.phase !== Phase.Preview) return;
+    this.previewSlide++;
+    const slide = this.preview.slides[this.previewSlide];
+    if (!slide) { this.skipPreview(); return; }
+    this._slideT = 0;
+    this._slideIdle = 0;
+    this.voice.play(slide.lines);
+  }
+
+  skipPreview() {
+    if (this.phase !== Phase.Preview) return;
+    this.voice.clear();
+    this.preview = null;
+    this.director.setDelivery(this.settings.camera);
+    this._setPhase(Phase.PreOver);
+  }
+
+  _stepPreview(dt) {
+    if (Input.getKeyDown("Space") || Input.getKeyDown("Enter") || Input.getKeyDown("NumpadEnter")) { this.skipPreview(); return; }
+    const tapped = Input.getMouseButtonDown(0) || (Input.touchCount > 0 && Input.getTouch(0).phase === TouchPhase.Began);
+    if (Input.getKeyDown("ArrowRight") || tapped) { this.nextPreviewSlide(); return; }
+    this._slideT += dt;
+    // Each slide lasts as long as the commentators talk over it, then a beat to take it in.
+    this._slideIdle = this.voice.idle ? this._slideIdle + dt : 0;
+    if ((this._slideT > 5 && this._slideIdle > 1.4) || this._slideT > 18) this.nextPreviewSlide();
   }
 
   _startPractice() {
@@ -360,6 +405,7 @@ export class MatchController {
     this._phaseTime += dt;
     switch (this.phase) {
       case Phase.Toss: if (this.online) this._onlineToss(); break;
+      case Phase.Preview: this._stepPreview(dt); break;
       case Phase.Remote: this._stepRemote(); break;
       case Phase.PreOver: this._stepPreOver(); break;
       case Phase.PreBall: this._stepPreBall(); break;

@@ -52,6 +52,8 @@ export class Match {
   toss(tossWinnerTeamId, electToBat) {
     const winner = tossWinnerTeamId === this.home.teamId ? this.home : this.away;
     const loser = winner === this.home ? this.away : this.home;
+    this.tossWinnerId = winner.teamId;
+    this.electedToBat = !!electToBat;
     this._firstToBat = electToBat ? winner : loser;
     this._startInnings(this._firstToBat, this.other(this._firstToBat), null);
   }
