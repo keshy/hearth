@@ -1,6 +1,6 @@
 import { books, forgetPhoto, monthOf, newId, photoURL, shrink, storeId, uploadPhoto } from "./js/store.js";
 import { CATEGORY_NAMES, byCategory, catalog, categoryEmoji, distanceKm, insights, itemKey, money, months, search, storeSummary } from "./js/stats.js";
-import { clean, geocode, mismatch, readerSystem } from "./js/receipts.js";
+import { clean, geocode, mismatch, placeName, readerSystem } from "./js/receipts.js";
 import { callLLM, jsonIn } from "./js/llm.js";
 import * as assistant from "./js/assistant.js";
 import { PALETTE, bars, donut, lines, sparkline } from "./js/charts.js";
@@ -114,6 +114,8 @@ function overview(v) {
   const topStore = storeSummary(rs.filter((r) => monthOf(r.date) === month), state.data.stores)[0];
   const yearTotal = ms.reduce((a, m) => a + m.total, 0);
 
+  const nudge = homeNudge();
+  if (nudge) page.append(nudge);
   page.append(el("section", { class: "kpis" },
     kpi("This month", fmt(thisM.total), lastSoFar ? `${pace >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(pace * 100))}% vs last month so far` : `${thisM.count} receipt${thisM.count === 1 ? "" : "s"}`, pace > 0.1 ? "up" : pace < -0.1 ? "down" : ""),
     kpi("Last month", fmt(lastM.total), `${lastM.count} receipt${lastM.count === 1 ? "" : "s"}`),
@@ -156,6 +158,13 @@ function overview(v) {
     el("ul", { class: "list rows" }, state.summaries.slice(0, 6).map((s) => el("li", {}, el("a", { href: `#/store/${encodeURIComponent(s.store.id)}` },
       el("span", { class: "r-main" }, el("b", { text: s.store.name }), el("small", { text: `${s.visits} visit${s.visits > 1 ? "s" : ""} · avg ${fmt(s.avg)} · last ${niceDate(s.last)}` })),
       el("span", { class: "r-amt", text: fmt(s.total) })))))));
+}
+
+// homeNudge asks for the home address until it's set; trips and distances need it.
+function homeNudge() {
+  if (state.data.settings.home?.address) return null;
+  return el("div", { class: "notice nudge" }, el("span", { text: "🏠 Add your home address so Selavu can tell how far each store is and plan trips from home." }),
+    el("button", { type: "button", class: "small", onclick: openSettings }, "Set home"));
 }
 
 function kpi(label, value, sub, tone = "") {
@@ -680,6 +689,7 @@ function drawChat() {
   if (!state.chat.length) {
     log.append(el("div", { class: "ask-hello" }, el("span", { class: "big-emoji", text: "✨" }), el("h1", { text: "Ask Selavu" }),
       el("p", { class: "muted", text: state.data.receipts.length ? `I know ${state.items.size} items at ${state.data.stores.length} stores from your last year of receipts. Ask where things are cheapest, or give me a shopping list and I'll plan the trip.` : "Add some receipts first and I'll know your prices. I can still look things up on the web." }),
+      state.data.settings.home?.address ? el("p", { class: "home-line" }, `🏠 Planning from ${state.data.settings.home.address} · `, el("button", { type: "button", class: "quiet small", onclick: openSettings }, "change")) : homeNudge(),
       el("div", { class: "chips-row" }, assistant.STARTERS.map((q) => el("button", { type: "button", class: "ghost small", onclick: () => ask(q) }, q)))));
   }
   for (const m of state.chat) {
@@ -727,18 +737,33 @@ async function ask(text) {
 
 // ---------- settings ----------
 
-$("open-settings").addEventListener("click", () => {
+function openSettings() {
   $("s-home").value = state.data.settings.home?.address || "";
   $("s-currency").value = cur();
   $("s-home-note").textContent = state.data.settings.home?.lat != null ? "📍 Found on the map." : "";
   $("settings").showModal();
+}
+$("open-settings").addEventListener("click", openSettings);
+$("s-locate").addEventListener("click", () => {
+  const note = $("s-home-note");
+  if (!navigator.geolocation) { note.textContent = "This browser can't share its location; type the address instead."; return; }
+  note.textContent = "Finding where you are…";
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    const { latitude: lat, longitude: lng } = pos.coords;
+    const addr = await placeName(lat, lng);
+    if (!addr) { note.textContent = "Found you, but not a street address; type it instead."; return; }
+    $("s-home").value = addr;
+    state.locatedHome = { address: addr, lat, lng };
+    note.textContent = "📍 That's where this device is now. Fix the address if it's a little off, then Save.";
+  }, () => { note.textContent = "Location wasn't shared; type the address instead."; }, { enableHighAccuracy: true, timeout: 15000 });
 });
 $("settings").addEventListener("close", async () => {
   if ($("settings").returnValue !== "save") return;
   const next = { ...state.data.settings, currency: $("s-currency").value };
   const addr = $("s-home").value.trim();
   if (addr !== (state.data.settings.home?.address || "")) {
-    const where = addr ? await geocode(addr) : null;
+    const located = state.locatedHome?.address === addr ? state.locatedHome : null;
+    const where = located || (addr ? await geocode(addr) : null);
     next.home = addr ? { address: addr, lat: where?.lat ?? null, lng: where?.lng ?? null } : undefined;
     if (addr && !where) toast("Couldn't find that address on the map; distances won't show.", 5000);
   }

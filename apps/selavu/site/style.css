@@ -43,6 +43,10 @@ a { text-decoration: none; }
 .hero h1 { font-size: 26px; }
 .hero p { max-width: 560px; }
 
+.nudge { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.home-line { color: var(--muted); font-size: 14px; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 2px; }
+#s-locate { justify-self: start; }
+
 /* ---------- KPI cards ---------- */
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .kpi { display: grid; gap: 2px; padding: 14px 16px; }

@@ -116,3 +116,13 @@ test("answers render as safe, light markdown", () => {
   assert.deepEqual(jsonIn('Sure!\n```json\n{"a":1}\n```'), { a: 1 });
   assert.equal(jsonIn("no json"), null);
 });
+
+test("the assistant always knows where home is, or that it isn't set", () => {
+  const items = catalog(receipts);
+  const base = { items, stores, summaries: storeSummary(receipts, stores), receipts };
+  assert.match(context({ ...base, settings: {} }, ""), /Home address: not set\. If a question needs it, ask them to add it/);
+  assert.match(context({ ...base, settings: { home: { address: "42 Home Lane, Mountain View", lat: null, lng: null } } }, ""), /Home: 42 Home Lane, Mountain View \(not found on the map/);
+  const s = system({ ...base, settings: { home: { address: "42 Home Lane", lat: 37.38, lng: -122.08 } } }, "plan a trip");
+  assert.match(s, /Home: 42 Home Lane \(37\.3800, -122\.0800\)/);
+  assert.match(s, /every trip starts and ends at home/);
+});

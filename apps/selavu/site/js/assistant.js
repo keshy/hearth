@@ -20,12 +20,13 @@ export const STARTERS = [
 export function context({ items, stores, summaries, receipts, settings }, question = "", now = new Date()) {
   const cur = settings.currency || "USD";
   const home = settings.home?.lat != null ? settings.home : null;
+  const homeAddress = settings.home?.address || "";
   const byId = new Map(stores.map((s) => [s.id, s]));
   const sum = new Map(summaries.map((s) => [s.store.id, s]));
   const name = (id) => byId.get(id)?.name || id;
   const out = [];
   out.push(`Today is ${now.toISOString().slice(0, 10)}. Money is in ${cur}.`);
-  out.push(home ? `Home: ${home.address} (${home.lat.toFixed(4)}, ${home.lng.toFixed(4)}).` : "Home address: not set.");
+  out.push(home ? `Home: ${home.address} (${home.lat.toFixed(4)}, ${home.lng.toFixed(4)}).` : homeAddress ? `Home: ${homeAddress} (not found on the map, so no distances).` : "Home address: not set. If a question needs it, ask them to add it in Selavu's settings (⚙️).");
   out.push("\nStores (name | address | distance from home | visits | spent | last visit):");
   for (const s of stores) {
     const st = sum.get(s.id);
@@ -59,7 +60,8 @@ export function system(data, question, now) {
 How to answer:
 - Use their own prices first, and say when a price is old (more than about 2 months). For things their receipts don't cover, you may search the web for typical current prices at nearby stores, and say that's from the web.
 - "Where is X cheapest": name the store, the price per unit and when it was paid, and the runner-up. Mention if the difference is small.
-- Planning store visits for a list: decide which store to buy each thing at, balancing price against extra stops and distance from home. Group the list by store, give a sensible order for the trip (closest first or a loop), say what it should cost roughly and how much the plan saves against buying everything at one store. If an item has never been bought, suggest the likeliest store among theirs.
+- The family's home address is below. "Near me", "nearby" and "on my way" mean near home, and every trip starts and ends at home unless they say otherwise.
+- Planning store visits for a list: decide which store to buy each thing at, balancing price against extra stops and distance from home. Group the list by store, give a sensible order for the trip as a loop from home and back (name roughly how far each stop is), say what it should cost roughly and how much the plan saves against buying everything at one store. If an item has never been bought, suggest the likeliest store among theirs.
 - Spending questions: give the numbers plainly, with a short comparison when useful.
 - Be brief and practical. Use short paragraphs and "- " bullet lists; **bold** for store names in plans. No tables.
 

@@ -88,3 +88,16 @@ export async function geocode(query) {
     return null;
   }
 }
+
+// placeName turns a point back into a street address, or "".
+export async function placeName(lat, lng) {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat=${lat}&lon=${lng}`, { headers: { Accept: "application/json" } });
+    if (!res.ok) return "";
+    const a = (await res.json()).address || {};
+    const street = [a.house_number, a.road].filter(Boolean).join(" ");
+    return [street, a.city || a.town || a.village || a.suburb, a.state, a.postcode].filter(Boolean).join(", ");
+  } catch {
+    return "";
+  }
+}
