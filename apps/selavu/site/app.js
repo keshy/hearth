@@ -85,6 +85,11 @@ function addLabel(text = "＋ Add a receipt", cls = "btn") {
   return el("label", { class: `${cls} file-btn`, for: "add-input" }, text);
 }
 
+// On phones and tablets the camera opens straight away; elsewhere it's hidden.
+function cameraLabel(text = "📷 Take a photo", cls = "btn") {
+  return el("label", { class: `${cls} file-btn only-touch`, for: "camera-input" }, text);
+}
+
 function overview(v) {
   const rs = state.data.receipts;
   const page = el("div", { class: "page wide" });
@@ -94,7 +99,7 @@ function overview(v) {
       el("img", { src: "icon.svg", alt: "", width: 72, height: 72 }),
       el("h1", { text: "Snap a receipt to start" }),
       el("p", { class: "muted", text: "Selavu reads each receipt: the store, the date and every item with its price. Over time it shows where the money goes, how prices move at each store, and where things are cheapest. Groceries, gas, restaurants, the pharmacy: any bill works." }),
-      el("div", { class: "row wrap center" }, addLabel("📷 Add receipts"), el("a", { class: "btn ghost", href: "#/add", onclick: () => manual() }, "✍️ Type one in"))));
+      el("div", { class: "row wrap center" }, cameraLabel(), addLabel("🖼️ Upload receipts", "btn ghost"), el("a", { class: "btn ghost", href: "#/add", onclick: () => manual() }, "✍️ Type one in"))));
     return;
   }
   const now = new Date();
@@ -171,7 +176,7 @@ function receiptsView(v) {
   v.append(page);
   const q = el("input", { type: "search", placeholder: "Search stores and items", "aria-label": "Search receipts", value: sessionStorage.getItem("selavu.rq") || "" });
   const list = el("div", { class: "months" });
-  page.append(el("div", { class: "row head-row" }, el("h1", { class: "grow", text: "Receipts" }), el("a", { class: "btn ghost small", href: "#/add", onclick: () => manual() }, "✍️ Type one in"), addLabel("📷 Add", "btn small")), q, list);
+  page.append(el("div", { class: "row head-row" }, el("h1", { class: "grow", text: "Receipts" }), el("a", { class: "btn ghost small", href: "#/add", onclick: () => manual() }, "✍️ Type one in"), cameraLabel("📷 Snap", "btn small"), addLabel("⬆️ Upload", "btn ghost small")), q, list);
   const draw = () => {
     sessionStorage.setItem("selavu.rq", q.value);
     const words = itemKey(q.value).split(" ").filter(Boolean);
@@ -245,14 +250,16 @@ async function removeReceipt(r) {
 
 // ---------- adding and reviewing receipts ----------
 
-$("add-input").addEventListener("change", () => {
-  const files = [...($("add-input").files || [])];
-  $("add-input").value = "";
+function picked(input) {
+  const files = [...(input.files || [])];
+  input.value = "";
   if (!files.length) return;
   for (const file of files) state.queue.push({ id: newId(), file, state: "waiting", found: 0 });
   location.hash === "#/add" ? route() : (location.hash = "#/add");
   work();
-});
+}
+$("add-input").addEventListener("change", () => picked($("add-input")));
+$("camera-input").addEventListener("change", () => picked($("camera-input")));
 
 function manual() {
   state.queue.push({ id: newId(), state: "review", manual: true, receipt: { store: { name: "", chain: "", address: "", city: "", lat: null, lng: null }, date: today(), time: "", currency: cur(), category: "Other", items: [blankLine()], subtotal: 0, tax: 0, total: 0, payment: "", note: "" } });
@@ -317,12 +324,12 @@ function findDuplicate(r, sid) {
 function addView(v) {
   const page = el("div", { class: "page" });
   v.append(page);
-  page.append(el("div", { class: "row head-row" }, el("h1", { class: "grow", text: "Add receipts" }), addLabel("📷 More", "btn ghost small")));
+  page.append(el("div", { class: "row head-row" }, el("h1", { class: "grow", text: "Add receipts" }), cameraLabel("📷 Another", "btn small"), addLabel("⬆️ Upload", "btn ghost small")));
   const list = el("div", { class: "stack", id: "queue" });
   page.append(list);
   if (!state.queue.length) {
-    list.append(el("section", { class: "card hero" }, el("p", { class: "muted", text: "Take a photo of a receipt, or choose several from your photos. Each is read in turn and shown here to check before it's saved." }),
-      el("div", { class: "row wrap center" }, addLabel("📷 Choose receipts"), el("button", { type: "button", class: "ghost", onclick: () => { manual(); route(); } }, "✍️ Type one in"))));
+    list.append(el("section", { class: "card hero" }, el("p", { class: "muted", text: "Take a photo of a receipt, or upload several photos or files. Each is read in turn and shown here to check before it's saved." }),
+      el("div", { class: "row wrap center" }, cameraLabel(), addLabel("🖼️ Choose receipts", "btn ghost"), el("button", { type: "button", class: "ghost", onclick: () => { manual(); route(); } }, "✍️ Type one in"))));
     return;
   }
   for (const job of state.queue) list.append(jobCard(job));

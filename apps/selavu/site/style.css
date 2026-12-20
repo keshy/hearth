@@ -12,15 +12,23 @@ a { text-decoration: none; }
 .top .tabs a:hover { color: var(--fg); }
 .top .tabs a.on { background: var(--card); color: var(--fg); box-shadow: var(--shadow-1); }
 .top .tabs b { font-weight: 600; }
-.add-btn { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-weight: 650; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.add-btn { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-weight: 650; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .add-btn input, .file-btn input { display: none; }
+.add-btn b { font-weight: inherit; }
+.only-touch { display: none !important; }
+@media (pointer: coarse), (max-width: 760px) {
+  .only-touch { display: inline-flex !important; }
+  span.only-touch, b.only-touch { display: inline !important; }
+  .no-touch { display: none !important; }
+}
 .file-btn { cursor: pointer; }
-.icon-btn { min-height: 38px; width: 38px; padding: 0; border-radius: 50%; background: transparent; border: 1px solid var(--line); color: var(--fg); font-size: 16px; }
+.icon-btn { flex: none; min-height: 38px; width: 38px; padding: 0; border-radius: 50%; background: transparent; border: 1px solid var(--line); color: var(--fg); font-size: 16px; }
 .icon-btn:hover { background: var(--bg-2); filter: none; }
 
 .view { padding-bottom: 90px; }
 .page.wide { max-width: 1180px; }
-.head-row { margin-top: 4px; }
+.head-row { margin-top: 4px; flex-wrap: wrap; }
+.head-row h1 { min-width: 50%; }
 .crumb { color: var(--muted); font-size: 14px; font-weight: 500; }
 .crumb:hover { color: var(--fg); }
 .center { justify-content: center; }
@@ -221,4 +229,8 @@ button.primary { min-width: 140px; }
   .rc-head { flex-wrap: wrap; }
   .form-grid .wide { grid-column: span 2; }
   .kpi b { font-size: 20px; }
+}
+@media (max-width: 430px) {
+  .top { gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .top .brand { display: none; }
 }

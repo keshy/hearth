@@ -25,7 +25,8 @@
       <a href="#/ask" data-tab="ask"><span aria-hidden="true">✨</span><b>Ask</b></a>
     </nav>
     <div class="grow"></div>
-    <label class="add-btn" title="Add receipts">＋ <span>Add receipt</span><input type="file" id="add-input" accept="image/*" multiple></label>
+    <label class="add-btn only-touch" title="Take a photo of a receipt">📷 <span>Snap</span><input type="file" id="camera-input" accept="image/*" capture="environment"></label>
+    <label class="add-btn" title="Upload receipt photos or files"><b class="no-touch">＋</b><b class="only-touch">⬆️</b> <span><span class="no-touch">Add receipt</span><span class="only-touch">Upload</span></span><input type="file" id="add-input" accept="image/*" multiple></label>
     <button type="button" class="icon-btn" id="open-settings" title="Settings" aria-label="Settings">⚙️</button>
     <button class="theme-toggle" data-hearth-theme-toggle></button>
   </header>
