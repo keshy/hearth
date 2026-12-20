@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Selavu</title>
+  <meta name="description" content="The house's spending from receipt photos: item prices by store, a spending map, and a shopping assistant.">
+  <meta name="theme-color" content="#0f8a66">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="/_hearth/theme.css">
+  <link rel="stylesheet" href="/_hearth/kit.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar top">
+    <a class="back" id="portal-link" href="/">All apps</a>
+    <a class="brand" href="#/"><img src="icon.svg" alt="" width="30" height="30"><span>Selavu</span></a>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <a href="#/" data-tab="overview"><span aria-hidden="true">📊</span><b>Overview</b></a>
+      <a href="#/receipts" data-tab="receipts"><span aria-hidden="true">🧾</span><b>Receipts</b></a>
+      <a href="#/items" data-tab="items"><span aria-hidden="true">🏷️</span><b>Prices</b></a>
+      <a href="#/map" data-tab="map"><span aria-hidden="true">🗺️</span><b>Map</b></a>
+      <a href="#/ask" data-tab="ask"><span aria-hidden="true">✨</span><b>Ask</b></a>
+    </nav>
+    <div class="grow"></div>
+    <label class="add-btn" title="Add receipts">＋ <span>Add receipt</span><input type="file" id="add-input" accept="image/*" multiple></label>
+    <button type="button" class="icon-btn" id="open-settings" title="Settings" aria-label="Settings">⚙️</button>
+    <button class="theme-toggle" data-hearth-theme-toggle></button>
+  </header>
+
+  <main id="view" class="view" aria-live="polite"></main>
+
+  <dialog id="settings" class="sheet">
+    <form method="dialog" id="settings-form">
+      <h2>Settings</h2>
+      <label>Home address <small>for distances and trip plans</small>
+        <input id="s-home" placeholder="123 Main St, San Jose, CA" autocomplete="street-address">
+      </label>
+      <p class="note" id="s-home-note"></p>
+      <label>Currency
+        <select id="s-currency">
+          <option value="USD">US dollar ($)</option>
+          <option value="INR">Indian rupee (₹)</option>
+          <option value="EUR">Euro (€)</option>
+          <option value="GBP">Pound (£)</option>
+          <option value="CAD">Canadian dollar</option>
+        </select>
+      </label>
+      <p class="note">Receipts and their photos are kept on the home server for a year, then removed automatically. Store locations come from OpenStreetMap.</p>
+      <div class="row-end">
+        <button class="ghost" value="cancel">Cancel</button>
+        <button class="primary" id="s-save" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="viewer" class="viewer" aria-label="Receipt photo"><img id="viewer-img" alt="Receipt"></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

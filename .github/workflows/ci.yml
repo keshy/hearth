@@ -43,8 +43,9 @@ jobs:
           node apps/astroscience/test/planets.test.mjs
           node apps/astroscience/test/chart.test.mjs
           node apps/astroscience/test/consult.test.mjs
-      - name: Storyboard helpers, game rules and Chandramouli
+      - name: Storyboard helpers, game rules, Chandramouli and Selavu
         run: |
           node --test apps/storyboard/test/*.test.mjs
           node --test apps/games/test/*.test.mjs
           node --test apps/chandramouli/test/*.test.mjs
+          node --test apps/selavu/test/*.test.mjs

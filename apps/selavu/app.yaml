@@ -1,0 +1,15 @@
+title: Selavu
+description: The house's spending, from photos of receipts. Every item's price is tracked by store over the last year, purchases show on a map, and an assistant finds the cheapest place for things and plans shopping trips.
+kind: static
+icon: /icon.svg
+tags: [money, home, shopping]
+# Only site/ is published; test/ holds checks for receipts, prices and storage.
+output: site
+# llm reads receipts (photos, with search to place the store) and answers
+# questions; image keeps the receipt photos.
+capabilities: [llm, image]
+# A stack of receipts is read one by one, and the assistant chats.
+llm_per_10_minutes: 60
+# image_per_day allows receipt photos without the admin password (5 a day
+# per unit), and Selavu never paints, so this is 60 receipts a day.
+image_per_day: 12
