@@ -134,8 +134,11 @@ function canvas(w, h) {
 }
 
 export const StadiumBuilder = {
-  /** Builds the ground. Adds view.root to Engine.world when the engine is running. */
-  build(stadium, boundaryRadius, pitch, night) {
+  /**
+   * Builds the ground. Adds view.root to Engine.world when the engine is running.
+   * whiteBall: limited-overs cricket, so the sight screens are black rather than white.
+   */
+  build(stadium, boundaryRadius, pitch, night, { whiteBall = false } = {}) {
     const view = new StadiumView();
     view.boundaryRadius = boundaryRadius;
     const root = group(`Stadium_${stadium.id}`, Engine.world);
@@ -159,7 +162,7 @@ export const StadiumBuilder = {
     buildInnerCircle(root);
     buildPitch(root, pitch, view);
     buildStands(venue, stadium, R, night, view);
-    buildSightScreens(venue, R);
+    buildSightScreens(venue, R, whiteBall);
     if (stadium.floodlights) buildFloodlights(venue, R, night);
     view.sun = buildLighting(root, night, view);
     return view;
@@ -396,11 +399,12 @@ function buildCrowd(venue, rakes, R, fill, teamColors) {
   return { torsos, heads };
 }
 
-function buildSightScreens(venue, R) {
-  const white = Mats.lit(new Color(0.96, 0.96, 0.96), 0.05);
+/** The screen behind the bowler's arm contrasts with the ball: black for the white ball, white for red or pink. */
+function buildSightScreens(venue, R, whiteBall) {
+  const screen = whiteBall ? Mats.lit(new Color(0.04, 0.04, 0.05), 0.08) : Mats.lit(new Color(0.96, 0.96, 0.96), 0.05);
   const frame = Mats.lit(new Color(0.18, 0.19, 0.21), 0.3);
   for (const end of [1, -1]) {
-    MeshUtil.part("SightScreen", PrimitiveType.Cube, venue, v3(0, 4, end * (R + 7)), v3(16, 8, 0.6), white);
+    MeshUtil.part("SightScreen", PrimitiveType.Cube, venue, v3(0, 4, end * (R + 7)), v3(16, 8, 0.6), screen);
     MeshUtil.part("SightScreenFrame", PrimitiveType.Cube, venue, v3(0, 4.1, end * (R + 7.4)), v3(16.6, 8.6, 0.3), frame);
     for (const x of [-6, 0, 6])
       MeshUtil.part("SightScreenLeg", PrimitiveType.Cube, venue, v3(x, 1.5, end * (R + 8.6)), v3(0.25, 3, 2.4), frame, Q.euler(end * -28, 0, 0));

@@ -21,7 +21,7 @@ export function uiScale() {
  * Touch: swipe the way the ball should go (longer = harder), tap to defend, LOFT/FRONT/BACK toggles.
  */
 export class BattingInput {
-  /** Degrees per second the aim turns while a direction is held (tap to nudge, hold to sweep). */
+  /** Degrees per second the aim turns from one held direction to another (e.g. left, then up+left). */
   static AimTurnRate = 220;
   /** Swipe travel (reference px) at which a flick commits to a shot. */
   static SwipeCommitPx = 70;
@@ -36,6 +36,7 @@ export class BattingInput {
     this.touchFoot = Footwork.Auto;
     /** Batter-frame aim (0 straight, +off side, -leg side). Null until the player aims; then the shot goes there. */
     this.aimDeg = null;
+    this._aimHeld = false;
     /** 0 soft, 1 normal, 2 power; kept from ball to ball. */
     this.powerLevel = 1;
     this._touchStart = { x: 0, y: 0 };
@@ -53,6 +54,7 @@ export class BattingInput {
 
   resetBall() {
     this.aimDeg = null;
+    this._aimHeld = false;
     this.touchLoft = false;
     this.touchFoot = Footwork.Auto;
     this._touching = false;
@@ -89,13 +91,21 @@ export class BattingInput {
     this.stepAim(held, hand, autoAngle, dt);
   }
 
-  /** Turns the aim toward a held world direction (pure: used by updateAim and tests). */
+  /**
+   * Points the aim along a held world direction (pure: used by updateAim and tests). A fresh press aims
+   * straight there; changing keys while still holding turns the aim across, so released mid-turn it can
+   * rest at any angle.
+   */
   stepAim(held, hand, autoAngle, dt) {
-    if (V.sqrMagnitude(held) < 1e-4) return;
+    if (V.sqrMagnitude(held) < 1e-4) {
+      this._aimHeld = false;
+      return;
+    }
     const target = BattingInput.batterAngle(held, hand);
-    const current = this.aimDeg ?? autoAngle;
-    this.aimDeg = Mathf.moveTowardsAngle(current, target, BattingInput.AimTurnRate * dt);
+    if (!this._aimHeld || this.aimDeg == null) this.aimDeg = target;
+    else this.aimDeg = Mathf.moveTowardsAngle(this.aimDeg, target, BattingInput.AimTurnRate * dt);
     this.aimDeg = Mathf.deltaAngle(0, this.aimDeg);
+    this._aimHeld = true;
   }
 
   /** World ground direction from the held arrow/WASD keys: up = past the bowler, down = behind, left/right = screen sides. */
@@ -147,7 +157,9 @@ export class BattingInput {
     if (!ground && !loft && !defend) return null;
     if (defend) return ShotIntent.defend(t, BattingInput.keyFoot());
 
-    const angle = this.aimDeg ?? autoAngle;
+    // Keys held as the swing starts say where it goes, even if the aim arrow hasn't caught up.
+    const held = BattingInput.heldDirection(BattingInput.camForward(), BattingInput.camRight());
+    const angle = V.sqrMagnitude(held) >= 1e-4 ? BattingInput.batterAngle(held, hand) : this.aimDeg ?? autoAngle;
     return new ShotIntent({
       command: ShotCommand.Play,
       directionDeg: angle,

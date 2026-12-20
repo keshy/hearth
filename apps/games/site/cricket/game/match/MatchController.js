@@ -211,7 +211,7 @@ export class MatchController {
     this.root.name = "Match";
     Engine.world.add(this.root);
 
-    this._stadium = StadiumBuilder.build(cfg.stadium, setup.boundaryRadius, setup.pitch, cfg.night);
+    this._stadium = StadiumBuilder.build(cfg.stadium, setup.boundaryRadius, setup.pitch, cfg.night, { whiteBall: cfg.rules.format !== MatchFormat.Test });
     this.root.add(this._stadium.root);
     this.director.boundaryRadius = setup.boundaryRadius;
     this.director.ball = () => (this._ball != null ? this._ball.position.clone() : V.zero);
@@ -403,6 +403,8 @@ export class MatchController {
 
   _step(dt) {
     this._phaseTime += dt;
+    // Aim before polling the swing, so a direction pressed with the shot key counts this frame.
+    if (this._aimArrow != null) this._updateAim(dt);
     switch (this.phase) {
       case Phase.Toss: if (this.online) this._onlineToss(); break;
       case Phase.Preview: this._stepPreview(dt); break;
@@ -413,7 +415,6 @@ export class MatchController {
       case Phase.Flight: this._stepFlight(dt * Mathf.clamp(this.settings.deliverySpeed, 0.4, 1)); break;
       case Phase.Outcome: this._stepOutcome(); break;
     }
-    if (this._aimArrow != null) this._updateAim(dt);
   }
 
   _setPhase(p) {
@@ -606,8 +607,9 @@ export class MatchController {
   }
 
   _buildBall() {
+    // White ball in limited-overs cricket; red in Tests, pink under lights.
     const white = this.cfg.rules.format !== MatchFormat.Test;
-    const ballColor = white ? new Color(0.97, 0.97, 0.95) : new Color(0.65, 0.06, 0.06);
+    const ballColor = white ? new Color(0.97, 0.97, 0.95) : this.cfg.night ? new Color(0.93, 0.3, 0.55) : new Color(0.65, 0.06, 0.06);
     this._ball = part("Ball", "sphere", this.root, V.zero, V.mul(V.one, 0.1), Mats.lit(ballColor, 0.7));
     this._ball.castShadow = true;
     const seam = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.045, 6, 40), Mats.lit(white ? new Color(0.62, 0.64, 0.6) : new Color(0.95, 0.9, 0.78), 0.3));

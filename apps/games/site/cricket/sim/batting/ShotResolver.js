@@ -105,16 +105,17 @@ export class ShotResolver {
     const suit = ShotCatalog.suitability(shot, bandLength, ball.line, ball.spinner);
     const tech = (skills.technique + (ball.spinner ? skills.vsSpin : skills.vsPace)) / 200;
     const falseMult = (form?.falseMult ?? 1) * (form?.lapse ? 2.6 : 1);
-    result.contact = rollContact(result.timing, shot, suit, tech, intent.power, ball, falseMult, rng);
+    result.contact = rollContact(result.timing, shot, suit, tech, intent.power, ball, falseMult, rng, intent.lofted);
 
     if (!result.madeContact) return result;
 
-    computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng);
+    const scale = ShotResolver.timingWindowScale(skills.timing, assist) * (form?.windowMult ?? 1);
+    computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, Math.abs(error) / scale, suit);
     return result;
   }
 }
 
-function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng) {
+function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loftIntent = false) {
   if (timing === TimingGrade.Missed) return ContactQuality.Miss;
 
   // False-shot probability: timing sets the base, then technique, movement and shot risk scale it.
@@ -124,9 +125,12 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng) {
     : 0.6;
   const defensive = shot.type === ShotType.ForwardDefence || shot.type === ShotType.BackDefence;
   // Playing within yourself (low power) keeps the head still and the bat straight.
-  const shotRisk = defensive
+  let shotRisk = defensive
     ? 0.35
     : (1 + 2 * shot.risk * (1 - suit) + (1 - suit)) * (0.5 + 0.5 * clamp(power, 0, 1));
+  // Going aerial means committing early and swinging through the line: far less margin for error,
+  // and less still when trying to hit it out of the ground.
+  if (!defensive && (shot.lofted || loftIntent)) shotRisk *= LoftRisk + LoftPowerRisk * clamp(power, 0, 1) ** 2;
   const pFalse = Math.min(0.92, baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk * falseMult);
 
   if (rng.nextFloat() >= pFalse) return ContactQuality.Middle;
@@ -151,7 +155,16 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng) {
   return ContactQuality.BottomEdge;
 }
 
-function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng) {
+const LoftRisk = 0.5;
+const LoftPowerRisk = 1.8;
+/** A perfectly middled loft at full power clears most grounds, with little to spare. */
+const LoftCarryMax = 1;
+/** Carry lost per unit of normalised timing error on a lofted hit: only a true middle clears the rope. */
+const LoftCarryLoss = 3.5;
+/** Carry lost going aerial to a ball that doesn't suit the shot (a good length on off stump, say). */
+const LoftSuitLoss = 0.5;
+
+function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, timingOff = 0, suit = 1) {
   const defence = shot.type === ShotType.ForwardDefence || shot.type === ShotType.BackDefence;
   const power = clamp(intent.power, 0, 1);
   const batSpeed = shot.maxBatSpeed * (0.35 + 0.65 * power) * (0.85 + (0.3 * skills.power) / 100);
@@ -160,6 +173,8 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
     : result.timing === TimingGrade.Good ? 0.95
     : result.timing === TimingGrade.Early || result.timing === TimingGrade.Late ? 0.8
     : 0.6;
+  const aerial = !defence && (shot.lofted || intent.lofted);
+  const carry = Math.max(0.4, LoftCarryMax - LoftCarryLoss * timingOff - LoftSuitLoss * (1 - suit));
 
   let direction = clamp(intent.directionDeg, shot.minDeg - 15, shot.maxDeg + 15);
   // Late contact sends the ball squarer on the off side, early contact drags it to the leg side.
@@ -178,7 +193,7 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
   let speed = defence
     ? 4 + 0.12 * incomingSpeed
     : batSpeed * 1.1 + 0.2 * incomingSpeed;
-  speed *= timingMult;
+  speed *= aerial ? carry * (1 + 0.05 * rng.nextGaussian()) : timingMult;
 
   switch (result.contact) {
     case ContactQuality.OutsideEdge:

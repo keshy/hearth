@@ -85,8 +85,13 @@ function ok(cond, msg) {
   const bi = new BattingInput();
   bi.stepAim(v3(0, 0, 0), R, 30, 0.1);
   ok(bi.aimDeg === null, "no key held keeps aim null");
+  bi.stepAim(v3(1, 0, 0), R, 30, 0.1);
+  ok(near(bi.aimDeg, -90), "a fresh press aims straight at the held direction, not from the auto angle");
+  bi.stepAim(v3(-1, 0, -1), R, 30, 0.1);
+  ok(near(bi.aimDeg, -68), "changing keys while held turns across at 220°/s");
+  bi.stepAim(v3(0, 0, 0), R, 30, 0.1);
   bi.stepAim(v3(-1, 0, 0), R, 30, 0.1);
-  ok(near(bi.aimDeg, 52), "turns from auto angle at 220°/s");
+  ok(near(bi.aimDeg, 90), "releasing and pressing again snaps to the new direction");
   for (let i = 0; i < 10; i++) bi.stepAim(v3(-1, 0, 0), R, 30, 0.1);
   ok(near(bi.aimDeg, 90), "settles on target");
   for (let i = 0; i < 20; i++) bi.stepAim(v3(0, 0, 1), R, 0, 0.1);
@@ -96,13 +101,13 @@ function ok(cond, msg) {
   bi.resetBall();
   ok(bi.aimDeg === null && bi.touchFoot === Footwork.Auto && !bi.touchLoft, "resetBall");
 
-  // Swipe the way the ball should go on screen: from the broadcast camera a straight drive comes back
-  // toward the camera (down the screen, positive DOM y); up the screen goes behind the batter.
+  // Along the pitch, up the screen is always straight past the bowler and down is fine behind the batter,
+  // whichever end the camera is at; left and right follow the screen.
   const tap = bi.swipeIntent(0.5, R, 5, -5, 1, fwd, right);
   ok(tap.command === ShotCommand.Defend && near(tap.swingTime, 0.5), "short swipe = defend");
-  const up = bi.swipeIntent(0.5, R, 0, 300, 1, fwd, right);
-  ok(up.command === ShotCommand.Play && near(up.directionDeg, 0, 1e-3), "swipe down = straight");
-  ok(near(Math.abs(bi.swipeIntent(0.5, R, 0, -300, 1, fwd, right).directionDeg), 180, 1e-3), "swipe up = fine, behind");
+  const up = bi.swipeIntent(0.5, R, 0, -300, 1, fwd, right);
+  ok(up.command === ShotCommand.Play && near(up.directionDeg, 0, 1e-3), "swipe up = straight");
+  ok(near(Math.abs(bi.swipeIntent(0.5, R, 0, 300, 1, fwd, right).directionDeg), 180, 1e-3), "swipe down = fine, behind");
   const leftSwipe = bi.swipeIntent(0.5, R, -300, 0, 1, fwd, right);
   ok(near(leftSwipe.directionDeg, 90, 1e-3), "swipe left = off side for RHB");
   ok(near(up.power, Mathf.clamp01(Mathf.inverseLerp(40, 420, 300) * 0.6 + 0.4)), "swipe power");
