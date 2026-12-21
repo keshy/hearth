@@ -438,6 +438,11 @@
 .mh-fieldpanel { left: 16px; top: 200px; width: 340px; max-height: calc(100vh - 216px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .mh-fieldpanel .mh-btn { width: 100%; min-height: 42px; }
 .mh-issues { white-space: pre-line; margin-top: 6px; }
+.mh-fieldhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mh-fieldhead .mh-h2 { margin: 0; }
+.mh .mh-fieldpanel .mh-btn.mh-fold { width: auto; flex: 0 0 auto; min-height: 34px; padding: 2px 12px; font-size: 13px; }
+.mh-fieldpanel.mh-folded > :not(.mh-fieldhead):not(.mh-issues) { display: none; }
+.mh-fieldpanel.mh-folded .mh-issues { margin-top: 0; }
 .mh-savedfield { display: flex; gap: 4px; min-width: 0; }
 .mh-savedfield .mh-btn:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .mh .mh-btn.mh-del { flex: 0 0 auto; width: 42px; min-width: 0; padding: 0; font-size: 18px; color: var(--mh-dim); }

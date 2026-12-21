@@ -303,7 +303,10 @@ export class MatchHud {
     H.fieldLabels = h("div", "mh-fieldlabels", root);
     H.fieldLabelPool = [];
     H.fieldPanel = h("div", "mh-panel mh-fieldpanel", root);
-    h("div", "mh-h2", H.fieldPanel, "Set the field");
+    const fieldHead = h("div", "mh-fieldhead", H.fieldPanel);
+    h("div", "mh-h2", fieldHead, "Set the field");
+    // Folding the panel away uncovers the fielders behind it (most of the ground on a phone).
+    H.fieldFold = btn(fieldHead, "", () => { this._fieldPanelFolded = !this._fieldPanelFolded; }, "mh-fold");
     h("div", "mh-small mh-fieldhint", H.fieldPanel, "Drag fielders to move them. Presets:");
     const presets = h("div", "mh-col mh-presets", H.fieldPanel);
     for (const preset of FieldPresets.all()) btn(presets, esc(preset.name), () => this.applyPreset(preset));
@@ -807,7 +810,10 @@ export class MatchHud {
       txt(e._name, l.name);
       txt(e._player, l.player);
       cls(e, "mh-dragging", l.dragging);
-      e.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, calc(-100% - 2px))`;
+      // Deep fielders near a narrow screen's edge keep their whole label on screen.
+      const half = (e.offsetWidth || 0) / 2 + 4;
+      const x = Math.min(Math.max(l.x, half), window.innerWidth - half);
+      e.style.transform = `translate(${x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, calc(-100% - 2px))`;
     });
     if (H.savedFields._v !== SavedFields.version) {
       H.savedFields._v = SavedFields.version;
@@ -821,6 +827,9 @@ export class MatchHud {
       if (!saved.length) h("div", "mh-small mh-dim mh-nosaved", H.savedFields, "None yet: set a field, name it and save it.");
     }
     if (document.activeElement !== H.saveName) H.saveName.placeholder = SavedFields.suggestName();
+    cls(H.fieldPanel, "mh-folded", this._fieldPanelFolded);
+    html(H.fieldFold, this._fieldPanelFolded ? "Show ▴" : "Hide ▾");
+    H.fieldFold.setAttribute("aria-expanded", String(!this._fieldPanelFolded));
     const f = this.editingField;
     txt(H.keeperBtn, f?.keeperStandingUp ? "Keeper: standing up" : "Keeper: standing back");
     txt(H.viewBtn, this.groundView ? "View: ground level" : "View: overhead");
