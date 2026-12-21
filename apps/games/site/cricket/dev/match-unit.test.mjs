@@ -111,6 +111,9 @@ function ok(cond, msg) {
   const leftSwipe = bi.swipeIntent(0.5, R, -300, 0, 1, fwd, right);
   ok(near(leftSwipe.directionDeg, 90, 1e-3), "swipe left = off side for RHB");
   ok(near(up.power, Mathf.clamp01(Mathf.inverseLerp(40, 420, 300) * 0.6 + 0.4)), "swipe power");
+  bi.touchLoft = true;
+  ok(near(bi.swipeIntent(0.5, R, 0, -280, 1, fwd, right).power, 1) && near(bi.swipeIntent(0.5, R, 0, -40, 1, fwd, right).power, 0.6), "lofted flick spans 0.6–1");
+  bi.touchLoft = false;
   ok(near(bi.swipeIntent(0, R, 0, -200, 0.5, fwd, right).power, bi.swipeIntent(0, R, 0, -400, 1, fwd, right).power), "swipe length in virtual px");
 }
 

@@ -29,6 +29,8 @@ export class BattingInput {
   /** Bat power for each level: placing it along the ground, normal, going hard. */
   static GroundPower = [0.38, 0.62, 0.92];
   static LoftedPower = [0.6, 0.8, 1];
+  /** Swipe reach (virtual px; fast flicks are extrapolated) that lofts at full power. */
+  static FullLoftFlickPx = 280;
 
   constructor() {
     this.preset = ControlPreset.Classic;
@@ -244,7 +246,11 @@ export class BattingInput {
 
     let angle = 0;
     if (camFwd) angle = BattingInput.batterAngle(BattingInput.screenToGround(sx, sy, camFwd, camRight), hand);
-    const power = Mathf.clamp01(Mathf.inverseLerp(40, 420, mag) * 0.6 + 0.4);
+    // A lofted flick spans the keyboard's loft levels (0.6–1): a firm flick is a full-blooded hit,
+    // as Shift+K is, or sixes are out of reach on a phone.
+    const power = this.touchLoft
+      ? Mathf.lerp(BattingInput.LoftedPower[0], 1, Mathf.clamp01(Mathf.inverseLerp(40, BattingInput.FullLoftFlickPx, mag)))
+      : Mathf.clamp01(Mathf.inverseLerp(40, 420, mag) * 0.6 + 0.4);
     return new ShotIntent({
       command: ShotCommand.Play,
       directionDeg: angle,
