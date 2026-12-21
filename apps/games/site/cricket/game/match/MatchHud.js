@@ -777,12 +777,15 @@ export class MatchHud {
   _drawBattingHelp() {
     const H = this._hud;
     const aimDeg = this.batting.aimDeg;
-    const aim = aimDeg != null ? `Aim: ${this.constructor.aimRegion(aimDeg)} (${Math.round(aimDeg)}°)` : "Aim: auto";
+    const touch = this.settings.controls === ControlPreset.Touch;
+    // On touch the flick itself aims, so there is nothing to show until the swing.
+    const aim = touch ? "Aim: flick where you want it, faster = harder"
+      : aimDeg != null ? `Aim: ${this.constructor.aimRegion(aimDeg)} (${Math.round(aimDeg)}°)`
+      : `Aim: auto (${this.settings.controls === ControlPreset.Mouse ? "point at the ground" : "hold arrows / WASD"} to choose)`;
     const f = this.aimField;
     const field = !f ? ""
       : `   ·   Along the ground: ${f.ground ? `fielder at ${f.ground.region}` : "gap"}   ·   In the air: ${f.air ? `deep fielder at ${f.air.region}` : "clear to the rope"}`;
-    const touch = this.settings.controls === ControlPreset.Touch;
-    txt(H.aim, `${aim}${field}   ·   ${touch ? "Flick toward the gap · faster = harder" : "H: controls"}`);
+    txt(H.aim, `${aim}${field}${touch ? "" : "   ·   H: controls"}`);
     if (!touch) {
       const level = this.batting.effectivePower;
       H.powerBtns.forEach((b, i) => cls(b, "mh-sel", i === level));
