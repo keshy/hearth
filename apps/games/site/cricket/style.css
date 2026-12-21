@@ -746,6 +746,8 @@ body.in-match .ui { background: none; }
 /* ---- Play a Friend ------------------------------------------------------------------------- */
 
 .online-actions { display: grid; gap: 14px; margin: 8px 0 4px; }
+.online-resume { padding: 14px 16px; border-radius: 14px; background: rgba(250, 194, 46, 0.12); border: 1px solid rgba(250, 194, 46, 0.45); margin-bottom: 8px; }
+.online-resume .lede { margin: 0 0 6px; }
 .online-join { display: flex; gap: 10px; align-items: center; }
 .online-join .row { flex: 1; margin: 0; }
 .online-join .field { text-transform: uppercase; letter-spacing: 0.2em; }
@@ -753,3 +755,38 @@ body.in-match .ui { background: none; }
 .online-code { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 12px 16px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
 .online-code-big { font-size: 40px; font-weight: 800; letter-spacing: 0.22em; }
 .online-status { text-align: center; font-weight: 600; margin: 6px 0 10px; }
+
+/* ---- Phones: panels keep their title and buttons in view and scroll their body ------------------- */
+
+@media (max-width: 640px), (max-height: 500px) {
+  .screen > .panel { max-height: calc(100dvh - 2 * var(--pad)); }
+  .screen > .panel > .panel-head, .screen > .panel > .panel-foot { flex: 0 0 auto; }
+  .screen > .panel > .panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .screen > .panel > .panel-foot { position: static; }
+}
+
+/* Landscape phones: about 390 px of height, so the chrome shrinks hard. */
+@media (max-height: 500px) {
+  body.cricket { --pad: 8px; }
+  .screen { align-items: flex-start; }
+  .panel-head { display: flex; align-items: baseline; gap: 12px; padding: 7px 16px 6px; border-bottom-width: 2px; }
+  .panel-head .kicker { order: 2; font-size: 10px; }
+  .panel-title { margin: 0; font-size: 22px; }
+  .panel-body { padding: 8px 16px 10px; }
+  .panel-foot { padding: 7px 16px; gap: 8px; }
+  .btn { min-height: 40px; padding: 7px 16px; font-size: 15px; }
+  .row, .form-tight .row { min-height: 40px; padding: 3px 0; gap: 4px 12px; }
+  .row-label { font-size: 12px; }
+  .seg-btn { min-height: 34px; padding: 4px 10px; font-size: 14px; }
+  .h2.section { margin: 12px 0 4px; padding-bottom: 4px; font-size: 17px; }
+  .hint { font-size: 12px; }
+  .lede { margin-bottom: 8px; font-size: 14px; }
+  .matchup { padding: 8px; gap: 8px; }
+  .mu-badge { width: 48px; height: 48px; font-size: 16px; }
+  .mu-name { font-size: 16px; }
+  .menu-col { padding: 52px 0 12px; gap: 10px; }
+  .brand-title { font-size: 60px; }
+  .brand-sub { font-size: 13px; }
+  .menu-item { min-height: 46px; padding: 6px 14px 6px 18px; }
+  .back-link { min-height: 38px; font-size: 14px; }
+}

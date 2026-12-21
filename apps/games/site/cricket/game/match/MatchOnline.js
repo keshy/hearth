@@ -177,8 +177,8 @@ export class MatchOnline {
     this._release();
     if (e.d.sum && e.d.sum !== this._checksum()) {
       console.warn("Online match out of step", e.d.sum, this._checksum());
-      this.netWarning = "The two devices disagree on the score; the batter's device has it as " + e.d.sum;
-    }
+      this.netWarning = `Out of step: ${this.online.opponentName}'s screen has ${e.d.sum.split(",").pop().split("/").slice(0, 2).join("/")}.`;
+    } else if (e.d.sum) this.netWarning = "";
   }
 
   _resetOnlineBall() {

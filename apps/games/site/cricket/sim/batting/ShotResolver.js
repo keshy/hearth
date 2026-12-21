@@ -4,6 +4,7 @@ import { assignInit, clamp } from "../core/MathUtil.js";
 import { Vec3 } from "../core/Vec3.js";
 import { ContactQuality, Footwork, Handedness, ShotType, TimingGrade } from "../model/Enums.js";
 import { ShotCatalog, ShotCommand } from "./ShotCatalog.js";
+import { DetMath } from "../core/DetMath.js";
 
 export const AssistLevel = makeEnum("Beginner", "Pro", "Legend");
 
@@ -130,7 +131,7 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
     : (1 + 2 * shot.risk * (1 - suit) + (1 - suit)) * (0.5 + 0.5 * clamp(power, 0, 1));
   // Going aerial means committing early and swinging through the line: far less margin for error,
   // and less still when trying to hit it out of the ground.
-  if (!defensive && (shot.lofted || loftIntent)) shotRisk *= LoftRisk + LoftPowerRisk * clamp(power, 0, 1) ** 2;
+  if (!defensive && (shot.lofted || loftIntent)) shotRisk *= LoftRisk + LoftPowerRisk * DetMath.ipow(clamp(power, 0, 1), 2);
   const pFalse = Math.min(0.92, baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk * falseMult);
 
   if (rng.nextFloat() >= pFalse) return ContactQuality.Middle;
@@ -223,8 +224,8 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
 
   const th = (direction * Math.PI) / 180;
   const el = (elevation * Math.PI) / 180;
-  const horizontal = new Vec3(Math.sin(th) * batterSign, 0, -Math.cos(th));
-  result.exitVelocity = horizontal.mul(Math.cos(el)).add(Vec3.up.mul(Math.sin(el))).mul(speed);
+  const horizontal = new Vec3(DetMath.sin(th) * batterSign, 0, -DetMath.cos(th));
+  result.exitVelocity = horizontal.mul(DetMath.cos(el)).add(Vec3.up.mul(DetMath.sin(el))).mul(speed);
 
   // Lofted hits carry back spin, which holds them up in the air a little.
   const side = Vec3.cross(Vec3.up, horizontal);

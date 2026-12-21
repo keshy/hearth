@@ -3,6 +3,7 @@ import { assignInit, clamp } from "../core/MathUtil.js";
 import { ShotCatalog, ShotCommand, ShotIntent } from "../batting/ShotCatalog.js";
 import { ShotResolver } from "../batting/ShotResolver.js";
 import { Footwork } from "../model/Enums.js";
+import { DetMath } from "../core/DetMath.js";
 
 export class BattingSituation {
   constructor(init = {}) {
@@ -35,7 +36,7 @@ export class BattingAI {
       length = clamp(length + (rng.chance(0.5) ? 1 : -1), 1, 5);
     }
 
-    const intent = new ShotIntent({ power: 0.3 + 0.65 * Math.pow(aggression, 1.5) });
+    const intent = new ShotIntent({ power: 0.3 + 0.65 * DetMath.pow(aggression, 1.5) });
 
     // A lapse can mean shouldering arms to one that is hitting the stumps.
     if (form?.lapse && line === LineBand.Stumps && length >= LengthBand.Good && rng.chance(0.3)) return ShotIntent.leave();
@@ -49,7 +50,7 @@ export class BattingAI {
       intent.command = ShotCommand.Defend;
       intent.power = 0.1;
     } else {
-      intent.lofted = rng.chance(Math.pow(aggression, 3) * (length === LengthBand.Good ? 0.35 : 0.65));
+      intent.lofted = rng.chance(DetMath.pow(aggression, 3) * (length === LengthBand.Good ? 0.35 : 0.65));
       const natural = pickDirection(length, line, ball.isSpinner, aggression, rng);
       intent.directionDeg = ball.context.field != null
         ? findGap(natural, length, line, ball.isSpinner, intent.lofted, ball.context.field, skills, rng)

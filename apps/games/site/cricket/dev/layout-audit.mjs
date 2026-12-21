@@ -128,6 +128,10 @@ for (const spec of sizes) {
   await page.evaluate(() => { window.cricket.match.bowlingOptionsOpen = true; });
   await sleep(300);
   await shot("bowl-options");
+  await page.evaluate(() => { const m = window.cricket.match; m.bowlingOptionsOpen = false; m.openFieldEditor(); });
+  await sleep(1500);
+  await shot("field-editor");
+  await page.evaluate(() => window.cricket.match.closeFieldEditor(false));
 
   await start("bat");
   await sleep(2000);

@@ -103,8 +103,11 @@ export class CameraDirector {
         look = V.add(this._focus, V.mul(V.up, 1.1));
         fov = 30;
         return { pos, look, fov };
-      case CamMode.FieldTop:
-        return { pos: v3(0, this.boundaryRadius * 2.3, 6), look: v3(0, 0, 6.5), fov: 52 };
+      case CamMode.FieldTop: {
+        // The fov is vertical, so a portrait screen needs the camera higher to fit the ground's width.
+        const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        return { pos: v3(0, this.boundaryRadius * 2.3 * Math.max(1, 1 / aspect), 6), look: v3(0, 0, 6.5), fov: 52 };
+      }
       case CamMode.FieldGround:
         return { pos: v3(0, 1.8, -16), look: v3(0, 1.2, 10), fov: 70 };
       case CamMode.Orbit: {

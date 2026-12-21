@@ -128,6 +128,7 @@ export class GameApp {
   get current() { return this._current; }
   set current(v) {
     this._current = v;
+    this._screenVisit = (this._screenVisit ?? 0) + 1;
     this._render(true);
   }
 
@@ -293,7 +294,13 @@ export class GameApp {
 
   _endMatch(m) {
     const tournament = m.cfg?.tournament != null;
-    if (m.cfg?.online) { this._forgetOnline(); m.cfg.online.leave(); if (this._online === m.cfg.online) this._online = null; }
+    const net = m.cfg?.online;
+    if (net) {
+      // Stepping out of a match that's still on keeps the seat, so coming back carries on from the same ball.
+      if (m.abandoned || m.finished) { this._forgetOnline(); net.leave(); }
+      else { net.detach(); Ui.toast(`Left for now. Rejoin ${net.code} from Play a Friend.`); }
+      if (this._online === net) this._online = null;
+    }
     try { m.dispose(); } catch (e) { console.error(e); }
     if (this._match === m) this._match = null;
     this._voice.clear();

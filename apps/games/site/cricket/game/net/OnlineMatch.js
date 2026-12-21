@@ -12,6 +12,17 @@ export function freshRoomState(opts) {
   return { v: 1, stage: "lobby", opts, sides: {}, match: null, log: [] };
 }
 
+/** Runs a room request again after network trouble or a server hiccup (not after a real "no"). */
+async function retrying(fn, tries = 5) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) {
+      const transient = e.status == null || e.status >= 500;
+      if (!transient || i >= tries - 1) throw e;
+      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+    }
+  }
+}
+
 export class OnlineMatch {
   constructor() {
     this.room = null;
@@ -24,6 +35,10 @@ export class OnlineMatch {
     this._seen = 0;
     this._stop = null;
     this._busy = Promise.resolve();
+    /** My next log entry number; entries carry "pid.n" ids so a resend can't land twice. */
+    this._seq = 0;
+    /** Log entries sent but not yet confirmed in the room. */
+    this.unsent = 0;
   }
 
   static get hasProfile() { return !!profile.get(); }
@@ -50,16 +65,50 @@ export class OnlineMatch {
 
   async join(code) {
     code = code.toUpperCase();
-    let room = await api.get(code);
-    if (!room.players.some((p) => p.id === room.me)) room = await api.join(code);
-    this.room = room;
+    let room = await retrying(() => api.get(code));
+    if (!room.players.some((p) => p.id === room.me)) {
+      const vacant = OnlineMatch.vacantSeat(room);
+      if (room.state?.stage === "play" && !vacant) {
+        throw Object.assign(new Error(`Room ${code} is a match between ${room.players.map((p) => p.name).join(" and ")}.`), { status: 409 });
+      }
+      room = await retrying(() => api.join(code));
+      this.room = room;
+      // Back into a match I left (or from another browser): take over the empty seat.
+      if (vacant) await this._takeSeat(vacant);
+    }
+    this.room = room.version > (this.room?.version ?? -1) ? room : this.room;
     this._watch();
-    return room;
+    return this.room;
+  }
+
+  /** The match side whose player is no longer in the room, if a match is on. */
+  static vacantSeat(room) {
+    const teams = room.state?.stage === "play" ? room.state.match?.teams : null;
+    if (!teams) return null;
+    return Object.keys(teams).find((pid) => !room.players.some((p) => p.id === pid)) ?? null;
+  }
+
+  /** Renames a vacant side's player id to mine everywhere in the match state. */
+  async _takeSeat(old) {
+    const me = this.me;
+    await this.mutate((s) => {
+      const teams = s.match?.teams;
+      if (!teams || !(old in teams) || me in teams) return null;
+      teams[me] = teams[old];
+      delete teams[old];
+      if (s.sides[old]) { s.sides[me] = { ...s.sides[old], name: playerName() }; delete s.sides[old]; }
+      for (const e of s.log) {
+        if (e.by !== old) continue;
+        e.by = me;
+        if (e.id) e.id = me + e.id.slice(old.length);
+      }
+      return s;
+    });
   }
 
   /** Back into a room I'm already in (after a reload); fails if I'm not one of its players. */
   async rejoin(code) {
-    const room = await api.get(code.toUpperCase());
+    const room = await retrying(() => api.get(code.toUpperCase()));
     if (!room.players.some((p) => p.id === room.me)) throw new Error("not a player in that room");
     this.room = room;
     this._watch();
@@ -105,21 +154,55 @@ export class OnlineMatch {
     return this._busy;
   }
 
-  /** Appends one of my decisions to the match log. */
+  /**
+   * Appends one of my decisions to the match log. Keeps trying until it's in: the opponent can't
+   * carry on without it. Each entry has an id, so if a write landed but its answer was lost, the
+   * retry sees it already there instead of adding it twice.
+   */
   send(kind, data) {
     const me = this.me;
-    return this.mutate((s) => {
-      s.log.push({ by: me, k: kind, d: data });
-      return s;
-    });
+    const id = `${me}.${this._seq++}`;
+    this.unsent++;
+    const run = async () => {
+      for (let attempt = 0; this.room && !this.gone; attempt++) {
+        const state = this.room.state;
+        if (state.log.some((e) => e.id === id)) break;
+        const next = structuredClone(state);
+        next.log.push({ by: me, k: kind, d: data, id });
+        try {
+          this._apply(await api.put(this.room.id, this.room.version, { state: next }));
+          break;
+        } catch (e) {
+          if (e.status === 409 && e.body) { this._apply(e.body); continue; }
+          if (e.status === 404) { this.gone = true; break; }
+          this.error = "Connection trouble; still trying…";
+          this.onChange?.(this.room);
+          await new Promise((r) => setTimeout(r, Math.min(5000, 700 * (attempt + 1))));
+          // The room may have moved on while we were away.
+          try { this._apply(await api.get(this.room.id)); } catch { /* next attempt */ }
+        }
+      }
+      this.unsent--;
+      if (this.error && this.unsent === 0) { this.error = ""; this.onChange?.(this.room); }
+    };
+    this._busy = this._busy.then(run, run);
+    return this._busy;
   }
 
   /** Entries already in the log when the match screen opens (used to catch up after a reload). */
   takeBacklog() {
     const log = this.log;
     this._seen = log.length;
+    const me = this.me;
+    for (const e of log) {
+      const n = e.by === me && typeof e.id === "string" ? +e.id.slice(e.id.lastIndexOf(".") + 1) : -1;
+      if (n >= this._seq) this._seq = n + 1;
+    }
     return log;
   }
+
+  /** Ask the room again right away (after the page comes back, say). */
+  refresh() { this._stop?.poke?.(); }
 
   _watch() {
     this._stop?.();

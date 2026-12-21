@@ -4,6 +4,7 @@ import { clamp } from "../core/MathUtil.js";
 import { SimRandom, seedMix } from "../core/SimRandom.js";
 import { DeliveryProfiles } from "../bowling/DeliveryProfiles.js";
 import { ContactQuality, ExtraType, MatchFormat } from "../model/Enums.js";
+import { DetMath } from "../core/DetMath.js";
 
 /** A technical flaw a batter carries into a match. Hidden until the fielding side spots it (or scouted it). */
 export const Weakness = makeEnum("ShortBall", "Corridor", "FullStraight", "Spin", "LateMovement", "ChangeOfPace");
@@ -106,7 +107,7 @@ export class BatterForm {
   /** 0 on arrival, approaching 1 once the batter has their eye in (roughly 8–15 balls). */
   get settled() {
     const tau = 6 + 9 * (1 - this.technique);
-    return 1 - Math.exp(-this.balls / tau);
+    return 1 - DetMath.exp(-this.balls / tau);
   }
 
   /** Consecutive dot balls as pressure, 0–1. */

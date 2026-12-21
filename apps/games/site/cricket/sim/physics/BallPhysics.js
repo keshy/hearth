@@ -1,6 +1,7 @@
 import { Geometry } from "../core/Geometry.js";
 import { assignInit, clamp } from "../core/MathUtil.js";
 import { Vec3 } from "../core/Vec3.js";
+import { DetMath } from "../core/DetMath.js";
 
 /** Ball position/velocity/spin at a moment. C# struct: use clone() before mutating a copy. */
 export class BallState {
@@ -94,7 +95,7 @@ export class BallPhysics {
       // Swing ramps up along the flight; late swing concentrates it near the batter.
       const travelled = s.position.z - (Geometry.strikerStumpsZ - distanceAtRelease);
       const progress = clamp(travelled / Math.max(distanceAtRelease, 1), 0, 1);
-      const ramp = Math.pow(progress, 1 + 2 * f.swingLateness);
+      const ramp = DetMath.pow(progress, 1 + 2 * f.swingLateness);
       const lateral = f.swing * BallPhysics.maxSwingAccel * BallPhysics.swingEfficiency(speed) * c.swingAssist * (0.4 + 1.2 * ramp);
       ax += lateral;
     }

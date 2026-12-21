@@ -1,5 +1,6 @@
 import { makeEnum } from "../core/Enum.js";
 import { clamp } from "../core/MathUtil.js";
+import { DetMath } from "../core/DetMath.js";
 
 /** How a word with the opposition landed. */
 export const SledgeResult = makeEnum("Rattled", "ShrugsOff", "FiredUp", "Warning", "Penalty", "Stopped");
@@ -87,11 +88,11 @@ export class Sledging {
       const t = form.temperament, set = form.settled;
       // Fast bowlers' words carry more menace.
       const menace = clamp((bowler.bowling.paceKph - 120) / 30, 0, 1) * 0.08;
-      const pRattle = clamp((0.2 + 0.5 * (1 - t) + 0.15 * (1 - set) - 0.1 * form.confidence + menace) * 0.75 ** n, 0.05, 0.8);
+      const pRattle = clamp((0.2 + 0.5 * (1 - t) + 0.15 * (1 - set) - 0.1 * form.confidence + menace) * DetMath.ipow(0.75, n), 0.05, 0.8);
       const pFire = clamp(0.08 + 0.25 * t + 0.08 * n, 0, 0.5);
       const u = rng.nextFloat();
       result = u < pRattle ? SledgeResult.Rattled : u < pRattle + pFire ? SledgeResult.FiredUp : SledgeResult.ShrugsOff;
-      form.sledged(result === SledgeResult.Rattled ? 1 : result === SledgeResult.FiredUp ? -1 : 0, 0.8 ** n);
+      form.sledged(result === SledgeResult.Rattled ? 1 : result === SledgeResult.FiredUp ? -1 : 0, DetMath.ipow(0.8, n));
     }
     return { outcome: new SledgeOutcome(SledgeBy.Bowler, bowler.id, striker.id, result), warning: umpire === SledgeResult.Warning };
   }
@@ -111,12 +112,12 @@ export class Sledging {
       form?.distract(0.04);
     } else {
       const composure = bowler.batting.temperament / 100;
-      const pRattle = clamp((0.2 + 0.45 * (1 - composure)) * 0.75 ** n, 0.05, 0.7);
+      const pRattle = clamp((0.2 + 0.45 * (1 - composure)) * DetMath.ipow(0.75, n), 0.05, 0.7);
       const pFire = clamp(0.12 + 0.2 * composure + 0.08 * n, 0, 0.5);
       const u = rng.nextFloat();
       result = u < pRattle ? SledgeResult.Rattled : u < pRattle + pFire ? SledgeResult.FiredUp : SledgeResult.ShrugsOff;
       const b = this._bowlers.get(bowler.id) ?? { needle: 0, fire: 0 };
-      if (result === SledgeResult.Rattled) b.needle = Math.min(1, b.needle + 0.8 ** n);
+      if (result === SledgeResult.Rattled) b.needle = Math.min(1, b.needle + DetMath.ipow(0.8, n));
       if (result === SledgeResult.FiredUp) { b.fire = Math.min(1, b.fire + 0.8); form?.distract(0.04); }
       this._bowlers.set(bowler.id, b);
     }

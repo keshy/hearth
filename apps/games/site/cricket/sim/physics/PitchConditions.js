@@ -1,5 +1,6 @@
 import { assignInit, clamp } from "../core/MathUtil.js";
 import { PitchType } from "../model/Enums.js";
+import { DetMath } from "../core/DetMath.js";
 
 /** Surface and atmosphere. Wear goes 0 (fresh) to 1 (day-5 dustbowl). */
 export class PitchConditions {
@@ -70,7 +71,7 @@ export class PitchConditions {
   /** Atmospheric swing multiplier (humidity and cloud help conventional swing). */
   get swingAssist() { return 0.7 + 0.4 * this.humidity + 0.3 * this.overcast; }
 
-  get airDensity() { return 1.225 * Math.exp(-this.altitudeM / 8500); }
+  get airDensity() { return 1.225 * DetMath.exp(-this.altitudeM / 8500); }
 
   clone() { return new PitchConditions(this); }
 

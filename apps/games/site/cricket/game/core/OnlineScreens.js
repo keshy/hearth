@@ -35,7 +35,7 @@ export const OnlineScreens = {
     if (!code || !OnlineMatch.hasProfile || this._match) return;
     const net = this._newOnline();
     try {
-      await net.rejoin(code);
+      await net.join(code);
       if (net.state?.stage !== "play" || !net.state.match) throw new Error("not playing");
       this.startOnlineMatch(net);
     } catch {
@@ -47,6 +47,27 @@ export const OnlineScreens = {
 
   _forgetOnline() {
     try { localStorage.removeItem(ResumeKey); } catch { /* blocked */ }
+    this._onResume = null;
+  },
+
+  /** The match I stepped out of, if it's still on: { code, opponent }. Clears it once it's over. */
+  async _probeResume(attempt = 0) {
+    let code = null;
+    try { code = localStorage.getItem(ResumeKey); } catch { /* blocked */ }
+    if (!code) { this._onResume = null; return; }
+    try {
+      const { api } = await import("../../../js/rooms.js");
+      const room = await api.get(code);
+      const mine = room.players.some((p) => p.id === room.me) || OnlineMatch.vacantSeat(room);
+      if (room.state?.stage !== "play" || !mine) throw new Error("over");
+      const opp = room.players.find((p) => p.id !== room.me);
+      this._onResume = { code, opponent: opp?.name ?? "your opponent" };
+    } catch (e) {
+      if (e.status === 404 || e.message === "over") this._forgetOnline();
+      // A network blip: ask again while the screen is up.
+      else if (attempt < 20 && this._current === AppScreen.Online) { setTimeout(() => this._probeResume(attempt + 1), 1500); return; }
+    }
+    if (this._current === AppScreen.Online) this.refresh();
   },
 
   _onlineRules(o) {
@@ -75,14 +96,18 @@ export const OnlineScreens = {
 
   async joinOnline(code) {
     if (!/^[a-z]{4}$/i.test(code ?? "")) { Ui.toast("Room codes are four letters.", true); return; }
-    await this._online?.leave();
+    code = code.toUpperCase();
+    // Typing the code of the room I'm already in mustn't leave it (that would give up my seat).
+    if (this._online?.room && this._online.code !== code) await this._online.leave();
+    else this._online?.detach();
     const net = this._newOnline();
     try {
       await net.join(code);
+      if (net.state?.stage === "play") try { localStorage.setItem(ResumeKey, code); } catch { /* blocked */ }
       this._onlineChanged();
     } catch (e) {
       this._online = null;
-      Ui.toast(e.status === 404 ? `There's no room ${code.toUpperCase()}.` : e.message, true);
+      Ui.toast(e.status === 404 ? `There's no room ${code}.` : e.status === 409 ? (e.body?.error ?? e.message) : e.message, true);
       this.refresh();
     }
   },
@@ -254,7 +279,19 @@ export const OnlineScreens = {
       poll();
     }
     const open = this._onRooms ?? [];
+    if (this._onResumeProbed !== this._screenVisit) { this._onResumeProbed = this._screenVisit; this._probeResume(); }
+    const resume = this._onResume;
     return screen([
+      resume ? el("div", { class: "online-resume" },
+        el("p", { class: "lede", text: `Your match with ${resume.opponent} (${resume.code}) is still on.` }),
+        el("div", { class: "online-actions" },
+          Ui.btn("Rejoin the match", () => this.joinOnline(resume.code), { kind: "primary", wide: true }),
+          Ui.btn("Abandon it", async () => {
+            this._forgetOnline();
+            const net = new OnlineMatch();
+            try { await net.join(resume.code); await net.leave(); } catch { /* already gone */ }
+            this.refresh();
+          }, { kind: "ghost" }))) : null,
       el("p", { class: "lede", text: "A one-on-one match with someone on another phone, tablet or computer at home. You bat while they bowl, then swap at the innings break." }),
       el("div", { class: "online-actions" },
         Ui.btn("Create a match", () => this.createOnline(), { kind: "primary", wide: true }),

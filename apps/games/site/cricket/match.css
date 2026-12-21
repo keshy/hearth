@@ -420,6 +420,7 @@
   top: 0;
   width: 160px;
   height: 44px;
+  white-space: nowrap;
   box-sizing: border-box;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.55);
@@ -695,4 +696,146 @@
   .mh-fielddone { left: 10px; right: 10px; gap: 10px; }
   .mh-fielddone .mh-btn { flex: 1 1 0; width: auto; }
   .mh-keycap { flex-basis: 96px; }
+}
+
+/* ---- Phones: a slim broadcast strip and small controls so the pitch stays in view --------------- */
+
+@media (max-width: 600px), (max-height: 500px) {
+  .mh-topleft { left: 8px; top: 8px; gap: 3px; }
+  .mh-bug { width: auto; min-width: 0; max-width: calc(100vw - 16px - 250px); border-left-width: 5px; border-radius: 4px 8px 8px 4px; cursor: pointer; }
+  .mh-bug-main { gap: 7px; padding: 3px 9px 0; }
+  .mh-bug-team, .mh-bug-score { font-size: 17px; }
+  .mh-bug-overs { font-size: 12px; }
+  .mh-pill { padding: 1px 6px; font-size: 9px; letter-spacing: 0.04em; }
+  .mh-bug-target { font-size: 11px; }
+  .mh-bug-players { display: flex; gap: 8px; padding: 1px 9px 4px; border-top: 0; white-space: nowrap; }
+  .mh-bug-bats { display: flex; gap: 8px; min-width: 0; }
+  .mh-bug-bowl { display: flex; padding-left: 8px; border-left: 1px solid rgba(255, 255, 255, 0.16); }
+  .mh-bug-label { display: none; }
+  .mh-bug-line { font-size: 11.5px; min-height: 0; gap: 3px; }
+  .mh-bug-line:empty { display: none; }
+  .mh-bug-line .mh-name { flex: 0 1 auto; max-width: 10ch; }
+  .mh-bug-line .mh-fig { font-weight: 600; }
+  .mh-strike { width: auto; font-size: 8px; }
+  .mh-bug-line:not(.mh-on-strike) .mh-strike { display: none; }
+  .mh-bug:not(.mh-open) .mh-bug-situation, .mh-bug:not(.mh-open) .mh-bug-form, .mh-bug:not(.mh-open) .mh-bug-practice .mh-small { display: none; }
+  .mh-bug-situation { font-size: 11px; padding: 2px 9px 3px; }
+  .mh-bug-form { font-size: 11px; padding: 3px 9px 4px; }
+  .mh-bug-practice { padding: 3px 9px 4px; }
+  .mh-bug-practice .mh-h2 { margin: 0; font-size: 13px; }
+  .mh-bug-practice .mh-body { font-size: 12px; }
+  .mh-over { padding: 2px 3px; border-radius: 6px; }
+  .mh-over-balls { gap: 2px; }
+  .mh-ball { min-width: 19px; height: 17px; padding: 0 3px; font-size: 10px; border-radius: 4px; }
+
+  .mh-top { right: 8px; top: 8px; }
+  .mh-top-row { gap: 4px; }
+  .mh-top-row .mh-btn { min-width: 0; min-height: 32px; padding: 3px 9px; font-size: 12px; border-radius: 8px; }
+  .mh-net { top: auto; bottom: 55%; font-size: 12px; padding: 4px 10px; }
+
+  .mh-banner { padding: 8px 0 10px; }
+  .mh-banner-main { font-size: calc(var(--pop, 1) * 36px); }
+  .mh-banner-sub { margin-top: 2px; font-size: 15px; }
+  .mh-caption { width: auto; max-width: calc(100vw - 24px); padding: 4px 10px; font-size: 12.5px; border-radius: 8px; }
+  .mh-timing { width: auto; max-width: calc(100vw - 24px); padding: 4px 10px; font-size: 13px; border-radius: 8px; }
+  .mh-card { padding: 8px 10px; }
+  .mh-keyrow { font-size: 12px; }
+
+  /* Bowling: one or two slim rows. */
+  .mh-bowlwrap { bottom: 6px; width: min(780px, calc(100vw - 12px)); }
+  .mh-bowlhint { margin-bottom: 3px; font-size: 11px; }
+  .mh-bowlbar { gap: 4px 6px; padding: 5px; border-radius: 10px; }
+  .mh-bowlbar .mh-btn { min-height: 36px; padding: 3px 9px; font-size: 13px; border-radius: 8px; }
+  .mh-bowlbar .mh-arrow { min-height: 36px; width: 32px; min-width: 32px; padding: 0; font-size: 12px; }
+  .mh-bowlname { flex: 1 1 80px; min-width: 60px; font-size: 13px; }
+  .mh-bowlbar .mh-slider { flex: 1 1 140px; min-height: 30px; gap: 4px; }
+  .mh-slider input[type="range"] { height: 30px; min-width: 40px; }
+  .mh-slider-label, .mh-slider-val { font-size: 11px; }
+  .mh-slider-val { min-width: 0; }
+  .mh-side, .mh-opt { min-width: 0; }
+  .mh-bowl { min-width: 78px; font-size: 15px; }
+  .mh-sledge small.mh-warn { font-size: 9px; }
+  .mh-opts { left: 6px; right: 6px; top: auto; bottom: 6px; max-height: calc(100dvh - 56px); padding: 8px 10px; border-radius: 12px; }
+  .mh-opts .mh-h2 { font-size: 14px; }
+  .mh-opts .mh-btn { min-height: 34px; padding: 3px 8px; font-size: 12.5px; border-radius: 8px; }
+  .mh-opts-deliveries { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; margin: 6px 0; }
+  .mh-delivery { max-width: none; line-height: 1.05; }
+  .mh-opts-body { gap: 6px 10px; align-items: center; }
+  .mh-opts-sliders { flex: 1 1 260px; gap: 0; }
+  .mh-opts-sliders .mh-slider-label { width: 84px; }
+  .mh-opts-btns { flex: 1 1 200px; flex-direction: row; gap: 6px; }
+  .mh-opts-btns .mh-btn { flex: 1 1 0; }
+  .mh-opts-info { flex: 1 1 100%; gap: 2px; font-size: 11px; }
+  .mh-opts-info .mh-small { font-size: 11px; }
+  .mh-opts-info .mh-dim { display: none; }
+  .mh-opts .mh-bowl-big { flex: 1 1 100%; min-height: 40px; flex-direction: row; font-size: 16px; }
+  .mh-picker { padding: 10px 12px; }
+  .mh-pick { min-height: 38px; }
+  .mh-pick-name { font-size: 14px; }
+  .mh-pick small { font-size: 11px; }
+  .mh-release { bottom: 34px; width: min(460px, calc(100vw - 24px)); }
+  .mh-release .mh-body { margin-bottom: 3px; font-size: 13px; }
+  .mh .mh-release-bar { height: 12px; border-width: 12px 12px; }
+
+  /* Batting. */
+  .mh-aim { bottom: 5px; font-size: 11px; }
+  .mh-touch { right: 8px; bottom: 24px; gap: 6px; }
+  .mh-touch .mh-btn { width: 76px; min-height: 42px; font-size: 13px; border-radius: 9px; }
+  .mh-power { left: 8px; bottom: 24px; gap: 4px; }
+  .mh-power-label { display: none; }
+  .mh-power .mh-btn { min-width: 52px; min-height: 34px; padding: 3px 8px; font-size: 12px; }
+  .mh-sledgewrap { left: 8px; bottom: 24px; }
+  .mh-sledgewrap .mh-btn { min-width: 0; min-height: 36px; padding: 3px 10px; font-size: 12px; }
+
+  /* Field editor: the ground fills the screen, the controls sit at the edges. */
+  .mh-editing .mh-topleft, .mh-editing .mh-top { display: none; }
+  .mh-flabel { width: auto; height: auto; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; background: rgba(0, 0, 0, 0.62); }
+  .mh-flabel-player { display: none; }
+  .mh-flabel.mh-dragging { padding: 3px 8px; font-size: 12px; }
+  .mh-flabel.mh-dragging .mh-flabel-player { display: block; font-size: 10px; }
+  .mh-fieldpanel { left: 8px; top: 8px; bottom: auto; width: 240px; max-height: calc(100dvh - 16px); padding: 8px 10px; gap: 5px; display: grid; grid-template-columns: 1fr 1fr; align-content: start; border-radius: 12px; }
+  .mh-fieldpanel > :not(.mh-btn) { grid-column: 1 / -1; }
+  .mh-fieldpanel .mh-h2 { margin: 0; font-size: 14px; }
+  .mh-fieldhint { font-size: 11px; }
+  .mh-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .mh-fieldpanel .mh-btn { min-height: 32px; padding: 2px 6px; font-size: 11.5px; border-radius: 7px; }
+  .mh-issues { margin-top: 0; font-size: 11px; }
+  .mh-fielddone { right: 8px; bottom: 8px; gap: 6px; }
+  .mh-fielddone .mh-btn { width: 96px; min-height: 42px; font-size: 14px; }
+
+  /* Pause menu: two columns of slim buttons. */
+  .mh-pausepanel { top: 8px; width: min(620px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 10px 12px; gap: 5px; display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+  .mh-pausepanel .mh-h1 { grid-column: 1 / -1; margin: 0 0 2px; font-size: 17px; }
+  .mh-pausepanel .mh-span { grid-column: 1 / -1; }
+  .mh-pausepanel .mh-btn { min-height: 38px; padding: 4px 10px; font-size: 12.5px; gap: 6px; }
+  .mh-pausepanel .mh-slider-label { width: auto; font-size: 12.5px; }
+  .mh-pausepanel .mh-slider { min-height: 34px; }
+
+  .mh-scorecard { padding: 10px 12px; }
+  .mh-table { font-size: 12.5px; }
+  .mh-table th { font-size: 11px; padding: 3px 4px; }
+  .mh-table td { padding: 3px 4px; }
+  .mh-break, .mh-finished { padding: 12px 14px 14px; }
+  .mh-lines { font-size: 15px; margin: 4px 0 8px; }
+  .mh-row { margin-top: 8px; gap: 8px; }
+  .mh-toss { padding: 14px 16px 16px; }
+  .mh-toss .mh-body { margin-top: 10px; font-size: 16px; }
+}
+
+/* Portrait phones: buttons in a slim row across the top, the bug under it, controls across the bottom. */
+@media (max-width: 600px) {
+  .mh-top-row .mh-btn { min-height: 32px; }
+  .mh-topleft { top: 46px; right: auto; }
+  .mh-bug { max-width: calc(100vw - 16px); }
+  .mh-bowlname { flex: 1 1 60%; }
+  .mh-bowlbar .mh-slider { flex: 1 1 45%; }
+  .mh-side, .mh-opt { flex: 1 1 0; min-width: max-content; }
+  .mh-bowl { flex: 1.3 1 0; }
+  .mh-touch { left: 8px; right: 8px; }
+  .mh-touch .mh-btn { flex: 1 1 0; width: auto; }
+  .mh-sledgewrap { bottom: 74px; }
+  .mh-fieldpanel { top: auto; right: 8px; bottom: 58px; width: auto; grid-template-columns: repeat(2, 1fr); }
+  .mh-presets { grid-template-columns: repeat(3, 1fr); }
+  .mh-fielddone { left: 8px; right: 8px; }
+  .mh-fielddone .mh-btn { flex: 1 1 0; width: auto; }
 }

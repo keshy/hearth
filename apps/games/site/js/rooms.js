@@ -62,12 +62,18 @@ export const api = {
 
 // watch keeps a room fresh: each answer comes back as soon as anything
 // changes (or every 25 seconds anyway, which also keeps you "online").
+// A request that hangs (Wi-Fi dropped, phone slept) is abandoned after 40
+// seconds, and coming back to the page asks again straight away.
+// Returns stop(); stop.poke() re-asks now.
 export function watch(id, onRoom, onGone) {
   let stopped = false;
-  const ctl = new AbortController();
+  let ctl = null;
+  let wakeRetry = null;
   (async () => {
     let since = 0;
     while (!stopped) {
+      ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 40000);
       try {
         const room = await api.get(id, since, ctl.signal);
         if (stopped) return;
@@ -76,9 +82,24 @@ export function watch(id, onRoom, onGone) {
       } catch (e) {
         if (stopped) return;
         if (e.status === 404) { onGone(); return; }
-        await new Promise((r) => setTimeout(r, 2000));
+        if (e.name !== "AbortError") await new Promise((r) => { wakeRetry = r; setTimeout(r, 2000); });
+        // A poke aborts the wait: ask for the whole room, not just what's newer.
+        since = 0;
+      } finally {
+        clearTimeout(timer);
+        wakeRetry = null;
       }
     }
   })();
-  return () => { stopped = true; ctl.abort(); };
+  const onVisible = () => { if (document.visibilityState === "visible") stop.poke(); };
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("online", onVisible);
+  function stop() {
+    stopped = true;
+    ctl?.abort();
+    document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("online", onVisible);
+  }
+  stop.poke = () => { if (stopped) return; wakeRetry?.(); ctl?.abort(); };
+  return stop;
 }

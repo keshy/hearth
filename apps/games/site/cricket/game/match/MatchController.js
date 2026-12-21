@@ -173,6 +173,8 @@ export class MatchController {
     this._initOnline();
   }
 
+  get finished() { return this.s?.state === SessionState.Finished; }
+
   get awaitingUserBowler() { return this.phase === Phase.PreOver && this.s.state === SessionState.AwaitingBowler && this.userControlsBowling; }
   get awaitingUserDelivery() { return this.phase === Phase.PreBall && this.userControlsBowling && !this.fieldEditing; }
   get userBattingNow() { return this.s.innings != null && this.s.userBatting && this.cfg.userTeamId != null; }
@@ -1568,6 +1570,8 @@ export class MatchController {
       if (this.phase === Phase.Flight && this._report != null) this._enterOutcome();
       else if (this.phase === Phase.Flight || this.phase === Phase.RunUp) {
         if (this._incoming == null) this._release();
+        // Online, only the batter's device decides the shot; the bowler's waits for it.
+        if (this.online && !this.userBattingNow && this._report == null) return;
         if (this._report == null) this._resolve(ShotIntent.leave());
         this._enterOutcome();
       } else this._advanceAfterBall();

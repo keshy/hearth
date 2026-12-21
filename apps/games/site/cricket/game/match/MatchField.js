@@ -18,6 +18,9 @@ function fromWorld(p, hand) {
 
 /** Field editor: drag fielders in a top-down or ground-level view, or pick a preset. Mixed into MatchController. */
 export class MatchField {
+  /** CSS px from a fielder (or their label) that still grabs them. */
+  static PickRadius = 40;
+
   _initField() {
     this._editField = null;
     this._dragIndex = -1;
@@ -94,13 +97,14 @@ export class MatchField {
     const down = touching ? Input.getTouch(0).phase === TouchPhase.Began : Input.getMouseButtonDown(0);
     const held = touching ? Input.getTouch(0).phase !== TouchPhase.Ended && Input.getTouch(0).phase !== TouchPhase.Canceled : Input.getMouseButton(0);
 
-    const gp = down ? BattingInput.groundPoint(pointer) : null;
-    if (gp) {
-      let best = 7;
+    if (down) {
+      // Picked by screen distance to the fielder or their label: on a phone's overhead view a fingertip spans metres.
+      let best = MatchField.PickRadius;
       this._dragIndex = -1;
       for (let i = 0; i < this._editField.spots.length; i++) {
         const p = Conv.toUnity(this._editField.spots[i].world(this._strikerHand));
-        const d = V.distance(v3(p.x, 0, p.z), gp);
+        const at = Engine.worldToScreen(p), label = Engine.worldToScreen(V.add(p, V.mul(V.up, 2.2)));
+        const d = Math.min(Math.hypot(at.x - pointer.x, at.y - pointer.y), Math.hypot(label.x - pointer.x, label.y - 14 - pointer.y));
         if (d < best) { best = d; this._dragIndex = i; }
       }
     }

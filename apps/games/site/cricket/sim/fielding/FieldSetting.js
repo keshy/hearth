@@ -2,6 +2,7 @@ import { Geometry } from "../core/Geometry.js";
 import { assignInit, clamp } from "../core/MathUtil.js";
 import { Vec3 } from "../core/Vec3.js";
 import { Handedness } from "../model/Enums.js";
+import { DetMath } from "../core/DetMath.js";
 
 /** A named fielding position in the batter's frame (angle in degrees, distance from the striker's stumps). */
 export class NamedPosition {
@@ -61,7 +62,7 @@ export class FieldPositions {
   static toWorld(angleDeg, distance, batter) {
     const sign = batter === Handedness.Right ? 1 : -1;
     const th = (angleDeg * Math.PI) / 180;
-    return new Vec3(Math.sin(th) * distance * sign, 0, Geometry.strikerStumpsZ - Math.cos(th) * distance);
+    return new Vec3(DetMath.sin(th) * distance * sign, 0, Geometry.strikerStumpsZ - DetMath.cos(th) * distance);
   }
 
   /** Returns { angleDeg, distance } in the batter's frame. */
@@ -69,7 +70,7 @@ export class FieldPositions {
     const sign = batter === Handedness.Right ? 1 : -1;
     const dx = p.x * sign;
     const dz = Geometry.strikerStumpsZ - p.z;
-    return { angleDeg: (Math.atan2(dx, dz) * 180) / Math.PI, distance: Math.sqrt(dx * dx + dz * dz) };
+    return { angleDeg: (DetMath.atan2(dx, dz) * 180) / Math.PI, distance: Math.sqrt(dx * dx + dz * dz) };
   }
 
   /** The nearest named position, for labelling a dragged fielder. */

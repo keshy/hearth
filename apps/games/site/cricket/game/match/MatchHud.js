@@ -192,6 +192,8 @@ export class MatchHud {
     // Score bug.
     H.topLeft = h("div", "mh-topleft", root);
     H.bug = h("div", "mh-bug", H.topLeft);
+    // Phones show a two-line bug; a tap opens the rest (run rate, form, spells).
+    H.bug.addEventListener("click", () => { this._bugOpen = !this._bugOpen; });
     H.bugMain = h("div", "mh-bug-main", H.bug);
     H.bugTeam = h("div", "mh-bug-team", H.bugMain);
     H.bugScore = h("div", "mh-bug-score", H.bugMain);
@@ -301,8 +303,8 @@ export class MatchHud {
     H.fieldLabelPool = [];
     H.fieldPanel = h("div", "mh-panel mh-fieldpanel", root);
     h("div", "mh-h2", H.fieldPanel, "Set the field");
-    h("div", "mh-small", H.fieldPanel, "Drag fielders to move them. Presets:");
-    const presets = h("div", "mh-col", H.fieldPanel);
+    h("div", "mh-small mh-fieldhint", H.fieldPanel, "Drag fielders to move them. Presets:");
+    const presets = h("div", "mh-col mh-presets", H.fieldPanel);
     for (const preset of FieldPresets.all()) btn(presets, esc(preset.name), () => this.applyPreset(preset));
     H.keeperBtn = btn(H.fieldPanel, "", () => this.toggleKeeperUp());
     H.viewBtn = btn(H.fieldPanel, "", () => this.toggleFieldView());
@@ -339,7 +341,7 @@ export class MatchHud {
     H.pause = h("div", "mh-pause", root);
     const pp = h("div", "mh-panel mh-pausepanel", H.pause);
     h("div", "mh-h1", pp, "Paused");
-    btn(pp, "Resume", () => { this.paused = false; }, "mh-primary");
+    btn(pp, "Resume", () => { this.paused = false; }, "mh-primary mh-span");
     H.pSimOver = btn(pp, "Simulate to end of over", () => { this.paused = false; this.simToEndOfOver(); });
     H.pSimInn = btn(pp, "Simulate innings", () => { this.paused = false; this.simInnings(); });
     H.pSimMatch = btn(pp, "Simulate match", () => { this.paused = false; this.simMatch(); });
@@ -350,9 +352,11 @@ export class MatchHud {
       this.s.setup.assist = this.settings.assist;
     });
     H.pSpeed = slider(pp, "Ball speed", 0.4, 1, 0.01, () => this.settings.deliverySpeed, (v) => { this.settings.deliverySpeed = v; }, (v) => `${v.toFixed(2)}x`);
+    H.pSpeed.el.classList.add("mh-span");
     H.pMarker = btn(pp, "", () => { this.settings.showPitchMarkerWhenBatting = !this.settings.showPitchMarkerWhenBatting; }, "mh-toggle");
     H.pCommentary = btn(pp, "", () => { this.settings.commentary = !this.settings.commentary; }, "mh-toggle");
-    btn(pp, "Quit to menu", () => { this.paused = false; this.exit(); });
+    H.pQuit = btn(pp, "Quit to menu", () => { this.paused = false; this.exit(); }, "mh-span");
+    H.pAbandon = btn(pp, "Abandon the match", () => { this.paused = false; this.abandoned = true; this.exit(); }, "mh-span");
 
     for (const k of Object.keys(H)) if (H[k] instanceof HTMLElement && H[k] !== root && H[k].parentElement === root) show(H[k], false);
   }
@@ -373,11 +377,13 @@ export class MatchHud {
     show(H.bug, !inToss && sc != null);
     show(H.over, !inToss && sc != null && this.cfg.practice === PracticeMode.None);
     if (!inToss && sc) this._drawScoreBug();
+    cls(H.bug, "mh-open", this._bugOpen);
     if (show(H.top, !inToss)) this._drawTopButtons();
     this._drawBanner(!inToss);
     this._drawCaption(!inToss && !this.awaitingUserBowler && !(this.awaitingUserDelivery && this.bowlingOptionsOpen) && !this.fieldEditing);
 
     const editing = !inToss && this.fieldEditing;
+    cls(H.root, "mh-editing", editing);
     show(H.fieldLabels, editing);
     show(H.fieldPanel, editing);
     show(H.fieldDone, editing);
@@ -783,7 +789,7 @@ export class MatchHud {
       txt(e._name, l.name);
       txt(e._player, l.player);
       cls(e, "mh-dragging", l.dragging);
-      e.style.transform = `translate(${(l.x - 80).toFixed(1)}px, ${(l.y - 46).toFixed(1)}px)`;
+      e.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, calc(-100% - 2px))`;
     });
     const f = this.editingField;
     txt(H.keeperBtn, f?.keeperStandingUp ? "Keeper: standing up" : "Keeper: standing back");
@@ -831,6 +837,9 @@ export class MatchHud {
     H.pSimOver.disabled = H.pSimInn.disabled = H.pSimMatch.disabled = !(between && live);
     for (const b of [H.pSimOver, H.pSimInn, H.pSimMatch, H.pAssist]) show(b, !this.online);
     show(H.pDeclare, !this.cfg.rules.isLimitedOvers && this.userBattingNow);
+    const rejoinable = !!this.online && !this.finished;
+    txt(H.pQuit, rejoinable ? `Leave for now · rejoin with ${this.online.code}` : "Quit to menu");
+    show(H.pAbandon, rejoinable);
     H.pDeclare.disabled = !between;
     html(H.pControls, `<span>Controls</span><b>${CONTROL_NAMES[this.settings.controls] ?? ""}</b>`);
     html(H.pAssist, `<span>Timing assist</span><b>${ASSIST_NAMES[this.settings.assist] ?? nameOf(AssistLevel, this.settings.assist)}</b>`);
