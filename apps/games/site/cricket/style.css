@@ -790,3 +790,8 @@ body.in-match .ui { background: none; }
   .menu-item { min-height: 46px; padding: 6px 14px 6px 18px; }
   .back-link { min-height: 38px; font-size: 14px; }
 }
+
+/* Hearth's floating Feedback button sits on the bottom-right controls (Bowl, Play, Done); the main
+   menu and the pause menu offer "Send feedback" instead. */
+body.cricket > [data-hearth-feedback] { width: 1px !important; height: 1px !important; overflow: hidden !important; clip-path: inset(50%) !important; }
+.menu-feedback { margin-left: 10px; padding: 0; border: 0; background: none; color: var(--c-accent); font: inherit; text-decoration: underline; cursor: pointer; }

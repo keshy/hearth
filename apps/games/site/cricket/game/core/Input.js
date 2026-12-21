@@ -34,7 +34,8 @@ export const Input = {
     if (attached) return;
     attached = true;
     window.addEventListener("keydown", (e) => {
-      if (isFormField(e.target)) return;
+      // composedPath reaches into shadow roots, such as Hearth's feedback form.
+      if (isFormField(e.composedPath?.()[0] ?? e.target)) return;
       if (!held.has(e.code)) down.add(e.code);
       held.add(e.code);
       // Keep the page from scrolling or tabbing away while playing.

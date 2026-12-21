@@ -355,6 +355,7 @@ export class MatchHud {
     H.pSpeed.el.classList.add("mh-span");
     H.pMarker = btn(pp, "", () => { this.settings.showPitchMarkerWhenBatting = !this.settings.showPitchMarkerWhenBatting; }, "mh-toggle");
     H.pCommentary = btn(pp, "", () => { this.settings.commentary = !this.settings.commentary; }, "mh-toggle");
+    if (window.hearth?.feedback) btn(pp, "Send feedback", () => window.hearth.feedback(), "mh-span");
     H.pQuit = btn(pp, "Quit to menu", () => { this.paused = false; this.exit(); }, "mh-span");
     H.pAbandon = btn(pp, "Abandon the match", () => { this.paused = false; this.abandoned = true; this.exit(); }, "mh-span");
 

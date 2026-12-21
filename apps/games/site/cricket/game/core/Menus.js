@@ -68,7 +68,8 @@ export const Menus = {
           el("h1", { class: "brand-title" }, "Cricket"),
           el("p", { class: "brand-sub", text: "T20 · One-Day · Test" })),
         arrowNav(el("nav", { class: "menu-list", "aria-label": "Main menu" }, items)),
-        el("p", { class: "menu-foot", text: "Generic licence-safe roster · edit names in the Portal" }),
+        el("p", { class: "menu-foot" }, "Generic licence-safe roster · edit names in the Portal",
+          window.hearth?.feedback ? el("button", { type: "button", class: "menu-feedback", onclick: () => { Ui.click(); window.hearth.feedback(); } }, "Send feedback") : null),
         !this.canPlayMatches ? el("p", { class: "menu-warn", text: this.webgl ? "The match engine didn't load — menus only." : "This browser can't run WebGL, so matches are unavailable." }) : null));
   },
 
