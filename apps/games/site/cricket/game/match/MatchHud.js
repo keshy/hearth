@@ -14,6 +14,7 @@ import { WeaknessNames } from "../../sim/batting/BatterForm.js";
 import { BattingInput } from "./BattingInput.js";
 import { BowlingInput } from "./BowlingInput.js";
 import { PracticeMode } from "./MatchConfig.js";
+import { SavedFields } from "../core/SavedFields.js";
 import { Phase } from "./MatchController.js";
 
 // ---- Tiny DOM kit: build once, then only touch what changed ----------------------------------------
@@ -306,6 +307,22 @@ export class MatchHud {
     h("div", "mh-small mh-fieldhint", H.fieldPanel, "Drag fielders to move them. Presets:");
     const presets = h("div", "mh-col mh-presets", H.fieldPanel);
     for (const preset of FieldPresets.all()) btn(presets, esc(preset.name), () => this.applyPreset(preset));
+    h("div", "mh-small mh-fieldhint", H.fieldPanel, "Your fields:");
+    H.savedFields = h("div", "mh-col mh-presets mh-savedfields", H.fieldPanel);
+    const saveRow = h("div", "mh-saverow", H.fieldPanel);
+    H.saveName = h("input", "mh-input", saveRow);
+    H.saveName.type = "text";
+    H.saveName.maxLength = SavedFields.MaxName;
+    H.saveName.enterKeyHint = "done";
+    H.saveName.setAttribute("aria-label", "Name for this field");
+    const save = () => {
+      const name = this.saveCustomField(H.saveName.value);
+      H.saveName.value = "";
+      H.saveName.blur();
+      this._fieldNote = name ? `Saved “${name}”.` : `Couldn't save: delete one of your ${SavedFields.MaxFields} fields first.`;
+    };
+    H.saveName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+    btn(saveRow, "Save", save, "mh-primary");
     H.keeperBtn = btn(H.fieldPanel, "", () => this.toggleKeeperUp());
     H.viewBtn = btn(H.fieldPanel, "", () => this.toggleFieldView());
     H.fieldIssues = h("div", "mh-small mh-issues", H.fieldPanel);
@@ -792,11 +809,24 @@ export class MatchHud {
       cls(e, "mh-dragging", l.dragging);
       e.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, calc(-100% - 2px))`;
     });
+    if (H.savedFields._v !== SavedFields.version) {
+      H.savedFields._v = SavedFields.version;
+      H.savedFields.textContent = "";
+      const saved = SavedFields.list();
+      for (const field of saved) {
+        const row = h("div", "mh-savedfield", H.savedFields);
+        btn(row, esc(field.name), () => { this.applyPreset(field); this._fieldNote = `Using “${field.name}”.`; });
+        btn(row, "×", () => { this.deleteCustomField(field.name); this._fieldNote = `Deleted “${field.name}”.`; }, "mh-del").setAttribute("aria-label", `Delete ${field.name}`);
+      }
+      if (!saved.length) h("div", "mh-small mh-dim mh-nosaved", H.savedFields, "None yet: set a field, name it and save it.");
+    }
+    if (document.activeElement !== H.saveName) H.saveName.placeholder = SavedFields.suggestName();
     const f = this.editingField;
     txt(H.keeperBtn, f?.keeperStandingUp ? "Keeper: standing up" : "Keeper: standing back");
     txt(H.viewBtn, this.groundView ? "View: ground level" : "View: overhead");
     const issues = this.fieldIssues();
-    txt(H.fieldIssues, issues.length === 0 ? "Field is legal." : issues.join("\n"));
+    const legal = issues.length === 0 ? "Field is legal." : issues.join("\n");
+    txt(H.fieldIssues, this._fieldNote ? `${this._fieldNote}\n${legal}` : legal);
     cls(H.fieldIssues, "mh-bad", issues.length > 0);
     cls(H.fieldIssues, "mh-good", issues.length === 0);
     H.doneBtn.disabled = issues.length > 0;

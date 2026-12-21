@@ -7,6 +7,7 @@ import { Geometry } from "../../sim/core/Geometry.js";
 import { FieldPositions, FieldValidator } from "../../sim/fielding/FieldSetting.js";
 import { SessionState } from "../../sim/play/MatchSession.js";
 import { BattingInput } from "./BattingInput.js";
+import { SavedFields } from "../core/SavedFields.js";
 import { CamMode } from "./CameraDirector.js";
 import { Phase } from "./MatchController.js";
 
@@ -38,6 +39,7 @@ export class MatchField {
   openFieldEditor() {
     if (!this.canEditField) return;
     this._editField = this.s.field.clone();
+    this._fieldNote = "";
     this.fieldEditing = true;
     this._groundView = false;
     this.director.mode = CamMode.FieldTop;
@@ -54,6 +56,14 @@ export class MatchField {
     for (let i = 0; i < this._editField.spots.length && i < ids.length; i++) this._editField.spots[i].playerId = ids[i];
     this._placeFieldersFromEdit();
   }
+
+  /** Saves the field being edited; returns the name it was saved under, or null. */
+  saveCustomField(name) {
+    if (this._editField == null) return null;
+    return SavedFields.save(name, this._editField) || null;
+  }
+
+  deleteCustomField(name) { SavedFields.remove(name); }
 
   toggleKeeperUp() {
     this._editField.keeperStandingUp = !this._editField.keeperStandingUp;

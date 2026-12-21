@@ -435,9 +435,17 @@
 }
 .mh-flabel-player { font-size: 12px; font-weight: 500; opacity: 0.85; }
 .mh-flabel.mh-dragging { background: rgba(242, 179, 38, 0.92); color: #111; }
-.mh-fieldpanel { left: 16px; top: 200px; width: 340px; max-height: calc(100vh - 300px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.mh-fieldpanel { left: 16px; top: 200px; width: 340px; max-height: calc(100vh - 216px); overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 .mh-fieldpanel .mh-btn { width: 100%; min-height: 42px; }
 .mh-issues { white-space: pre-line; margin-top: 6px; }
+.mh-savedfield { display: flex; gap: 4px; min-width: 0; }
+.mh-savedfield .mh-btn:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.mh .mh-btn.mh-del { flex: 0 0 auto; width: 42px; min-width: 0; padding: 0; font-size: 18px; color: var(--mh-dim); }
+.mh-nosaved { padding: 2px 0 4px; }
+.mh-saverow { display: flex; gap: 6px; }
+.mh-saverow .mh-btn { width: auto; flex: 0 0 auto; }
+.mh-input { flex: 1 1 auto; min-width: 0; min-height: 42px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 10px; background: rgba(0, 0, 0, 0.35); color: var(--mh-ink); font: inherit; font-size: 16px; pointer-events: auto; user-select: text; -webkit-user-select: text; }
+.mh-input:focus { outline: 2px solid var(--mh-accent); outline-offset: 0; }
 .mh-fielddone { position: absolute; right: 16px; bottom: 20px; display: flex; gap: 20px; pointer-events: auto; }
 .mh-fielddone .mh-btn { width: 220px; min-height: 70px; }
 
@@ -838,4 +846,13 @@
   .mh-presets { grid-template-columns: repeat(3, 1fr); }
   .mh-fielddone { left: 8px; right: 8px; }
   .mh-fielddone .mh-btn { flex: 1 1 0; width: auto; }
+}
+
+/* Saved fields in the phone field editor. */
+@media (max-width: 600px), (max-height: 500px) {
+  .mh-fieldpanel .mh-btn.mh-del { width: 30px; font-size: 15px; }
+  .mh-saverow .mh-btn { min-height: 32px; }
+  .mh-input { min-height: 32px; font-size: 16px; padding: 0 8px; border-radius: 7px; }
+  .mh-nosaved { font-size: 11px; }
+  .mh-presets.mh-savedfields { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 }
