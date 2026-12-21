@@ -110,9 +110,11 @@ func writePlatformAPI(b *strings.Builder, cfg config.Config, a registry.App) {
 	fmt.Fprintf(b, "\t@platform path /_api/* /_hearth/*\n\thandle @platform {\n\t\treverse_proxy %s {\n\t\t\theader_up %s %s\n\t\t}\n\t}\n", cfg.AppListen, AppHeader, a.Name)
 }
 
+// writeStatic serves an app's files. Browsers must revalidate them (a cheap 304 when
+// unchanged): without it Safari keeps last deploy's CSS and scripts for hours.
 func writeStatic(b *strings.Builder, in, dir string) {
-	fmt.Fprintf(b, "%sencode zstd gzip\n%sroot * %s\n%stry_files {path} {path}/index.html /index.html\n%sfile_server\n",
-		in, in, quote(dir), in, in)
+	fmt.Fprintf(b, "%sencode zstd gzip\n%sheader Cache-Control no-cache\n%sroot * %s\n%stry_files {path} {path}/index.html /index.html\n%sfile_server\n",
+		in, in, in, quote(dir), in, in)
 }
 
 func writeProxy(b *strings.Builder, in string, a registry.App) {
