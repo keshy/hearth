@@ -1,7 +1,7 @@
 import { CITIES, REGIONS, localTime } from "./js/cities.js";
 import { newBird, step, ahead } from "./js/flight.js";
-import { sunElevation, grade, phase, nightness, atLocalHour, localHour, clock } from "./js/sky.js";
-import { SKY_GLSL, GLOW_GLSL } from "./js/shader.js";
+import { sunElevation, grade, phase, atLocalHour, localHour, clock } from "./js/sky.js";
+import { SKY_GLSL } from "./js/shader.js";
 import { weatherURL, effects } from "./js/weather.js";
 import { placesURL, parsePlaces, overName } from "./js/places.js";
 
@@ -19,7 +19,7 @@ const OSM_BUILDINGS = 96188;
 const WIND_SHARE = 0.4; // how much of the real wind reaches the bird
 
 const prefs = Object.assign(
-  { markers: true, pace: 3, wings: true, weather: true, lights: true, buildings: "auto", feet: navigator.language === "en-US" },
+  { markers: true, pace: 3, wings: true, weather: true, buildings: "auto", feet: navigator.language === "en-US" },
   JSON.parse(localStorage.getItem("fly.prefs") || "{}"),
 );
 const savePrefs = () => localStorage.setItem("fly.prefs", JSON.stringify(prefs));
@@ -42,11 +42,7 @@ const state = {
   offset: 0, // the city's UTC offset in seconds
   live: true,
   grade: grade(30),
-  night: 0,
-  streetZ: 0, // street level near the bird, meters above the city origin
   osm: null,
-  origin: null,
-  toLocal: null,
   frame: 0,
   last: performance.now(),
   placed: [],
@@ -190,29 +186,13 @@ async function ensureViewer() {
 
   state.clouds = scene.primitives.add(new C.CloudCollection({ noiseDetail: 16 }));
   const tint = new C.Cartesian3(1, 1, 1);
-  const camLocal = new C.Cartesian3();
-  const rel = new C.Cartesian3();
-  const identity = C.Matrix3.clone(C.Matrix3.IDENTITY);
   scene.postProcessStages.add(new C.PostProcessStage({
     fragmentShader: SKY_GLSL,
     uniforms: {
       tint: () => C.Cartesian3.fromElements(state.grade.tint[0], state.grade.tint[1], state.grade.tint[2], tint),
       bright: () => state.grade.bright,
       desat: () => state.grade.desat,
-      night: () => (prefs.lights && state.origin ? state.night : 0),
-      lamps: () => 1,
-      toLocal: () => state.toLocal || identity,
-      groundZ: () => state.streetZ,
-      camLocal: () => {
-        if (!state.origin) return C.Cartesian3.ZERO;
-        C.Cartesian3.subtract(scene.camera.positionWC, state.origin, rel);
-        return C.Matrix3.multiplyByVector(state.toLocal, rel, camLocal);
-      },
     },
-  }));
-  scene.postProcessStages.add(new C.PostProcessStage({
-    fragmentShader: GLOW_GLSL,
-    uniforms: { night: () => (prefs.lights && state.origin ? state.night : 0) },
   }));
   scene.preRender.addEventListener(frame);
   attachLook(viewer.canvas);
@@ -318,9 +298,6 @@ async function fly(city) {
     } catch {}
   }
 
-  state.origin = C.Cartesian3.fromDegrees(city.lng, city.lat, state.baseGround);
-  state.streetZ = 0;
-  state.toLocal = C.Matrix3.transpose(C.Matrix4.getMatrix3(C.Transforms.eastNorthUpToFixedFrame(state.origin), new C.Matrix3()), new C.Matrix3());
   await showBuildings(city);
 
   clearPlaces();
@@ -416,12 +393,7 @@ function sampleGround() {
   const b = state.bird;
   if (!scene.sampleHeightSupported) return;
   const here = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(b.lng, b.lat), exclude()));
-  if (here !== undefined) {
-    state.ground = here;
-    // Street level is the lowest surface seen lately; rooftops sit above it.
-    const z = here - state.baseGround;
-    state.streetZ = z < state.streetZ ? z : state.streetZ + Math.min(0.05, z - state.streetZ);
-  }
+  if (here !== undefined) state.ground = here;
   if (b.perched) {
     state.aheadGround = NaN;
     return;
@@ -442,7 +414,7 @@ function placeCamera(dt) {
   state.roll += (b.bank * 0.22 - state.roll) * Math.min(1, dt * 3);
   state.viewer.scene.camera.setView({
     destination: C.Cartesian3.fromDegrees(b.lng, b.lat, b.height),
-    orientation: { heading: b.heading + state.look.yaw, pitch: clamp(state.look.pitch + b.path * 0.4, -1.5, 0.9), roll: state.roll },
+    orientation: { heading: b.heading + state.look.yaw, pitch: clamp(state.look.pitch + b.path * 0.4, -1.5, 1.45), roll: state.roll },
   });
   document.body.style.setProperty("--bank", `${(b.bank * 180) / Math.PI}deg`);
   const heading = ((((b.heading + state.look.yaw) * 180) / Math.PI) % 360 + 360) % 360;
@@ -499,7 +471,7 @@ function attachLook(canvas) {
     if (!drag || e.pointerId !== drag.id) return;
     const k = touch ? 0.006 : 0.004;
     state.look.yaw += (e.clientX - drag.x) * k;
-    state.look.pitch = clamp(state.look.pitch - (e.clientY - drag.y) * k, -1.5, 0.6);
+    state.look.pitch = clamp(state.look.pitch - (e.clientY - drag.y) * k, -1.5, 1.45);
     drag.x = e.clientX;
     drag.y = e.clientY;
   });
@@ -508,6 +480,10 @@ function attachLook(canvas) {
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    state.look.pitch = clamp(state.look.pitch - e.deltaY * 0.002, -1.5, 1.45);
+  }, { passive: false });
   canvas.addEventListener("dblclick", () => (state.look = { yaw: 0, pitch: rad(-16) }));
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 }
@@ -603,7 +579,6 @@ function skyLight() {
   const ms = clockMs();
   const elev = sunElevation(ms, b.lat, b.lng);
   state.grade = grade(elev, prefs.weather && state.fx ? state.fx.gloom : 0);
-  state.night = nightness(elev);
   const p = phase(elev);
   $("time-chip").textContent = `${p.icon} ${clock(localHour(ms, state.offset))}${state.live ? "" : " ⏱"}`;
   $("time-chip").title = state.live ? `${p.label}, live in ${state.city?.name}` : `${p.label}, chosen time`;
@@ -899,7 +874,6 @@ $("open-settings").addEventListener("click", () => {
   $("s-wings").checked = prefs.wings;
   $("s-weather").checked = prefs.weather;
   $("s-feet").checked = prefs.feet;
-  $("s-lights").checked = prefs.lights;
   document.querySelectorAll('input[name="buildings"]').forEach((r) => (r.checked = r.value === prefs.buildings));
   $("s-token").value = state.shared.ionToken || "";
   $("settings").showModal();
@@ -912,7 +886,7 @@ $("settings").addEventListener("close", async () => {
   const weatherChanged = prefs.weather !== $("s-weather").checked;
   const buildings = document.querySelector('input[name="buildings"]:checked')?.value || prefs.buildings;
   const buildingsChanged = buildings !== prefs.buildings;
-  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked, lights: $("s-lights").checked, buildings });
+  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked, buildings });
   savePrefs();
   applyPrefs();
   if (state.viewer && state.city && weatherChanged) dressSky();

@@ -27,7 +27,7 @@ const smooth = (lo, hi, x) => {
 
 // The 3D city photos are taken in daylight, so the time of day is painted
 // over them: warm at golden hour, blue and dim at night.
-const NIGHT = { tint: [0.55, 0.66, 1.0], bright: 0.34, desat: 0.35 };
+const NIGHT = { tint: [0.55, 0.66, 1.0], bright: 0.3, desat: 0.35 };
 const TWILIGHT = { tint: [0.9, 0.78, 0.95], bright: 0.62, desat: 0.15 };
 const GOLDEN = { tint: [1.1, 0.93, 0.78], bright: 0.98, desat: 0 };
 const DAY = { tint: [1, 1, 1], bright: 1.04, desat: 0 };
@@ -50,12 +50,6 @@ export function grade(elevation, gloom = 0) {
 
 function blend(a, b, t) {
   return { tint: mix(a.tint, b.tint, t), bright: lerp(a.bright, b.bright, t), desat: lerp(a.desat, b.desat, t) };
-}
-
-// nightness is how much the city's own lights show: none in daylight,
-// coming on through dusk, full once the sky is dark.
-export function nightness(elevation) {
-  return 1 - smooth(-9, -1.5, elevation);
 }
 
 // phase names the light for the time chip.

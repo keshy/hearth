@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BIRD, newBird, offset, step, ahead } from "../site/js/flight.js";
-import { sunElevation, grade, atLocalHour, localHour, clock, phase, nightness } from "../site/js/sky.js";
+import { sunElevation, grade, atLocalHour, localHour, clock, phase } from "../site/js/sky.js";
 import { effects, describe } from "../site/js/weather.js";
 import { parsePlaces, overName, placesQuery } from "../site/js/places.js";
 import { CITIES, REGIONS } from "../site/js/cities.js";
@@ -95,9 +95,6 @@ test("the light grades from night to day", () => {
   assert.ok(golden.tint[0] > golden.tint[2], "golden hour is warm");
   assert.ok(grade(40, 1).bright < day.bright, "storms are darker");
   assert.equal(phase(-20).label, "Night");
-  assert.equal(nightness(20), 0, "no city lights by day");
-  assert.equal(nightness(-15), 1, "all lights on at night");
-  assert.ok(nightness(-5) > 0.2 && nightness(-5) < 0.9, "lights come on through dusk");
   assert.equal(phase(30).label, "Daytime");
 });
 
