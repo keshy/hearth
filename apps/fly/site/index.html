@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Fly like a Bird</title>
+  <meta name="description" content="Fly like a bird over the world's great cities in photoreal 3D, with each city's real time of day and live weather.">
+  <meta name="theme-color" content="#0b1830">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Widgets/widgets.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="picking">
+  <div id="globe"></div>
+  <div id="labels" class="marker-only" aria-hidden="true"></div>
+  <canvas id="weather-fx" aria-hidden="true"></canvas>
+  <div id="haze" aria-hidden="true"></div>
+  <div id="wings" aria-hidden="true">
+    <svg class="wing left" viewBox="0 0 200 120"><path d="M200 110 C150 100 90 70 40 30 C30 22 12 10 0 0 C20 30 30 40 45 55 C30 52 18 48 8 44 C30 66 50 76 70 84 C58 86 46 86 34 86 C70 104 120 112 200 116Z"/></svg>
+    <svg class="wing right" viewBox="0 0 200 120"><path d="M200 110 C150 100 90 70 40 30 C30 22 12 10 0 0 C20 30 30 40 45 55 C30 52 18 48 8 44 C30 66 50 76 70 84 C58 86 46 86 34 86 C70 104 120 112 200 116Z"/></svg>
+  </div>
+
+  <!-- Flight HUD -->
+  <header class="hud top" id="hud-top">
+    <button type="button" class="chip" id="to-cities" title="Pick another city (Esc)">← Cities</button>
+    <div class="where">
+      <b id="city-name"></b>
+      <span id="over" class="marker-only"></span>
+    </div>
+    <div class="grow"></div>
+    <button type="button" class="chip" id="time-chip" title="Change the time of day"></button>
+    <span class="chip quiet" id="wx-chip" hidden></span>
+    <button type="button" class="chip toggle" id="toggle-markers" aria-pressed="true" title="Map labels and mini-map (M)">📍 <span>Markers</span></button>
+    <button type="button" class="chip icon" id="open-settings" title="Settings" aria-label="Settings">⚙️</button>
+  </header>
+  <div id="compass" class="hud" aria-hidden="true"><div id="compass-tape"></div><i></i></div>
+  <div id="minimap" class="hud marker-only"></div>
+  <div class="hud gauges" id="gauges">
+    <div><small>Height</small><b id="g-alt">—</b></div>
+    <div><small>Speed</small><b id="g-spd">—</b></div>
+  </div>
+  <div class="hud keys no-touch" id="keys">
+    <span><kbd>Space</kbd> flap</span><span><kbd>A</kbd><kbd>D</kbd> turn</span><span><kbd>W</kbd><kbd>S</kbd> climb · dive</span><span>drag to look · <kbd>R</kbd> look ahead</span>
+  </div>
+  <div id="stick" class="hud only-touch" aria-label="Steer"><div id="knob"></div></div>
+  <button type="button" id="flap" class="hud only-touch" aria-label="Flap wings">
+    <svg viewBox="0 0 64 40" aria-hidden="true"><path d="M32 34 C26 22 14 12 2 8 C10 18 16 24 20 30 C14 28 8 28 4 28 C14 34 24 36 32 38 C40 36 50 34 60 28 C56 28 50 28 44 30 C48 24 54 18 62 8 C50 12 38 22 32 34Z"/></svg>
+    <span>Flap</span>
+  </button>
+  <div id="status" class="hud" hidden></div>
+
+  <!-- City picker -->
+  <section id="picker">
+    <div class="picker-inner">
+      <div class="picker-top"><a class="back" id="portal-link" href="/">All apps</a><span class="tools"><button type="button" class="theme-slot" data-hearth-theme-toggle hidden></button></span></div>
+      <h1><span aria-hidden="true">🕊️</span> Fly like a Bird</h1>
+      <p class="lede">Pick a city and take off. You'll see it in photoreal 3D, at its real time of day and in today's weather.</p>
+      <section id="setup" class="setup" hidden>
+        <h2>One-time setup</h2>
+        <p>The 3D cities come from Google through <b>Cesium ion</b>, which is free. Sign up at <a href="https://ion.cesium.com/signup" target="_blank" rel="noopener">ion.cesium.com</a>, open <b>Access Tokens</b>, copy the <b>Default</b> token and paste it here. Everyone in the house shares it.</p>
+        <form id="setup-form" class="row">
+          <input id="setup-token" placeholder="Paste your Cesium ion token" autocomplete="off" spellcheck="false">
+          <button type="submit">Save</button>
+        </form>
+        <p class="note">Until then, cities show as a flat map you can still fly over.</p>
+      </section>
+      <form id="search" class="search" role="search">
+        <input id="search-input" type="search" placeholder="Fly anywhere: a city, landmark or address…" autocomplete="off">
+        <button type="submit">Fly there</button>
+      </form>
+      <p id="search-note" class="note"></p>
+      <div id="cities"></div>
+      <p class="credits">3D cities © Google via Cesium ion · Weather from Open-Meteo · Labels from Wikidata and OpenStreetMap</p>
+    </div>
+  </section>
+
+  <div id="loading" hidden>
+    <div class="loading-card">
+      <div class="flag" id="loading-flag"></div>
+      <h2 id="loading-title">Taking off…</h2>
+      <p id="loading-note">Loading the city</p>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+
+  <dialog id="time-dlg" class="sheet">
+    <form method="dialog">
+      <h2>Time of day <small id="time-city"></small></h2>
+      <p class="big-time" id="time-now"></p>
+      <input type="range" id="time-slider" min="0" max="24" step="0.25" aria-label="Hour of the day">
+      <div class="presets">
+        <button type="button" data-hour="live" class="primary">Now, live</button>
+        <button type="button" data-hour="sunrise">🌄 Sunrise</button>
+        <button type="button" data-hour="12">☀️ Noon</button>
+        <button type="button" data-hour="sunset">🌅 Sunset</button>
+        <button type="button" data-hour="22">🌙 Night</button>
+      </div>
+      <p class="note">The real sky moves on from whatever time you choose.</p>
+      <div class="actions"><button value="close">Done</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="settings" class="sheet">
+    <form method="dialog" id="settings-form">
+      <h2>Settings</h2>
+      <fieldset>
+        <legend>Flying pace</legend>
+        <div class="seg" id="pace">
+          <label><input type="radio" name="pace" value="1"><span>🐦 Real bird</span></label>
+          <label><input type="radio" name="pace" value="3"><span>🦅 Swift</span></label>
+          <label><input type="radio" name="pace" value="8"><span>🚀 Superbird</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Show</legend>
+        <label class="check"><input type="checkbox" id="s-wings"> Wings at the edges of the view</label>
+        <label class="check"><input type="checkbox" id="s-weather"> Live weather (clouds, rain, fog)</label>
+        <label class="check"><input type="checkbox" id="s-feet"> Heights in feet</label>
+      </fieldset>
+      <label>Cesium ion token <small>shared by the house</small>
+        <input id="s-token" autocomplete="off" spellcheck="false" placeholder="Paste a token">
+      </label>
+      <div class="actions"><button value="cancel" class="quiet">Close</button><button value="save" id="s-save">Save</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.148/Build/Cesium/Cesium.js"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

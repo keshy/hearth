@@ -1,0 +1,891 @@
+import { CITIES, REGIONS, localTime } from "./js/cities.js";
+import { newBird, step, ahead } from "./js/flight.js";
+import { sunElevation, grade, phase, atLocalHour, localHour, clock } from "./js/sky.js";
+import { weatherURL, effects } from "./js/weather.js";
+import { placesURL, parsePlaces, overName } from "./js/places.js";
+
+const C = window.Cesium;
+const $ = (id) => document.getElementById(id);
+const rad = (d) => (d * Math.PI) / 180;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const touch = matchMedia("(any-pointer: coarse)").matches;
+document.body.classList.toggle("touch", touch);
+
+// Google's photoreal 3D tiles on Cesium ion.
+const GOOGLE_3D = 2275207;
+const WIND_SHARE = 0.4; // how much of the real wind reaches the bird
+
+const prefs = Object.assign(
+  { markers: true, pace: 3, wings: true, weather: true, feet: navigator.language === "en-US" },
+  JSON.parse(localStorage.getItem("fly.prefs") || "{}"),
+);
+const savePrefs = () => localStorage.setItem("fly.prefs", JSON.stringify(prefs));
+
+const state = {
+  shared: {}, // house-wide settings (the ion token)
+  viewer: null,
+  photoreal: false,
+  tileset: null,
+  clouds: null,
+  city: null,
+  bird: null,
+  paused: true,
+  look: { yaw: 0, pitch: rad(-16) },
+  roll: 0,
+  ground: 0,
+  baseGround: 0,
+  aheadGround: NaN,
+  fx: null,
+  offset: 0, // the city's UTC offset in seconds
+  live: true,
+  grade: grade(30),
+  frame: 0,
+  last: performance.now(),
+  placed: [],
+  over: { at: 0, lat: 0, lng: 0 },
+};
+window.__fly = state;
+const input = { left: 0, right: 0, up: 0, down: 0, flapHeld: false, flapTap: false, stick: { x: 0, y: 0 } };
+
+// ---------- house data ----------
+
+async function getData(key, fallback = null) {
+  try {
+    const res = await fetch(`/_api/data/${key}`, { cache: "no-store" });
+    return res.ok ? await res.json() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function putData(key, value) {
+  const res = await fetch(`/_api/data/${key}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+  if (!res.ok) throw new Error(`couldn't save (${res.status})`);
+}
+
+function toast(text, ms = 3200) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+function status(text) {
+  const s = $("status");
+  s.hidden = !text;
+  if (text) s.textContent = text;
+}
+
+// ---------- picker ----------
+
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  for (const k of kids.flat()) if (k != null) n.append(k);
+  return n;
+}
+
+function renderCities() {
+  const now = Date.now();
+  const last = localStorage.getItem("fly.last");
+  $("cities").replaceChildren(
+    ...REGIONS.map((region) =>
+      el("section", { className: "region" },
+        el("h2", { textContent: region }),
+        el("div", { className: "grid" },
+          CITIES.filter((c) => c.region === region).map((c) => {
+            const sun = phase(sunElevation(now, c.lat, c.lng));
+            return el("button", { type: "button", className: "city" + (c.id === last ? " last" : ""), onclick: () => fly(c) },
+              el("span", { className: "flag", textContent: c.flag }),
+              el("span", { className: "names" },
+                el("b", { textContent: c.name }),
+                el("small", { textContent: c.about })),
+              el("span", { className: "when", title: sun.label, textContent: `${sun.icon} ${localTime(c.tz, now)}` }));
+          })))));
+}
+
+$("search").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("search-input").value.trim();
+  if (!q) return;
+  const note = $("search-note");
+  note.textContent = "Looking…";
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { Accept: "application/json" } });
+    const [hit] = await res.json();
+    if (!hit) {
+      note.textContent = `Couldn't find “${q}”. Try a city name.`;
+      return;
+    }
+    note.textContent = "";
+    const name = hit.name || hit.display_name.split(",")[0];
+    fly({ id: `q-${Number(hit.lat).toFixed(2)}-${Number(hit.lon).toFixed(2)}`, name, country: "", flag: "📍", lat: Number(hit.lat), lng: Number(hit.lon), heading: 0, about: hit.display_name });
+  } catch {
+    note.textContent = "Search isn't reachable right now.";
+  }
+});
+
+$("setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const token = $("setup-token").value.trim();
+  if (!token) return;
+  try {
+    state.shared = { ...state.shared, ionToken: token };
+    await putData("settings", state.shared);
+    toast("Saved. The 3D cities are ready.");
+    if (state.viewer) location.reload();
+    $("setup").hidden = true;
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+// ---------- the 3D scene ----------
+
+const GRADE_GLSL = `
+uniform sampler2D colorTexture;
+uniform vec3 tint;
+uniform float bright;
+uniform float desat;
+in vec2 v_textureCoordinates;
+void main() {
+  vec4 c = texture(colorTexture, v_textureCoordinates);
+  float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+  out_FragColor = vec4(mix(c.rgb, vec3(l), desat) * tint * bright, c.a);
+}`;
+
+async function ensureViewer() {
+  if (state.viewer) return;
+  const token = state.shared.ionToken;
+  state.photoreal = !!token;
+  const opts = {
+    animation: false, timeline: false, baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false,
+    navigationHelpButton: false, fullscreenButton: false, infoBox: false, selectionIndicator: false, scene3DOnly: true,
+    msaaSamples: touch ? 1 : 4,
+  };
+  if (state.photoreal) {
+    C.Ion.defaultAccessToken = token;
+    opts.globe = false;
+  } else {
+    opts.baseLayer = new C.ImageryLayer(new C.OpenStreetMapImageryProvider({ url: "https://tile.openstreetmap.org/" }));
+  }
+  const viewer = new C.Viewer("globe", opts);
+  const scene = viewer.scene;
+  state.viewer = viewer;
+  scene.screenSpaceCameraController.enableInputs = false;
+  scene.camera.frustum.fov = rad(touch ? 78 : 70);
+  scene.skyAtmosphere.show = true;
+  scene.fog.enabled = true;
+  scene.postProcessStages.fxaa.enabled = true;
+  viewer.clock.shouldAnimate = true;
+  viewer.clock.multiplier = 1;
+
+  if (state.photoreal) {
+    state.tileset = await C.Cesium3DTileset.fromIonAssetId(GOOGLE_3D, {
+      maximumScreenSpaceError: touch ? 20 : 12,
+      cacheBytes: (touch ? 384 : 1024) * 1024 * 1024,
+      showCreditsOnScreen: true,
+    });
+    scene.primitives.add(state.tileset);
+    state.tileset.loadProgress.addEventListener((pending, processing) => {
+      if (!$("loading").hidden) $("loading-note").textContent = pending + processing > 0 ? `Loading the city · ${pending + processing} pieces to go` : "Almost there";
+    });
+  }
+
+  state.clouds = scene.primitives.add(new C.CloudCollection({ noiseDetail: 16 }));
+  const tint = new C.Cartesian3(1, 1, 1);
+  scene.postProcessStages.add(new C.PostProcessStage({
+    fragmentShader: GRADE_GLSL,
+    uniforms: {
+      tint: () => C.Cartesian3.fromElements(state.grade.tint[0], state.grade.tint[1], state.grade.tint[2], tint),
+      bright: () => state.grade.bright,
+      desat: () => state.grade.desat,
+    },
+  }));
+  scene.preRender.addEventListener(frame);
+  attachLook(viewer.canvas);
+}
+
+const exclude = () => [state.clouds].filter(Boolean);
+
+function tilesSettled(ms) {
+  if (!state.tileset) return Promise.resolve();
+  return new Promise((resolve) => {
+    const off = state.tileset.allTilesLoaded.addEventListener(() => {
+      off();
+      resolve();
+    });
+    setTimeout(() => {
+      off();
+      resolve();
+    }, ms);
+  });
+}
+
+// ---------- flying a city ----------
+
+async function fly(city) {
+  state.city = city;
+  state.paused = true;
+  localStorage.setItem("fly.last", city.id);
+  $("loading-flag").textContent = city.flag;
+  $("loading-title").textContent = `Flying to ${city.name}`;
+  $("loading-note").textContent = "Checking the weather";
+  $("loading").hidden = false;
+  document.body.classList.remove("picking");
+  $("city-name").textContent = city.name;
+  $("over").textContent = "";
+  status("");
+  try {
+    await ensureViewer();
+  } catch (err) {
+    $("loading").hidden = true;
+    document.body.classList.add("picking");
+    toast(/401|unauthor|token/i.test(String(err)) ? "Cesium didn't accept the token. Check it in ⚙️ Settings." : `Couldn't start the 3D view: ${err.message || err}`, 7000);
+    return;
+  }
+  state.viewer.useDefaultRenderLoop = true;
+
+  state.fx = null;
+  const weather = await fetchJSON(weatherURL(city.lat, city.lng), 5000);
+  if (weather) state.fx = effects(weather);
+  state.offset = state.fx?.offset ?? tzOffset(city.tz) ?? Math.round(city.lng / 15) * 3600;
+  setLive();
+
+  const base = state.photoreal ? (state.fx?.elevation ?? 0) : 0;
+  state.bird = newBird({ lat: city.lat, lng: city.lng, height: base + 320, heading: rad(city.heading) });
+  state.look = { yaw: 0, pitch: rad(-16) };
+  state.ground = state.baseGround = base;
+  state.aheadGround = NaN;
+  placeCamera(0);
+
+  if (state.photoreal) {
+    $("loading-note").textContent = "Loading the city";
+    await tilesSettled(touch ? 9000 : 7000);
+    try {
+      const [spot] = await withTimeout(state.viewer.scene.sampleHeightMostDetailed([C.Cartographic.fromDegrees(city.lng, city.lat)], exclude()), 6000);
+      if (Number.isFinite(spot?.height)) {
+        state.ground = state.baseGround = spot.height;
+        state.bird.height = spot.height + 240;
+      }
+    } catch {}
+  }
+
+  clearPlaces();
+  loadPlaces(city);
+  dressSky();
+  applyMarkers();
+  $("loading").hidden = true;
+  state.last = performance.now();
+  state.paused = false;
+  toast(touch ? "Hold Flap to climb, steer with the left pad, drag anywhere to look around." : "Hold Space to flap. A/D to turn, W/S to climb or dive, drag to look around.", 6000);
+}
+
+function toPicker() {
+  state.paused = true;
+  if (state.viewer) state.viewer.useDefaultRenderLoop = false;
+  document.body.classList.add("picking");
+  stopWeatherFx();
+  renderCities();
+}
+$("to-cities").addEventListener("click", toPicker);
+
+async function fetchJSON(url, ms) {
+  try {
+    const res = await withTimeout(fetch(url, { headers: { Accept: "application/json" } }), ms);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
+}
+
+function tzOffset(tz) {
+  if (!tz) return null;
+  try {
+    const now = new Date();
+    const there = new Date(now.toLocaleString("en-US", { timeZone: tz }));
+    const here = new Date(now.toLocaleString("en-US", { timeZone: "UTC" }));
+    return Math.round((there - here) / 60000) * 60;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- every frame ----------
+
+function frame() {
+  const now = performance.now();
+  const dt = (now - state.last) / 1000;
+  state.last = now;
+  const b = state.bird;
+  if (!b || state.paused) return;
+  state.frame++;
+  if (state.frame % 3 === 0) sampleGround();
+
+  const steer = input.right - input.left || input.stick.x;
+  const pitch = input.up - input.down || -input.stick.y;
+  const wind = prefs.weather && state.fx ? { e: state.fx.wind.e * WIND_SHARE, n: state.fx.wind.n * WIND_SHARE } : null;
+  const wasPerched = b.perched;
+  const env = { ground: state.ground, aheadGround: state.aheadGround, wind, pace: prefs.pace };
+  const ev = { flapped: false, bonk: false, landed: false, ceiling: false };
+  // Slow frames take several small steps so the bird keeps real time.
+  for (let left = Math.min(dt, 0.25); left > 1e-4; left -= 1 / 30) {
+    const e = step(b, { flap: input.flapHeld || input.flapTap, steer, pitch }, Math.min(left, 1 / 30), env);
+    for (const k in ev) ev[k] ||= e[k];
+    if (e.flapped) input.flapTap = false;
+  }
+  if (ev.flapped) beat();
+  if (ev.bonk && !frame.bonked) {
+    frame.bonked = true;
+    toast("Bonk! 🐦 Flap to climb over it.");
+    setTimeout(() => (frame.bonked = false), 2500);
+  }
+  if (b.perched) status("Perched · flap to take off");
+  else if (wasPerched || ev.ceiling) status(ev.ceiling ? "That's as high as birds go · glide down" : "");
+  else if (!$("status").hidden && !ev.ceiling) status("");
+
+  placeCamera(dt);
+  if (state.frame % 2 === 0) drawLabels();
+  if (state.frame % 6 === 0) gauges();
+  if (state.frame % 30 === 0) {
+    skyLight();
+    refinePlaces();
+  }
+  if (state.frame % 15 === 0) miniMap();
+  if (state.frame % 60 === 0) whereAmI();
+}
+
+function sampleGround() {
+  const scene = state.viewer.scene;
+  const b = state.bird;
+  if (!scene.sampleHeightSupported) return;
+  const here = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(b.lng, b.lat), exclude()));
+  if (here !== undefined) state.ground = here;
+  if (b.perched) {
+    state.aheadGround = NaN;
+    return;
+  }
+  const a = ahead(b, 0.5, prefs.pace);
+  const there = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(a.lng, a.lat), exclude()));
+  state.aheadGround = there === undefined ? NaN : there;
+}
+
+// plausible drops height samples no city could have (the sky, or a miss
+// far below), relative to where the flight started.
+function plausible(h) {
+  return Number.isFinite(h) && h > state.baseGround - 600 && h < state.baseGround + 1200 ? h : undefined;
+}
+
+function placeCamera(dt) {
+  const b = state.bird;
+  state.roll += (b.bank * 0.22 - state.roll) * Math.min(1, dt * 3);
+  state.viewer.scene.camera.setView({
+    destination: C.Cartesian3.fromDegrees(b.lng, b.lat, b.height),
+    orientation: { heading: b.heading + state.look.yaw, pitch: clamp(state.look.pitch + b.path * 0.4, -1.5, 0.9), roll: state.roll },
+  });
+  document.body.style.setProperty("--bank", `${(b.bank * 180) / Math.PI}deg`);
+  const heading = ((((b.heading + state.look.yaw) * 180) / Math.PI) % 360 + 360) % 360;
+  $("compass-tape").style.transform = `translateX(${-(heading + 360) * 4}px)`;
+}
+
+function gauges() {
+  const b = state.bird;
+  const above = Math.max(0, b.height - state.ground);
+  $("g-alt").textContent = b.perched ? "Perched" : prefs.feet ? `${Math.round(above * 3.281).toLocaleString()} ft` : `${Math.round(above).toLocaleString()} m`;
+  const v = b.speed * prefs.pace;
+  $("g-spd").textContent = prefs.feet ? `${Math.round(v * 2.237)} mph` : `${Math.round(v * 3.6)} km/h`;
+}
+
+function beat() {
+  const w = $("wings");
+  w.classList.remove("flap");
+  void w.offsetWidth;
+  w.classList.add("flap");
+  if (navigator.vibrate && touch) navigator.vibrate(8);
+}
+
+// ---------- controls ----------
+
+const KEYS = { KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down" };
+
+addEventListener("keydown", (e) => {
+  if (document.body.classList.contains("picking") || e.target.closest?.("input, dialog")) return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!input.flapHeld) input.flapTap = true;
+    input.flapHeld = true;
+  } else if (KEYS[e.code]) {
+    e.preventDefault();
+    input[KEYS[e.code]] = 1;
+  } else if (e.code === "KeyM") toggleMarkers();
+  else if (e.code === "KeyR") state.look = { yaw: 0, pitch: rad(-16) };
+  else if (e.code === "KeyT") openTime();
+  else if (e.code === "Escape") toPicker();
+});
+addEventListener("keyup", (e) => {
+  if (e.code === "Space") input.flapHeld = false;
+  else if (KEYS[e.code]) input[KEYS[e.code]] = 0;
+});
+addEventListener("blur", () => Object.assign(input, { left: 0, right: 0, up: 0, down: 0, flapHeld: false }));
+
+function attachLook(canvas) {
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const k = touch ? 0.006 : 0.004;
+    state.look.yaw += (e.clientX - drag.x) * k;
+    state.look.pitch = clamp(state.look.pitch - (e.clientY - drag.y) * k, -1.5, 0.6);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  const end = (e) => {
+    if (drag && e.pointerId === drag.id) drag = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("dblclick", () => (state.look = { yaw: 0, pitch: rad(-16) }));
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+(function stick() {
+  const pad = $("stick");
+  const knob = $("knob");
+  let id = null;
+  const move = (e) => {
+    const r = pad.getBoundingClientRect();
+    const radius = r.width / 2;
+    let x = (e.clientX - r.left - radius) / radius;
+    let y = (e.clientY - r.top - radius) / radius;
+    const len = Math.hypot(x, y);
+    if (len > 1) {
+      x /= len;
+      y /= len;
+    }
+    input.stick = { x: Math.abs(x) < 0.08 ? 0 : x, y: Math.abs(y) < 0.08 ? 0 : y };
+    knob.style.transform = `translate(${x * radius * 0.6}px, ${y * radius * 0.6}px)`;
+  };
+  pad.addEventListener("pointerdown", (e) => {
+    id = e.pointerId;
+    pad.setPointerCapture(id);
+    move(e);
+  });
+  pad.addEventListener("pointermove", (e) => e.pointerId === id && move(e));
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = null;
+    input.stick = { x: 0, y: 0 };
+    knob.style.transform = "";
+  };
+  pad.addEventListener("pointerup", end);
+  pad.addEventListener("pointercancel", end);
+})();
+
+(function flapButton() {
+  const btn = $("flap");
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId);
+    input.flapTap = true;
+    input.flapHeld = true;
+    btn.classList.add("down");
+  });
+  const up = () => {
+    input.flapHeld = false;
+    btn.classList.remove("down");
+  };
+  btn.addEventListener("pointerup", up);
+  btn.addEventListener("pointercancel", up);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+})();
+
+// ---------- time of day ----------
+
+function clockMs() {
+  return state.viewer ? C.JulianDate.toDate(state.viewer.clock.currentTime).getTime() : Date.now();
+}
+
+function setClock(ms) {
+  if (state.viewer) state.viewer.clock.currentTime = C.JulianDate.fromDate(new Date(ms));
+  skyLight();
+}
+
+function setLive() {
+  state.live = true;
+  setClock(Date.now());
+}
+
+function setHour(hour) {
+  state.live = false;
+  setClock(atLocalHour(Date.now(), state.offset, hour));
+}
+
+// sunHour finds today's sunrise or sunset in the city as a local hour.
+function sunHour(rising) {
+  const lat = state.bird?.lat ?? state.city.lat;
+  const lng = state.bird?.lng ?? state.city.lng;
+  let prev = sunElevation(atLocalHour(Date.now(), state.offset, 0), lat, lng);
+  for (let h = 0.1; h <= 24; h += 0.1) {
+    const e = sunElevation(atLocalHour(Date.now(), state.offset, h), lat, lng);
+    if (rising ? prev < 0 && e >= 0 : prev >= 0 && e < 0) return h;
+    prev = e;
+  }
+  return rising ? 6.5 : 18;
+}
+
+function skyLight() {
+  const b = state.bird || state.city;
+  if (!b) return;
+  const ms = clockMs();
+  const elev = sunElevation(ms, b.lat, b.lng);
+  state.grade = grade(elev, prefs.weather && state.fx ? state.fx.gloom : 0);
+  const p = phase(elev);
+  $("time-chip").textContent = `${p.icon} ${clock(localHour(ms, state.offset))}${state.live ? "" : " ⏱"}`;
+  $("time-chip").title = state.live ? `${p.label}, live in ${state.city?.name}` : `${p.label}, chosen time`;
+  const day = clamp((elev + 6) / 16, 0, 1);
+  if (state.clouds) for (let i = 0; i < state.clouds.length; i++) state.clouds.get(i).brightness = 0.55 + day * 0.45;
+  $("haze").style.setProperty("--day", day.toFixed(2));
+  if ($("time-dlg").open) syncTimeDialog();
+}
+
+function openTime() {
+  $("time-city").textContent = state.city ? `in ${state.city.name}` : "";
+  syncTimeDialog();
+  $("time-dlg").showModal();
+}
+
+function syncTimeDialog() {
+  const h = localHour(clockMs(), state.offset);
+  $("time-slider").value = h.toFixed(2);
+  $("time-now").textContent = `${phase(sunElevation(clockMs(), (state.bird || state.city).lat, (state.bird || state.city).lng)).icon} ${clock(h)}${state.live ? " · live" : ""}`;
+}
+
+$("time-chip").addEventListener("click", openTime);
+$("time-slider").addEventListener("input", (e) => setHour(Number(e.target.value)));
+document.querySelectorAll("[data-hour]").forEach((b) =>
+  b.addEventListener("click", () => {
+    const v = b.dataset.hour;
+    if (v === "live") setLive();
+    else if (v === "sunrise") setHour(sunHour(true) + 0.3);
+    else if (v === "sunset") setHour(sunHour(false) - 0.4);
+    else setHour(Number(v));
+  }));
+
+// ---------- weather ----------
+
+function dressSky() {
+  const fx = prefs.weather ? state.fx : null;
+  const scene = state.viewer.scene;
+  const chip = $("wx-chip");
+  chip.hidden = !state.fx;
+  if (state.fx) {
+    const t = state.fx.temp;
+    const temp = t == null ? "" : prefs.feet ? `${Math.round((t * 9) / 5 + 32)}°F` : `${Math.round(t)}°C`;
+    chip.textContent = `${state.fx.icon} ${temp}`;
+    chip.title = `${state.fx.label}, wind ${Math.round(state.fx.windSpeed * (prefs.feet ? 2.237 : 3.6))} ${prefs.feet ? "mph" : "km/h"} (live)`;
+  }
+  scene.fog.density = 0.00012 + (fx?.haze || 0) * 0.0009;
+  $("haze").style.opacity = String((fx?.haze || 0) * 0.55);
+
+  state.clouds.removeAll();
+  const n = Math.round((fx?.clouds || 0) * 40);
+  const { lat, lng } = state.city;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = 600 + Math.random() * 7000;
+    const p = offsetDeg(lat, lng, d * Math.sin(a), d * Math.cos(a));
+    const w = 500 + Math.random() * 900;
+    state.clouds.add({
+      position: C.Cartesian3.fromDegrees(p.lng, p.lat, state.baseGround + 550 + Math.random() * 650),
+      scale: new C.Cartesian2(w, w * (0.22 + Math.random() * 0.12)),
+      slice: 0.3 + Math.random() * 0.2,
+      brightness: 1,
+    });
+  }
+  skyLight();
+  startWeatherFx(fx);
+}
+
+function offsetDeg(lat, lng, east, north) {
+  return { lat: lat + (north / 6371008.8) * (180 / Math.PI), lng: lng + (east / (6371008.8 * Math.cos(rad(lat)))) * (180 / Math.PI) };
+}
+
+const wfx = { kind: null, parts: [], raf: 0 };
+
+function startWeatherFx(fx) {
+  stopWeatherFx();
+  const kind = fx?.snow ? "snow" : fx?.rain ? "rain" : null;
+  if (!kind) return;
+  const canvas = $("weather-fx");
+  const ctx = canvas.getContext("2d");
+  const amount = kind === "snow" ? fx.snow : fx.rain;
+  const resize = () => {
+    canvas.width = innerWidth * devicePixelRatio;
+    canvas.height = innerHeight * devicePixelRatio;
+  };
+  resize();
+  wfx.kind = kind;
+  wfx.resize = resize;
+  addEventListener("resize", resize);
+  const count = Math.round((kind === "snow" ? 120 : 160) + amount * (kind === "snow" ? 260 : 520));
+  wfx.parts = Array.from({ length: count }, () => ({ x: Math.random(), y: Math.random(), z: 0.4 + Math.random() * 0.6 }));
+  canvas.hidden = false;
+  const draw = () => {
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const slant = clamp((state.bird?.bank || 0) * -0.6 + 0.15, -0.6, 0.6);
+    if (kind === "rain") {
+      ctx.strokeStyle = "rgba(200,215,235,0.35)";
+      ctx.lineWidth = devicePixelRatio;
+      ctx.beginPath();
+      for (const p of wfx.parts) {
+        p.y += 0.035 * p.z;
+        p.x += 0.035 * p.z * slant;
+        if (p.y > 1) Object.assign(p, { y: -0.05, x: Math.random() });
+        const x = (((p.x % 1) + 1) % 1) * W;
+        const y = p.y * H;
+        const len = 26 * p.z * devicePixelRatio;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + len * slant, y + len);
+      }
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "rgba(255,255,255,0.8)";
+      for (const p of wfx.parts) {
+        p.y += 0.004 * p.z;
+        p.x += 0.002 * Math.sin(p.y * 12 + p.z * 9) + 0.004 * slant;
+        if (p.y > 1) Object.assign(p, { y: -0.02, x: Math.random() });
+        ctx.beginPath();
+        ctx.arc((((p.x % 1) + 1) % 1) * W, p.y * H, 2.2 * p.z * devicePixelRatio, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    wfx.raf = requestAnimationFrame(draw);
+  };
+  draw();
+}
+
+function stopWeatherFx() {
+  cancelAnimationFrame(wfx.raf);
+  if (wfx.resize) removeEventListener("resize", wfx.resize);
+  const canvas = $("weather-fx");
+  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  canvas.hidden = true;
+  wfx.kind = null;
+}
+
+// ---------- markers ----------
+
+function placesKey(city) {
+  return `places-${city.id}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+}
+
+async function loadPlaces(city) {
+  const key = placesKey(city);
+  let places = await getData(key);
+  if (!places?.landmarks) {
+    const res = await fetchJSON(placesURL(city.lat, city.lng, 8), 30000);
+    if (!res) return;
+    places = { at: new Date().toISOString(), ...parsePlaces(res) };
+    putData(key, places).catch(() => {});
+  }
+  if (state.city !== city) return;
+  addPlaces(places);
+}
+
+function clearPlaces() {
+  $("labels").replaceChildren();
+  state.placed = [];
+}
+
+function addPlaces({ landmarks = [], areas = [] }) {
+  const base = state.baseGround;
+  const layer = $("labels");
+  const make = (p, area) => {
+    const node = el("div", { className: area ? "tag area" : "tag" });
+    if (area) node.textContent = p.name;
+    else node.append(el("span", { className: "pin", textContent: p.icon }), el("span", { textContent: p.name }));
+    node.title = p.about || "";
+    layer.append(node);
+    const lift = area ? 140 : 22;
+    return { ...p, area, node, lift, far: area ? 15000 : clamp(2500 + p.fame * 70, 2500, 14000), near: area ? 500 : 0, pos: C.Cartesian3.fromDegrees(p.lng, p.lat, base + (area ? 160 : 60)), settled: false, w: 0 };
+  };
+  for (const p of landmarks) state.placed.push(make(p, false));
+  for (const a of areas) state.placed.push(make(a, true));
+  applyMarkers();
+}
+
+const toWindow = C && (C.SceneTransforms.worldToWindowCoordinates || C.SceneTransforms.wgs84ToWindowCoordinates);
+const scratch = { win: null, to: null };
+
+// drawLabels places the map labels over the 3D view, most famous first,
+// skipping any that would overlap one already shown.
+function drawLabels() {
+  if (!prefs.markers || !state.placed.length) return;
+  const scene = state.viewer.scene;
+  const cam = scene.camera;
+  const taken = [];
+  scratch.to ??= new C.Cartesian3();
+  for (const p of state.placed) {
+    let show = false;
+    const d = C.Cartesian3.distance(cam.positionWC, p.pos);
+    if (d >= p.near && d <= p.far) {
+      C.Cartesian3.subtract(p.pos, cam.positionWC, scratch.to);
+      if (C.Cartesian3.dot(scratch.to, cam.directionWC) > 0) {
+        scratch.win = toWindow(scene, p.pos, scratch.win);
+        if (scratch.win) {
+          if (!p.w) {
+            p.node.style.display = "flex";
+            p.w = p.node.offsetWidth || 120;
+            p.h = p.node.offsetHeight || 26;
+          }
+          const scale = clamp(1.05 - d / 18000, 0.62, 1.05);
+          const w = p.w * scale;
+          const h = p.h * scale;
+          const x = scratch.win.x - w / 2;
+          const y = scratch.win.y - h - (p.area ? -h / 2 : 6);
+          if (x > -w && y > -h && x < innerWidth && y < innerHeight && !taken.some((r) => x < r.x + r.w + 6 && x + w + 6 > r.x && y < r.y + r.h + 4 && y + h + 4 > r.y)) {
+            taken.push({ x, y, w, h });
+            p.node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${scale.toFixed(3)})`;
+            p.node.style.opacity = d > p.far * 0.8 ? String(((p.far - d) / (p.far * 0.2)).toFixed(2)) : "1";
+            show = true;
+          }
+        }
+      }
+    }
+    p.node.style.display = show ? "flex" : "none";
+  }
+}
+
+// refinePlaces sits nearby labels on the real rooftops once that part of
+// the city has loaded.
+function refinePlaces() {
+  const scene = state.viewer.scene;
+  if (!prefs.markers || !scene.sampleHeightSupported || !state.bird) return;
+  let budget = 4;
+  for (const p of state.placed) {
+    if (p.settled || budget <= 0) continue;
+    const dLat = (p.lat - state.bird.lat) * 111000;
+    const dLng = (p.lng - state.bird.lng) * 111000 * Math.cos(rad(p.lat));
+    if (Math.hypot(dLat, dLng) > 3000) continue;
+    budget--;
+    const h = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(p.lng, p.lat), exclude()));
+    if (h === undefined) continue;
+    p.pos = C.Cartesian3.fromDegrees(p.lng, p.lat, h + p.lift);
+    p.settled = true;
+  }
+}
+
+let mini = null;
+function miniMap() {
+  if (!prefs.markers || !state.bird || !window.L) return;
+  if (!mini) {
+    const map = L.map("minimap", { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false });
+    map.attributionControl.setPrefix(false);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
+    const me = L.marker([0, 0], { icon: L.divIcon({ className: "me", html: '<div class="me-arrow">➤</div>', iconSize: [28, 28] }), interactive: false }).addTo(map);
+    mini = { map, me, zoom: 15 };
+    map.setView([state.bird.lat, state.bird.lng], 15);
+  }
+  const b = state.bird;
+  const above = b.height - state.ground;
+  const zoom = above > 900 ? 13 : above > 350 ? 14 : 15;
+  mini.map.setView([b.lat, b.lng], zoom, { animate: false });
+  mini.me.setLatLng([b.lat, b.lng]);
+  const arrow = mini.me.getElement()?.firstChild;
+  if (arrow) arrow.style.transform = `rotate(${(b.heading * 180) / Math.PI - 90}deg)`;
+}
+
+async function whereAmI() {
+  const b = state.bird;
+  if (!prefs.markers || !b) return;
+  const now = Date.now();
+  const moved = Math.hypot((b.lat - state.over.lat) * 111000, (b.lng - state.over.lng) * 111000 * Math.cos(rad(b.lat)));
+  if (now - state.over.at < 12000 || (moved < 400 && state.over.at)) return;
+  state.over = { at: now, lat: b.lat, lng: b.lng };
+  const res = await fetchJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&lat=${b.lat.toFixed(5)}&lon=${b.lng.toFixed(5)}`, 6000);
+  const name = overName(res);
+  if (name) $("over").textContent = `over ${name}`;
+}
+
+function applyMarkers() {
+  document.body.classList.toggle("no-markers", !prefs.markers);
+  $("toggle-markers").setAttribute("aria-pressed", String(prefs.markers));
+  if (prefs.markers && mini) setTimeout(() => mini.map.invalidateSize(), 50);
+}
+
+function toggleMarkers() {
+  prefs.markers = !prefs.markers;
+  savePrefs();
+  applyMarkers();
+  toast(prefs.markers ? "📍 Markers on" : "Markers off", 1500);
+}
+$("toggle-markers").addEventListener("click", toggleMarkers);
+
+// ---------- settings ----------
+
+function applyPrefs() {
+  document.body.classList.toggle("no-wings", !prefs.wings);
+}
+
+$("open-settings").addEventListener("click", () => {
+  document.querySelectorAll('input[name="pace"]').forEach((r) => (r.checked = Number(r.value) === prefs.pace));
+  $("s-wings").checked = prefs.wings;
+  $("s-weather").checked = prefs.weather;
+  $("s-feet").checked = prefs.feet;
+  $("s-token").value = state.shared.ionToken || "";
+  $("settings").showModal();
+});
+
+$("settings").addEventListener("close", async () => {
+  if ($("settings").returnValue !== "save") return;
+  const pace = document.querySelector('input[name="pace"]:checked');
+  if (pace) prefs.pace = Number(pace.value);
+  const weatherChanged = prefs.weather !== $("s-weather").checked;
+  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked });
+  savePrefs();
+  applyPrefs();
+  if (state.viewer && state.city && weatherChanged) dressSky();
+  const token = $("s-token").value.trim();
+  if (token !== (state.shared.ionToken || "")) {
+    try {
+      state.shared = { ...state.shared, ionToken: token };
+      await putData("settings", state.shared);
+      toast("Token saved. Reloading…");
+      setTimeout(() => location.reload(), 800);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+});
+
+// ---------- start ----------
+
+function buildCompass() {
+  const names = { 0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW" };
+  const marks = [];
+  for (let d = 0; d <= 1080; d += 15) {
+    const n = names[d % 360];
+    marks.push(el("span", { className: n ? `cardinal${n === "N" ? " north" : ""}` : "", textContent: n || "·" }));
+  }
+  $("compass-tape").replaceChildren(...marks);
+}
+
+(async function start() {
+  buildCompass();
+  applyPrefs();
+  applyMarkers();
+  renderCities();
+  setInterval(() => document.body.classList.contains("picking") && renderCities(), 30000);
+  state.shared = (await getData("settings", {})) || {};
+  $("setup").hidden = !!state.shared.ionToken;
+  if (!C) toast("The 3D engine didn't load. Check the internet connection.", 8000);
+})();

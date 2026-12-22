@@ -1,0 +1,7 @@
+title: Fly like a Bird
+description: Fly like a bird over the world's great cities in photoreal 3D, at each city's real time of day and in its live weather, with optional map labels and a mini-map.
+kind: static
+icon: /icon.svg
+tags: [games, explore, maps]
+# Only site/ is published; test/ holds checks for flight, sky, weather and labels.
+output: site
