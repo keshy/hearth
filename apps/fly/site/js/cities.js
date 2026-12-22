@@ -1,5 +1,7 @@
 // Cities with good photoreal 3D coverage. Each starts over a famous spot,
 // facing (heading, degrees clockwise from north) something worth seeing.
+// extrude marks cities where Google has only photos on flat ground, so
+// OpenStreetMap's 3D buildings are added.
 export const REGIONS = ["Americas", "Europe", "Middle East & Africa", "Asia", "Oceania"];
 
 export const CITIES = [
@@ -26,14 +28,14 @@ export const CITIES = [
   { id: "amsterdam", name: "Amsterdam", country: "Netherlands", flag: "🇳🇱", region: "Europe", tz: "Europe/Amsterdam", lat: 52.3791, lng: 4.9003, heading: 200, about: "Over the canal rings" },
   { id: "berlin", name: "Berlin", country: "Germany", flag: "🇩🇪", region: "Europe", tz: "Europe/Berlin", lat: 52.5163, lng: 13.3777, heading: 90, about: "From the Brandenburg Gate" },
   { id: "prague", name: "Prague", country: "Czechia", flag: "🇨🇿", region: "Europe", tz: "Europe/Prague", lat: 50.0865, lng: 14.4114, heading: 290, about: "Charles Bridge to the castle" },
-  { id: "istanbul", name: "Istanbul", country: "Türkiye", flag: "🇹🇷", region: "Europe", tz: "Europe/Istanbul", lat: 41.0086, lng: 28.9802, heading: 40, about: "Hagia Sophia and the Bosphorus" },
+  { id: "istanbul", extrude: true, name: "Istanbul", country: "Türkiye", flag: "🇹🇷", region: "Europe", tz: "Europe/Istanbul", lat: 41.0086, lng: 28.9802, heading: 40, about: "Hagia Sophia and the Bosphorus" },
   { id: "dubai", name: "Dubai", country: "UAE", flag: "🇦🇪", region: "Middle East & Africa", tz: "Asia/Dubai", lat: 25.1900, lng: 55.2650, heading: 50, about: "Around the Burj Khalifa" },
-  { id: "cairo", name: "Giza", country: "Egypt", flag: "🇪🇬", region: "Middle East & Africa", tz: "Africa/Cairo", lat: 29.9700, lng: 31.1250, heading: 30, about: "Over the pyramids" },
+  { id: "cairo", extrude: true, name: "Giza", country: "Egypt", flag: "🇪🇬", region: "Middle East & Africa", tz: "Africa/Cairo", lat: 29.9700, lng: 31.1250, heading: 30, about: "Over the pyramids" },
   { id: "cape-town", name: "Cape Town", country: "South Africa", flag: "🇿🇦", region: "Middle East & Africa", tz: "Africa/Johannesburg", lat: -33.9060, lng: 18.4210, heading: 200, about: "Toward Table Mountain" },
-  { id: "mumbai", name: "Mumbai", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 18.9440, lng: 72.8230, heading: 200, about: "Along Marine Drive" },
-  { id: "delhi", name: "New Delhi", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 28.6129, lng: 77.2295, heading: 270, about: "India Gate down Kartavya Path" },
-  { id: "bengaluru", name: "Bengaluru", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 12.9794, lng: 77.5910, heading: 180, about: "From Vidhana Soudha" },
-  { id: "chennai", name: "Chennai", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 13.0500, lng: 80.2824, heading: 0, about: "Up Marina Beach" },
+  { id: "mumbai", extrude: true, name: "Mumbai", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 18.9440, lng: 72.8230, heading: 200, about: "Along Marine Drive" },
+  { id: "delhi", extrude: true, name: "New Delhi", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 28.6129, lng: 77.2295, heading: 270, about: "India Gate down Kartavya Path" },
+  { id: "bengaluru", extrude: true, name: "Bengaluru", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 12.9794, lng: 77.5910, heading: 180, about: "From Vidhana Soudha" },
+  { id: "chennai", extrude: true, name: "Chennai", country: "India", flag: "🇮🇳", region: "Asia", tz: "Asia/Kolkata", lat: 13.0500, lng: 80.2824, heading: 0, about: "Up Marina Beach" },
   { id: "singapore", name: "Singapore", country: "Singapore", flag: "🇸🇬", region: "Asia", tz: "Asia/Singapore", lat: 1.2860, lng: 103.8545, heading: 120, about: "Marina Bay" },
   { id: "hong-kong", name: "Hong Kong", country: "China", flag: "🇭🇰", region: "Asia", tz: "Asia/Hong_Kong", lat: 22.2930, lng: 114.1700, heading: 90, about: "Across Victoria Harbour" },
   { id: "tokyo", name: "Tokyo", country: "Japan", flag: "🇯🇵", region: "Asia", tz: "Asia/Tokyo", lat: 35.6586, lng: 139.7454, heading: 10, about: "From Tokyo Tower" },

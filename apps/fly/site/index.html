@@ -117,7 +117,16 @@
         <legend>Show</legend>
         <label class="check"><input type="checkbox" id="s-wings"> Wings at the edges of the view</label>
         <label class="check"><input type="checkbox" id="s-weather"> Live weather (clouds, rain, fog)</label>
+        <label class="check"><input type="checkbox" id="s-lights"> City lights at night</label>
         <label class="check"><input type="checkbox" id="s-feet"> Heights in feet</label>
+      </fieldset>
+      <fieldset>
+        <legend>OpenStreetMap 3D buildings <small class="hint">for cities where Google only has flat photos</small></legend>
+        <div class="seg" id="buildings">
+          <label><input type="radio" name="buildings" value="auto"><span>Auto</span></label>
+          <label><input type="radio" name="buildings" value="on"><span>Always</span></label>
+          <label><input type="radio" name="buildings" value="off"><span>Never</span></label>
+        </div>
       </fieldset>
       <label>Cesium ion token <small>shared by the house</small>
         <input id="s-token" autocomplete="off" spellcheck="false" placeholder="Paste a token">

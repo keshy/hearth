@@ -1,6 +1,7 @@
 import { CITIES, REGIONS, localTime } from "./js/cities.js";
 import { newBird, step, ahead } from "./js/flight.js";
-import { sunElevation, grade, phase, atLocalHour, localHour, clock } from "./js/sky.js";
+import { sunElevation, grade, phase, nightness, atLocalHour, localHour, clock } from "./js/sky.js";
+import { SKY_GLSL, GLOW_GLSL } from "./js/shader.js";
 import { weatherURL, effects } from "./js/weather.js";
 import { placesURL, parsePlaces, overName } from "./js/places.js";
 
@@ -11,12 +12,14 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const touch = matchMedia("(any-pointer: coarse)").matches;
 document.body.classList.toggle("touch", touch);
 
-// Google's photoreal 3D tiles on Cesium ion.
+// Google's photoreal 3D tiles, and OpenStreetMap buildings for cities where
+// Google only has photos draped on the ground, both on Cesium ion.
 const GOOGLE_3D = 2275207;
+const OSM_BUILDINGS = 96188;
 const WIND_SHARE = 0.4; // how much of the real wind reaches the bird
 
 const prefs = Object.assign(
-  { markers: true, pace: 3, wings: true, weather: true, feet: navigator.language === "en-US" },
+  { markers: true, pace: 3, wings: true, weather: true, lights: true, buildings: "auto", feet: navigator.language === "en-US" },
   JSON.parse(localStorage.getItem("fly.prefs") || "{}"),
 );
 const savePrefs = () => localStorage.setItem("fly.prefs", JSON.stringify(prefs));
@@ -39,6 +42,11 @@ const state = {
   offset: 0, // the city's UTC offset in seconds
   live: true,
   grade: grade(30),
+  night: 0,
+  streetZ: 0, // street level near the bird, meters above the city origin
+  osm: null,
+  origin: null,
+  toLocal: null,
   frame: 0,
   last: performance.now(),
   placed: [],
@@ -142,18 +150,6 @@ $("setup-form").addEventListener("submit", async (e) => {
 
 // ---------- the 3D scene ----------
 
-const GRADE_GLSL = `
-uniform sampler2D colorTexture;
-uniform vec3 tint;
-uniform float bright;
-uniform float desat;
-in vec2 v_textureCoordinates;
-void main() {
-  vec4 c = texture(colorTexture, v_textureCoordinates);
-  float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-  out_FragColor = vec4(mix(c.rgb, vec3(l), desat) * tint * bright, c.a);
-}`;
-
 async function ensureViewer() {
   if (state.viewer) return;
   const token = state.shared.ionToken;
@@ -194,19 +190,70 @@ async function ensureViewer() {
 
   state.clouds = scene.primitives.add(new C.CloudCollection({ noiseDetail: 16 }));
   const tint = new C.Cartesian3(1, 1, 1);
+  const camLocal = new C.Cartesian3();
+  const rel = new C.Cartesian3();
+  const identity = C.Matrix3.clone(C.Matrix3.IDENTITY);
   scene.postProcessStages.add(new C.PostProcessStage({
-    fragmentShader: GRADE_GLSL,
+    fragmentShader: SKY_GLSL,
     uniforms: {
       tint: () => C.Cartesian3.fromElements(state.grade.tint[0], state.grade.tint[1], state.grade.tint[2], tint),
       bright: () => state.grade.bright,
       desat: () => state.grade.desat,
+      night: () => (prefs.lights && state.origin ? state.night : 0),
+      lamps: () => 1,
+      toLocal: () => state.toLocal || identity,
+      groundZ: () => state.streetZ,
+      camLocal: () => {
+        if (!state.origin) return C.Cartesian3.ZERO;
+        C.Cartesian3.subtract(scene.camera.positionWC, state.origin, rel);
+        return C.Matrix3.multiplyByVector(state.toLocal, rel, camLocal);
+      },
     },
+  }));
+  scene.postProcessStages.add(new C.PostProcessStage({
+    fragmentShader: GLOW_GLSL,
+    uniforms: { night: () => (prefs.lights && state.origin ? state.night : 0) },
   }));
   scene.preRender.addEventListener(frame);
   attachLook(viewer.canvas);
 }
 
 const exclude = () => [state.clouds].filter(Boolean);
+
+function wantsBuildings(city) {
+  if (!state.photoreal || prefs.buildings === "off") return false;
+  return prefs.buildings === "on" || !!city?.extrude;
+}
+
+// showBuildings adds OpenStreetMap's 3D buildings where Google's city is
+// only photos on the ground.
+async function showBuildings(city) {
+  const want = wantsBuildings(city);
+  if (want && !state.osm) {
+    try {
+      state.osm = await C.Cesium3DTileset.fromIonAssetId(OSM_BUILDINGS, { maximumScreenSpaceError: touch ? 16 : 8, showCreditsOnScreen: true });
+      state.osm.style = new C.Cesium3DTileStyle({
+        color: {
+          conditions: [
+            ["${feature['building']} === 'commercial' || ${feature['building']} === 'office' || ${feature['building']} === 'retail'", "color('#d9dee6')"],
+            ["${feature['building']} === 'apartments' || ${feature['building']} === 'residential' || ${feature['building']} === 'house'", "color('#efe4d2')"],
+            ["${feature['building']} === 'industrial' || ${feature['building']} === 'warehouse'", "color('#cfcac2')"],
+            ["${feature['building']} === 'temple' || ${feature['building']} === 'church' || ${feature['building']} === 'mosque'", "color('#f3e2c0')"],
+            ["true", "color('#e9e2d6')"],
+          ],
+        },
+      });
+      state.viewer.scene.primitives.add(state.osm);
+    } catch (err) {
+      toast(`Couldn't load the 3D buildings: ${err.message || err}`);
+    }
+  }
+  if (state.osm) state.osm.show = want;
+  if (want && state.osm) await new Promise((resolve) => {
+    const off = state.osm.allTilesLoaded.addEventListener(() => { off(); resolve(); });
+    setTimeout(() => { off(); resolve(); }, 6000);
+  });
+}
 
 function tilesSettled(ms) {
   if (!state.tileset) return Promise.resolve();
@@ -270,6 +317,11 @@ async function fly(city) {
       }
     } catch {}
   }
+
+  state.origin = C.Cartesian3.fromDegrees(city.lng, city.lat, state.baseGround);
+  state.streetZ = 0;
+  state.toLocal = C.Matrix3.transpose(C.Matrix4.getMatrix3(C.Transforms.eastNorthUpToFixedFrame(state.origin), new C.Matrix3()), new C.Matrix3());
+  await showBuildings(city);
 
   clearPlaces();
   loadPlaces(city);
@@ -364,7 +416,12 @@ function sampleGround() {
   const b = state.bird;
   if (!scene.sampleHeightSupported) return;
   const here = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(b.lng, b.lat), exclude()));
-  if (here !== undefined) state.ground = here;
+  if (here !== undefined) {
+    state.ground = here;
+    // Street level is the lowest surface seen lately; rooftops sit above it.
+    const z = here - state.baseGround;
+    state.streetZ = z < state.streetZ ? z : state.streetZ + Math.min(0.05, z - state.streetZ);
+  }
   if (b.perched) {
     state.aheadGround = NaN;
     return;
@@ -546,6 +603,7 @@ function skyLight() {
   const ms = clockMs();
   const elev = sunElevation(ms, b.lat, b.lng);
   state.grade = grade(elev, prefs.weather && state.fx ? state.fx.gloom : 0);
+  state.night = nightness(elev);
   const p = phase(elev);
   $("time-chip").textContent = `${p.icon} ${clock(localHour(ms, state.offset))}${state.live ? "" : " ⏱"}`;
   $("time-chip").title = state.live ? `${p.label}, live in ${state.city?.name}` : `${p.label}, chosen time`;
@@ -841,6 +899,8 @@ $("open-settings").addEventListener("click", () => {
   $("s-wings").checked = prefs.wings;
   $("s-weather").checked = prefs.weather;
   $("s-feet").checked = prefs.feet;
+  $("s-lights").checked = prefs.lights;
+  document.querySelectorAll('input[name="buildings"]').forEach((r) => (r.checked = r.value === prefs.buildings));
   $("s-token").value = state.shared.ionToken || "";
   $("settings").showModal();
 });
@@ -850,10 +910,13 @@ $("settings").addEventListener("close", async () => {
   const pace = document.querySelector('input[name="pace"]:checked');
   if (pace) prefs.pace = Number(pace.value);
   const weatherChanged = prefs.weather !== $("s-weather").checked;
-  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked });
+  const buildings = document.querySelector('input[name="buildings"]:checked')?.value || prefs.buildings;
+  const buildingsChanged = buildings !== prefs.buildings;
+  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked, lights: $("s-lights").checked, buildings });
   savePrefs();
   applyPrefs();
   if (state.viewer && state.city && weatherChanged) dressSky();
+  if (state.viewer && state.city && buildingsChanged) showBuildings(state.city);
   const token = $("s-token").value.trim();
   if (token !== (state.shared.ionToken || "")) {
     try {
