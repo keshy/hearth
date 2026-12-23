@@ -19,9 +19,10 @@ const OSM_BUILDINGS = 96188;
 const WIND_SHARE = 0.4; // how much of the real wind reaches the bird
 
 const prefs = Object.assign(
-  { markers: true, pace: 3, wings: true, weather: true, buildings: "auto", feet: navigator.language === "en-US" },
+  { markers: true, pace: 2, wings: true, weather: true, buildings: "auto", feet: navigator.language === "en-US" },
   JSON.parse(localStorage.getItem("fly.prefs") || "{}"),
 );
+if (prefs.pace === 3) prefs.pace = 2;
 const savePrefs = () => localStorage.setItem("fly.prefs", JSON.stringify(prefs));
 
 const state = {
@@ -281,6 +282,7 @@ async function fly(city) {
 
   const base = state.photoreal ? (state.fx?.elevation ?? 0) : 0;
   state.bird = newBird({ lat: city.lat, lng: city.lng, height: base + 320, heading: rad(city.heading) });
+  state.hovering = true;
   state.look = { yaw: 0, pitch: rad(-16) };
   state.ground = state.baseGround = base;
   state.aheadGround = NaN;
@@ -307,7 +309,8 @@ async function fly(city) {
   $("loading").hidden = true;
   state.last = performance.now();
   state.paused = false;
-  toast(touch ? "Hold Flap to climb, steer with the left pad, drag anywhere to look around." : "Hold Space to flap. A/D to turn, W/S to climb or dive, drag to look around.", 6000);
+  status(touch ? "Tap Flap to take off" : "Press Space to take off");
+  toast(touch ? "Flap to fly and climb, stop to glide down. Steer with the left pad, drag anywhere to look around." : "Space flaps; stop flapping to glide down. A/D turn, W/S climb or dive, drag to look around.", 6000);
 }
 
 function toPicker() {
@@ -357,6 +360,16 @@ function frame() {
 
   const steer = input.right - input.left || input.stick.x;
   const pitch = input.up - input.down || -input.stick.y;
+  if (state.hovering) {
+    if (!(input.flapHeld || input.flapTap)) {
+      placeCamera(dt);
+      if (state.frame % 2 === 0) drawLabels();
+      if (state.frame % 15 === 0) miniMap();
+      return;
+    }
+    state.hovering = false;
+    status("");
+  }
   const wind = prefs.weather && state.fx ? { e: state.fx.wind.e * WIND_SHARE, n: state.fx.wind.n * WIND_SHARE } : null;
   const wasPerched = b.perched;
   const env = { ground: state.ground, aheadGround: state.aheadGround, wind, pace: prefs.pace };
@@ -469,7 +482,7 @@ function attachLook(canvas) {
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    const k = touch ? 0.006 : 0.004;
+    const k = touch ? 0.0035 : 0.004;
     state.look.yaw += (e.clientX - drag.x) * k;
     state.look.pitch = clamp(state.look.pitch - (e.clientY - drag.y) * k, -1.5, 1.45);
     drag.x = e.clientX;
@@ -502,13 +515,17 @@ function attachLook(canvas) {
       x /= len;
       y /= len;
     }
-    input.stick = { x: Math.abs(x) < 0.08 ? 0 : x, y: Math.abs(y) < 0.08 ? 0 : y };
+    // A dead zone and a soft curve, so small thumb movements make small turns.
+    const soft = (v) => (Math.abs(v) < 0.15 ? 0 : Math.sign(v) * ((Math.abs(v) - 0.15) / 0.85) ** 2);
+    input.stick = { x: soft(x), y: soft(y) };
     knob.style.transform = `translate(${x * radius * 0.6}px, ${y * radius * 0.6}px)`;
   };
   pad.addEventListener("pointerdown", (e) => {
     id = e.pointerId;
-    pad.setPointerCapture(id);
     move(e);
+    try {
+      pad.setPointerCapture(id);
+    } catch {}
   });
   pad.addEventListener("pointermove", (e) => e.pointerId === id && move(e));
   const end = (e) => {
@@ -525,10 +542,12 @@ function attachLook(canvas) {
   const btn = $("flap");
   btn.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    btn.setPointerCapture(e.pointerId);
     input.flapTap = true;
     input.flapHeld = true;
     btn.classList.add("down");
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {}
   });
   const up = () => {
     input.flapHeld = false;

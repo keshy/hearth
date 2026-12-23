@@ -15,9 +15,19 @@ const fly = (b, input, seconds, env = {}) => {
 test("without flapping the bird glides down gently and moves forward", () => {
   const b = newBird({ lat: 37.8, lng: -122.4, height: 300, heading: 0 });
   fly(b, {}, 20, { ground: 0 });
-  assert.ok(b.height < 300 && b.height > 260, `height ${b.height}`);
+  assert.ok(b.height < 275 && b.height > 230, `height ${b.height}`);
+  assert.ok(Math.abs(b.speed - BIRD.cruise) < 1, "settles to cruise");
   assert.ok(b.lat > 37.8, "flew north");
   assert.ok(!b.perched);
+});
+
+test("flapping speeds up; stopping lets it slow back down", () => {
+  const b = newBird({ lat: 0, lng: 0, height: 400 });
+  fly(b, { flap: true }, 6, { ground: 0 });
+  const fast = b.speed;
+  assert.ok(fast > BIRD.cruise + 2, `flapping speed ${fast}`);
+  fly(b, {}, 8, { ground: 0 });
+  assert.ok(b.speed < fast - 2, `slowed to ${b.speed}`);
 });
 
 test("holding flap climbs; a dive trades height for speed", () => {

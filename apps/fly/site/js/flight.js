@@ -3,12 +3,12 @@
 // Heights are meters; heading is radians clockwise from north.
 
 export const BIRD = {
-  cruise: 14, // m/s, best glide speed
+  cruise: 11, // m/s, the speed a glide settles to
   minSpeed: 7, // below this the bird stalls and noses down
   maxSpeed: 34,
-  sink: 1.0, // m/s lost gliding level at cruise (a 14:1 glide)
-  flapLift: 2.4, // m/s of climb added per wingbeat
-  flapThrust: 1.2, // m/s of speed added per wingbeat
+  sink: 2.0, // m/s lost gliding level at cruise (about 5:1, so a glide visibly descends)
+  flapLift: 2.8, // m/s of climb added per wingbeat
+  flapThrust: 1.0, // m/s of speed added per wingbeat
   flapEvery: 0.3, // seconds between wingbeats while flap is held
   liftCap: 7,
   liftDecay: 1.6, // per second
@@ -17,7 +17,7 @@ export const BIRD = {
   maxClimb: 0.35, // radians of nose-up flight path
   maxDive: -0.75,
   pathRate: 1.2,
-  drag: 0.12,
+  drag: 0.25, // how fast speed settles back to cruise once flapping stops
   clearance: 1.5, // perch this far above the surface
   ceiling: 2500, // meters above the ground birds give up climbing
   turnWhilePerched: 1.2, // radians per second
