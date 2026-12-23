@@ -546,8 +546,21 @@ function sampleGround() {
   const scene = state.viewer.scene;
   const b = state.bird;
   if (!scene.sampleHeightSupported) return;
-  const here = plausible(scene.sampleHeight(C.Cartographic.fromDegrees(b.lng, b.lat), exclude()));
+  const spot = C.Cartographic.fromDegrees(b.lng, b.lat);
+  const here = plausible(scene.sampleHeight(spot, exclude()));
   if (here !== undefined) state.ground = here;
+  else if (!sampleGround.busy) {
+    // The quick sample only sees tiles already drawn; far below a cliff or
+    // summit they may not be, so ask for the detailed tiles instead.
+    sampleGround.busy = true;
+    withTimeout(scene.sampleHeightMostDetailed([spot], exclude()), 4000)
+      .then(([s]) => {
+        const h = plausible(s?.height);
+        if (h !== undefined && state.bird === b) state.ground = h;
+      })
+      .catch(() => {})
+      .finally(() => (sampleGround.busy = false));
+  }
   if (b.perched) {
     state.aheadGround = NaN;
     return;
@@ -557,10 +570,11 @@ function sampleGround() {
   state.aheadGround = there === undefined ? NaN : there;
 }
 
-// plausible drops height samples no city could have (the sky, or a miss
-// far below), relative to where the flight started.
+// plausible drops height samples no place on Earth could have (a hit on the
+// sky, or a miss far below), so a flight that starts on a summit can still
+// glide all the way down to the valley.
 function plausible(h) {
-  return Number.isFinite(h) && h > state.baseGround - 600 && h < state.baseGround + 1200 ? h : undefined;
+  return Number.isFinite(h) && h > -450 && h < 9000 ? h : undefined;
 }
 
 function placeCamera(dt) {
