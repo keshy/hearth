@@ -1,8 +1,9 @@
 import { CITIES, REGIONS, localTime } from "./js/cities.js";
-import { newBird, step, ahead } from "./js/flight.js";
+import { BIRD, newBird, step, ahead } from "./js/flight.js";
 import { sunElevation, grade, phase, atLocalHour, localHour, clock } from "./js/sky.js";
 import { SKY_GLSL } from "./js/shader.js";
-import { weatherURL, effects } from "./js/weather.js";
+import { weatherURL, effects, batchURL, briefs } from "./js/weather.js";
+import { photonURL, parsePhoton, distanceKm } from "./js/search.js";
 import { placesURL, parsePlaces, overName } from "./js/places.js";
 
 const C = window.Cesium;
@@ -19,7 +20,7 @@ const OSM_BUILDINGS = 96188;
 const WIND_SHARE = 0.4; // how much of the real wind reaches the bird
 
 const prefs = Object.assign(
-  { markers: true, pace: 2, wings: true, weather: true, buildings: "auto", feet: navigator.language === "en-US" },
+  { markers: true, pace: 2, weather: true, buildings: "auto", feet: navigator.language === "en-US" },
   JSON.parse(localStorage.getItem("fly.prefs") || "{}"),
 );
 if (prefs.pace === 3) prefs.pace = 2;
@@ -90,45 +91,185 @@ function el(tag, props = {}, ...kids) {
   return n;
 }
 
+const cardWx = { at: 0, byId: new Map() };
+
+// loadCardWeather fetches the current weather for every city in one go,
+// at most every 15 minutes.
+async function loadCardWeather() {
+  if (Date.now() - cardWx.at < 15 * 60000) return;
+  cardWx.at = Date.now();
+  const res = await fetchJSON(batchURL(CITIES), 15000);
+  if (!res) {
+    cardWx.at = 0;
+    return;
+  }
+  briefs(res).forEach((b, i) => cardWx.byId.set(CITIES[i].id, b));
+  if (document.body.classList.contains("picking")) renderCities();
+}
+
+function degrees(t) {
+  if (t == null) return "";
+  return prefs.feet ? `${Math.round((t * 9) / 5 + 32)}°F` : `${Math.round(t)}°C`;
+}
+
+function cityCard(c, now, last) {
+  const sun = phase(sunElevation(now, c.lat, c.lng));
+  const wx = cardWx.byId.get(c.id);
+  const snow = wx?.snowing ? "❄️ Snowing" : wx?.snowOnGround ? "⛄ Snow cover" : "";
+  return el("button", { type: "button", className: "city" + (c.id === last ? " last" : "") + (snow ? " snow" : ""), onclick: () => fly(c) },
+    el("span", { className: "flag", textContent: c.flag }),
+    el("span", { className: "names" },
+      el("b", { textContent: c.name }),
+      el("small", { textContent: snow || c.about })),
+    el("span", { className: "when" },
+      el("span", { title: sun.label, textContent: `${sun.icon} ${localTime(c.tz, now)}` }),
+      wx ? el("span", { className: "wx", title: wx.label, textContent: `${wx.icon} ${degrees(wx.temp)}` }) : null));
+}
+
 function renderCities() {
   const now = Date.now();
   const last = localStorage.getItem("fly.last");
+  const snowy = CITIES.filter((c) => cardWx.byId.get(c.id)?.snowing || cardWx.byId.get(c.id)?.snowOnGround);
+  const sections = REGIONS.map((region) => [region, CITIES.filter((c) => c.region === region)]);
+  if (snowy.length) sections.unshift(["❄️ Snowy right now", snowy]);
   $("cities").replaceChildren(
-    ...REGIONS.map((region) =>
+    ...sections.map(([title, list]) =>
       el("section", { className: "region" },
-        el("h2", { textContent: region }),
-        el("div", { className: "grid" },
-          CITIES.filter((c) => c.region === region).map((c) => {
-            const sun = phase(sunElevation(now, c.lat, c.lng));
-            return el("button", { type: "button", className: "city" + (c.id === last ? " last" : ""), onclick: () => fly(c) },
-              el("span", { className: "flag", textContent: c.flag }),
-              el("span", { className: "names" },
-                el("b", { textContent: c.name }),
-                el("small", { textContent: c.about })),
-              el("span", { className: "when", title: sun.label, textContent: `${sun.icon} ${localTime(c.tz, now)}` }));
-          })))));
+        el("h2", { textContent: title }),
+        el("div", { className: "grid" }, list.map((c) => cityCard(c, now, last))))));
+  loadCardWeather();
 }
 
-$("search").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("search-input").value.trim();
-  if (!q) return;
-  const note = $("search-note");
-  note.textContent = "Looking…";
-  try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`, { headers: { Accept: "application/json" } });
-    const [hit] = await res.json();
-    if (!hit) {
-      note.textContent = `Couldn't find “${q}”. Try a city name.`;
+// ---------- search ----------
+
+function cityFromPlace(p) {
+  return { id: `q-${p.lat.toFixed(2)}-${p.lng.toFixed(2)}`, name: p.name, country: p.country, flag: "📍", lat: p.lat, lng: p.lng, heading: state.bird ? (state.bird.heading * 180) / Math.PI : 0, about: p.detail };
+}
+
+// attachSearch gives a text box suggestions as you type; picking one (or
+// pressing Enter) calls onPick with the place.
+function attachSearch(form, box, list, note, onPick, near) {
+  let items = [];
+  let active = -1;
+  let timer = 0;
+  let ctrl = null;
+  const close = () => {
+    list.hidden = true;
+    active = -1;
+  };
+  const show = () => {
+    list.replaceChildren(...items.map((p, i) =>
+      el("li", { role: "option", className: i === active ? "on" : "", onpointerdown: (e) => { e.preventDefault(); pick(p); } },
+        el("span", { className: "ico", textContent: p.icon }),
+        el("span", { className: "txt" }, el("b", { textContent: p.name }), el("small", { textContent: p.detail })))));
+    list.hidden = !items.length;
+  };
+  const lookup = async (q) => {
+    ctrl?.abort();
+    ctrl = new AbortController();
+    try {
+      const res = await fetch(photonURL(q, near?.()), { signal: ctrl.signal });
+      items = parsePhoton(await res.json());
+      active = -1;
+      note.textContent = items.length ? "" : `Nothing found for “${q}”.`;
+      show();
+      return items;
+    } catch (err) {
+      if (err.name !== "AbortError") note.textContent = "Search isn't reachable right now.";
+      return [];
+    }
+  };
+  const pick = (p) => {
+    close();
+    box.value = p.name;
+    box.blur();
+    onPick(p);
+  };
+  box.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = box.value.trim();
+    if (q.length < 2) {
+      items = [];
+      close();
       return;
     }
-    note.textContent = "";
-    const name = hit.name || hit.display_name.split(",")[0];
-    fly({ id: `q-${Number(hit.lat).toFixed(2)}-${Number(hit.lon).toFixed(2)}`, name, country: "", flag: "📍", lat: Number(hit.lat), lng: Number(hit.lon), heading: 0, about: hit.display_name });
-  } catch {
-    note.textContent = "Search isn't reachable right now.";
+    timer = setTimeout(() => lookup(q), 220);
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!items.length) return;
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      show();
+    } else if (e.key === "Escape") {
+      close();
+      box.blur();
+    }
+  });
+  box.addEventListener("blur", () => setTimeout(close, 150));
+  box.addEventListener("focus", () => items.length && show());
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = box.value.trim();
+    if (!q) return;
+    if (active >= 0 && items[active]) return pick(items[active]);
+    note.textContent = "Looking…";
+    const found = items.length ? items : await lookup(q);
+    if (found[0]) {
+      note.textContent = "";
+      pick(found[0]);
+    }
+  });
+}
+
+attachSearch($("search"), $("search-input"), $("search-list"), $("search-note"), (p) => fly(cityFromPlace(p)));
+attachSearch($("fly-search"), $("fly-search-input"), $("fly-search-list"), $("fly-search-note"), (p) => {
+  closeFlySearch();
+  goTo(p);
+}, () => state.bird);
+
+function openFlySearch() {
+  $("fly-search").hidden = false;
+  $("toast").classList.remove("show");
+  $("fly-search-input").value = "";
+  $("fly-search-note").textContent = "";
+  $("fly-search-input").focus();
+}
+
+function closeFlySearch() {
+  $("fly-search").hidden = true;
+  $("fly-search-input").blur();
+}
+$("open-search").addEventListener("click", () => ($("fly-search").hidden ? openFlySearch() : closeFlySearch()));
+$("close-search").addEventListener("click", closeFlySearch);
+
+// goTo takes the bird to a place: over it if it's near this city, or on a
+// new flight if it's far away.
+async function goTo(place) {
+  const b = state.bird;
+  if (!b || !state.city || distanceKm(b, place) > 40) return fly(cityFromPlace(place));
+  state.paused = true;
+  status(`Flying to ${place.name}…`);
+  Object.assign(b, { lat: place.lat, lng: place.lng, perched: false, speed: BIRD.cruise, lift: 0, path: 0, bank: 0, height: Math.max(b.height, state.baseGround + 250) });
+  state.aheadGround = NaN;
+  placeCamera(0);
+  if (state.photoreal) {
+    await tilesSettled(6000);
+    try {
+      const [spot] = await withTimeout(state.viewer.scene.sampleHeightMostDetailed([C.Cartographic.fromDegrees(place.lng, place.lat)], exclude()), 6000);
+      if (Number.isFinite(spot?.height)) {
+        state.ground = spot.height;
+        b.height = spot.height + 180;
+      }
+    } catch {}
   }
-});
+  state.over = { at: Date.now(), lat: b.lat, lng: b.lng };
+  $("over").textContent = `at ${place.name}`;
+  state.hovering = true;
+  status(touch ? "Tap Flap to take off" : "Press Space to take off");
+  state.last = performance.now();
+  state.paused = false;
+}
 
 $("setup-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -443,10 +584,6 @@ function gauges() {
 }
 
 function beat() {
-  const w = $("wings");
-  w.classList.remove("flap");
-  void w.offsetWidth;
-  w.classList.add("flap");
   if (navigator.vibrate && touch) navigator.vibrate(8);
 }
 
@@ -466,6 +603,10 @@ addEventListener("keydown", (e) => {
   } else if (e.code === "KeyM") toggleMarkers();
   else if (e.code === "KeyR") state.look = { yaw: 0, pitch: rad(-16) };
   else if (e.code === "KeyT") openTime();
+  else if (e.code === "Slash" || e.code === "KeyF") {
+    e.preventDefault();
+    openFlySearch();
+  }
   else if (e.code === "Escape") toPicker();
 });
 addEventListener("keyup", (e) => {
@@ -884,13 +1025,8 @@ $("toggle-markers").addEventListener("click", toggleMarkers);
 
 // ---------- settings ----------
 
-function applyPrefs() {
-  document.body.classList.toggle("no-wings", !prefs.wings);
-}
-
 $("open-settings").addEventListener("click", () => {
   document.querySelectorAll('input[name="pace"]').forEach((r) => (r.checked = Number(r.value) === prefs.pace));
-  $("s-wings").checked = prefs.wings;
   $("s-weather").checked = prefs.weather;
   $("s-feet").checked = prefs.feet;
   document.querySelectorAll('input[name="buildings"]').forEach((r) => (r.checked = r.value === prefs.buildings));
@@ -905,9 +1041,8 @@ $("settings").addEventListener("close", async () => {
   const weatherChanged = prefs.weather !== $("s-weather").checked;
   const buildings = document.querySelector('input[name="buildings"]:checked')?.value || prefs.buildings;
   const buildingsChanged = buildings !== prefs.buildings;
-  Object.assign(prefs, { wings: $("s-wings").checked, weather: $("s-weather").checked, feet: $("s-feet").checked, buildings });
+  Object.assign(prefs, { weather: $("s-weather").checked, feet: $("s-feet").checked, buildings });
   savePrefs();
-  applyPrefs();
   if (state.viewer && state.city && weatherChanged) dressSky();
   if (state.viewer && state.city && buildingsChanged) showBuildings(state.city);
   const token = $("s-token").value.trim();
@@ -937,7 +1072,6 @@ function buildCompass() {
 
 (async function start() {
   buildCompass();
-  applyPrefs();
   applyMarkers();
   renderCities();
   setInterval(() => document.body.classList.contains("picking") && renderCities(), 30000);

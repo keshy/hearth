@@ -57,3 +57,32 @@ export function effects(res) {
     elevation: res?.elevation ?? 0,
   };
 }
+
+const SNOW = [71, 73, 75, 77, 85, 86];
+
+// batchURL asks for the current weather in many places at once.
+export function batchURL(places) {
+  const q = new URLSearchParams({
+    latitude: places.map((p) => p.lat.toFixed(3)).join(","),
+    longitude: places.map((p) => p.lng.toFixed(3)).join(","),
+    current: "temperature_2m,weather_code,snowfall,snow_depth",
+    timezone: "auto",
+  });
+  return `https://api.open-meteo.com/v1/forecast?${q}`;
+}
+
+// briefs turns a batch response (one result per place, in order) into a
+// short summary for each city card.
+export function briefs(res) {
+  const list = Array.isArray(res) ? res : res ? [res] : [];
+  return list.map((r) => {
+    const c = r?.current || {};
+    const code = c.weather_code ?? -1;
+    return {
+      ...describe(code),
+      temp: c.temperature_2m,
+      snowing: SNOW.includes(code) || (c.snowfall ?? 0) > 0,
+      snowOnGround: (c.snow_depth ?? 0) >= 0.02,
+    };
+  });
+}

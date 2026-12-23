@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { BIRD, newBird, offset, step, ahead } from "../site/js/flight.js";
 import { sunElevation, grade, atLocalHour, localHour, clock, phase } from "../site/js/sky.js";
-import { effects, describe } from "../site/js/weather.js";
+import { effects, describe, briefs, batchURL } from "../site/js/weather.js";
+import { parsePhoton, photonURL, distanceKm } from "../site/js/search.js";
 import { parsePlaces, overName, placesQuery } from "../site/js/places.js";
 import { CITIES, REGIONS } from "../site/js/cities.js";
 
@@ -157,6 +158,44 @@ test("cities where Google is flat get OpenStreetMap buildings", () => {
   assert.deepEqual(flat, ["bengaluru", "cairo", "chennai", "delhi", "istanbul", "mumbai"]);
 });
 
+test("search suggestions come back named, placed and without repeats", () => {
+  const res = { features: [
+    { geometry: { coordinates: [-122.4808, 37.8322] }, properties: { name: "Golden Gate Bridge", country: "United States", osm_key: "highway" } },
+    { geometry: { coordinates: [-122.4760, 37.8074] }, properties: { name: "Golden Gate Bridge", city: "San Francisco", state: "California", country: "United States", osm_key: "highway" } },
+    { geometry: { coordinates: [-122.4760, 37.8074] }, properties: { name: "Golden Gate Bridge", city: "San Francisco", state: "California", country: "United States", osm_key: "highway" } },
+    { geometry: { coordinates: [2.35, 48.85] }, properties: { name: "Paris", state: "Ile-de-France", country: "France", osm_key: "place" } },
+    { geometry: { coordinates: [] }, properties: { name: "Nowhere" } },
+  ] };
+  const s = parsePhoton(res);
+  assert.deepEqual(s.map((p) => [p.icon, p.name, p.detail]), [
+    ["🛣️", "Golden Gate Bridge", "United States"],
+    ["🛣️", "Golden Gate Bridge", "San Francisco, California, United States"],
+    ["🏙️", "Paris", "Ile-de-France, France"],
+  ]);
+  assert.match(photonURL("eiffel", { lat: 48.85, lng: 2.29 }), /q=eiffel.*lat=48\.8500&lon=2\.2900/);
+  const km = distanceKm({ lat: 37.7749, lng: -122.4194 }, { lat: 34.0522, lng: -118.2437 });
+  assert.ok(km > 550 && km < 565, `SF to LA ${km}`);
+});
+
+test("city cards get the weather for every city in one request", () => {
+  assert.match(batchURL([{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }]), /latitude=1\.000%2C3\.000&longitude=2\.000%2C4\.000/);
+  const [denver, oslo, singapore] = briefs([
+    { current: { temperature_2m: -5.7, weather_code: 3, snow_depth: 0.12 } },
+    { current: { temperature_2m: -1, weather_code: 73, snowfall: 0.4 } },
+    { current: { temperature_2m: 30, weather_code: 0 } },
+  ]);
+  assert.deepEqual([denver.label, denver.snowOnGround, denver.snowing], ["Overcast", true, false]);
+  assert.ok(oslo.snowing);
+  assert.ok(!singapore.snowing && !singapore.snowOnGround);
+  assert.equal(briefs({ current: { weather_code: 0 } }).length, 1, "a single place comes back as one object");
+});
+
+test("there are snowy cities for winter flights", () => {
+  const snowy = CITIES.filter((c) => c.snowy);
+  assert.ok(snowy.length >= 12);
+  assert.ok(snowy.some((c) => c.region === "Americas") && snowy.some((c) => c.region === "Europe") && snowy.some((c) => c.region === "Asia"));
+});
+
 test("every city is placed and grouped", () => {
   const ids = new Set();
   for (const c of CITIES) {
@@ -166,5 +205,5 @@ test("every city is placed and grouped", () => {
     assert.ok(!ids.has(c.id), `duplicate ${c.id}`);
     ids.add(c.id);
   }
-  assert.ok(CITIES.length >= 35);
+  assert.ok(CITIES.length >= 50);
 });

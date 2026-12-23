@@ -1,7 +1,8 @@
 // Cities with good photoreal 3D coverage. Each starts over a famous spot,
 // facing (heading, degrees clockwise from north) something worth seeing.
 // extrude marks cities where Google has only photos on flat ground, so
-// OpenStreetMap's 3D buildings are added.
+// OpenStreetMap's 3D buildings are added. snowy marks cities that usually
+// see snow in winter.
 export const REGIONS = ["Americas", "Europe", "Middle East & Africa", "Asia", "Oceania"];
 
 export const CITIES = [
@@ -18,6 +19,13 @@ export const CITIES = [
   { id: "honolulu", name: "Honolulu", country: "USA", flag: "🇺🇸", region: "Americas", tz: "Pacific/Honolulu", lat: 21.2760, lng: -157.8300, heading: 110, about: "Waikiki to Diamond Head" },
   { id: "toronto", name: "Toronto", country: "Canada", flag: "🇨🇦", region: "Americas", tz: "America/Toronto", lat: 43.6300, lng: -79.3800, heading: 345, about: "Off the lake toward the CN Tower" },
   { id: "vancouver", name: "Vancouver", country: "Canada", flag: "🇨🇦", region: "Americas", tz: "America/Vancouver", lat: 49.2990, lng: -123.1400, heading: 120, about: "Stanley Park to downtown" },
+  { id: "denver", name: "Denver", country: "USA", flag: "🇺🇸", region: "Americas", tz: "America/Denver", lat: 39.7400, lng: -104.9800, heading: 280, about: "Downtown toward the Rockies", snowy: true },
+  { id: "salt-lake-city", name: "Salt Lake City", country: "USA", flag: "🇺🇸", region: "Americas", tz: "America/Denver", lat: 40.7600, lng: -111.9000, heading: 60, about: "Temple Square and the Wasatch", snowy: true },
+  { id: "minneapolis", name: "Minneapolis", country: "USA", flag: "🇺🇸", region: "Americas", tz: "America/Chicago", lat: 44.9810, lng: -93.2560, heading: 250, about: "Over the Mississippi to downtown", snowy: true },
+  { id: "anchorage", name: "Anchorage", country: "USA", flag: "🇺🇸", region: "Americas", tz: "America/Anchorage", lat: 61.2181, lng: -149.9003, heading: 110, about: "Downtown toward the Chugach", snowy: true },
+  { id: "montreal", name: "Montréal", country: "Canada", flag: "🇨🇦", region: "Americas", tz: "America/Toronto", lat: 45.5000, lng: -73.5500, heading: 300, about: "Old Port to Mount Royal", snowy: true },
+  { id: "quebec-city", name: "Québec City", country: "Canada", flag: "🇨🇦", region: "Americas", tz: "America/Toronto", lat: 46.8050, lng: -71.1950, heading: 300, about: "Château Frontenac and the old walls", snowy: true },
+  { id: "calgary", name: "Calgary", country: "Canada", flag: "🇨🇦", region: "Americas", tz: "America/Edmonton", lat: 51.0447, lng: -114.0719, heading: 270, about: "Downtown toward the Rockies", snowy: true },
   { id: "mexico-city", name: "Mexico City", country: "Mexico", flag: "🇲🇽", region: "Americas", tz: "America/Mexico_City", lat: 19.4326, lng: -99.1332, heading: 250, about: "From the Zócalo" },
   { id: "rio", name: "Rio de Janeiro", country: "Brazil", flag: "🇧🇷", region: "Americas", tz: "America/Sao_Paulo", lat: -22.9519, lng: -43.2105, heading: 110, about: "From Christ the Redeemer" },
   { id: "london", name: "London", country: "UK", flag: "🇬🇧", region: "Europe", tz: "Europe/London", lat: 51.5033, lng: -0.1196, heading: 75, about: "Down the Thames from the London Eye" },
@@ -28,6 +36,14 @@ export const CITIES = [
   { id: "amsterdam", name: "Amsterdam", country: "Netherlands", flag: "🇳🇱", region: "Europe", tz: "Europe/Amsterdam", lat: 52.3791, lng: 4.9003, heading: 200, about: "Over the canal rings" },
   { id: "berlin", name: "Berlin", country: "Germany", flag: "🇩🇪", region: "Europe", tz: "Europe/Berlin", lat: 52.5163, lng: 13.3777, heading: 90, about: "From the Brandenburg Gate" },
   { id: "prague", name: "Prague", country: "Czechia", flag: "🇨🇿", region: "Europe", tz: "Europe/Prague", lat: 50.0865, lng: 14.4114, heading: 290, about: "Charles Bridge to the castle" },
+  { id: "oslo", name: "Oslo", country: "Norway", flag: "🇳🇴", region: "Europe", tz: "Europe/Oslo", lat: 59.9000, lng: 10.7400, heading: 20, about: "In off the fjord past the Opera", snowy: true },
+  { id: "stockholm", name: "Stockholm", country: "Sweden", flag: "🇸🇪", region: "Europe", tz: "Europe/Stockholm", lat: 59.3200, lng: 18.0900, heading: 290, about: "Over Gamla Stan", snowy: true },
+  { id: "helsinki", name: "Helsinki", country: "Finland", flag: "🇫🇮", region: "Europe", tz: "Europe/Helsinki", lat: 60.1620, lng: 24.9600, heading: 330, about: "The harbour and the Cathedral", snowy: true },
+  { id: "reykjavik", name: "Reykjavík", country: "Iceland", flag: "🇮🇸", region: "Europe", tz: "Atlantic/Reykjavik", lat: 64.1450, lng: -21.9400, heading: 120, about: "The harbour to Hallgrímskirkja", snowy: true },
+  { id: "zurich", name: "Zürich", country: "Switzerland", flag: "🇨🇭", region: "Europe", tz: "Europe/Zurich", lat: 47.3600, lng: 8.5450, heading: 340, about: "Up the lake into the old town", snowy: true },
+  { id: "innsbruck", name: "Innsbruck", country: "Austria", flag: "🇦🇹", region: "Europe", tz: "Europe/Vienna", lat: 47.2620, lng: 11.3950, heading: 0, about: "The old town under the Nordkette", snowy: true },
+  { id: "munich", name: "Munich", country: "Germany", flag: "🇩🇪", region: "Europe", tz: "Europe/Berlin", lat: 48.1374, lng: 11.5755, heading: 270, about: "From Marienplatz", snowy: true },
+  { id: "vienna", name: "Vienna", country: "Austria", flag: "🇦🇹", region: "Europe", tz: "Europe/Vienna", lat: 48.2050, lng: 16.3800, heading: 300, about: "St. Stephen's and the Ring", snowy: true },
   { id: "istanbul", extrude: true, name: "Istanbul", country: "Türkiye", flag: "🇹🇷", region: "Europe", tz: "Europe/Istanbul", lat: 41.0086, lng: 28.9802, heading: 40, about: "Hagia Sophia and the Bosphorus" },
   { id: "dubai", name: "Dubai", country: "UAE", flag: "🇦🇪", region: "Middle East & Africa", tz: "Asia/Dubai", lat: 25.1900, lng: 55.2650, heading: 50, about: "Around the Burj Khalifa" },
   { id: "cairo", extrude: true, name: "Giza", country: "Egypt", flag: "🇪🇬", region: "Middle East & Africa", tz: "Africa/Cairo", lat: 29.9700, lng: 31.1250, heading: 30, about: "Over the pyramids" },
@@ -40,6 +56,7 @@ export const CITIES = [
   { id: "hong-kong", name: "Hong Kong", country: "China", flag: "🇭🇰", region: "Asia", tz: "Asia/Hong_Kong", lat: 22.2930, lng: 114.1700, heading: 90, about: "Across Victoria Harbour" },
   { id: "tokyo", name: "Tokyo", country: "Japan", flag: "🇯🇵", region: "Asia", tz: "Asia/Tokyo", lat: 35.6586, lng: 139.7454, heading: 10, about: "From Tokyo Tower" },
   { id: "kyoto", name: "Kyoto", country: "Japan", flag: "🇯🇵", region: "Asia", tz: "Asia/Tokyo", lat: 34.9949, lng: 135.7850, heading: 290, about: "Temples on the eastern hills" },
+  { id: "sapporo", name: "Sapporo", country: "Japan", flag: "🇯🇵", region: "Asia", tz: "Asia/Tokyo", lat: 43.0605, lng: 141.3500, heading: 270, about: "Down Odori Park", snowy: true },
   { id: "seoul", name: "Seoul", country: "South Korea", flag: "🇰🇷", region: "Asia", tz: "Asia/Seoul", lat: 37.5512, lng: 126.9882, heading: 0, about: "From Namsan Tower" },
   { id: "sydney", name: "Sydney", country: "Australia", flag: "🇦🇺", region: "Oceania", tz: "Australia/Sydney", lat: -33.8500, lng: 151.2000, heading: 110, about: "The harbour, bridge and Opera House" },
   { id: "melbourne", name: "Melbourne", country: "Australia", flag: "🇦🇺", region: "Oceania", tz: "Australia/Melbourne", lat: -37.8180, lng: 144.9670, heading: 300, about: "Over the Yarra" },
