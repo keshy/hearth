@@ -45,9 +45,9 @@ export class PitchConditions {
     switch (this.type) {
       case PitchType.Dusty: base = 0.75; break;
       case PitchType.Cracked: base = 0.6; break;
-      case PitchType.Green: base = 0.25; break;
-      case PitchType.Flat: base = 0.3; break;
-      default: base = 0.4;
+      case PitchType.Green: base = 0.33; break;
+      case PitchType.Flat: base = 0.38; break;
+      default: base = 0.48;
     }
     return clamp(base + 0.35 * this.wear, 0, 1);
   }
@@ -58,7 +58,7 @@ export class PitchConditions {
     switch (this.type) {
       case PitchType.Green: base = 0.8; break;
       case PitchType.Cracked: base = 0.6; break;
-      case PitchType.Flat: base = 0.2; break;
+      case PitchType.Flat: base = 0.28; break;
       case PitchType.Dusty: base = 0.3; break;
       default: base = 0.4;
     }

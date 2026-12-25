@@ -141,20 +141,27 @@ export class DeliveryPlanner {
   }
 }
 
+/** How far the ball moves at full variation. Tuned so 100% on the slider is a big, visible hooping or ripping ball. */
+const SwingPower = 4;
+const SeamPower = 2.3;
+const TurnPower = 1.65;
+const DriftPower = 6;
+
 function buildFlight(p, s, variation, mastery, batterSign, armSign, ball, rng) {
-  const swingSkill = s.swing / 100;
-  const seamSkill = s.seam / 100;
+  // An ordinary bowler still moves it plenty; the best move it about half as much again.
+  const swingSkill = 0.4 + 0.55 * (s.swing / 100);
+  const seamSkill = 0.35 + 0.6 * (s.seam / 100);
   const turnSkill = s.turn / 100;
 
-  let swing = p.swing * swingSkill * variation;
-  if (p.needsOldBall) swing *= ball === BallCondition.Old ? 1 : ball === BallCondition.Worn ? 0.4 : 0.05;
+  let swing = p.swing * swingSkill * variation * SwingPower;
+  if (p.needsOldBall) swing *= ball === BallCondition.Old ? 1 : ball === BallCondition.Worn ? 0.7 : 0.1;
   else if (p.swing !== 0) swing *= ball === BallCondition.New ? 1 : ball === BallCondition.Worn ? 0.6 : 0.25;
 
   const seam = Number.isNaN(p.seam) ? (rng.chance(0.5) ? 1 : -1) * 1.2 : p.seam;
-  const seamDev = (seam + 0.6 * rng.nextGaussian()) * seamSkill * (0.4 + 0.6 * variation) *
+  const seamDev = (seam + 0.6 * rng.nextGaussian()) * seamSkill * (0.2 + 0.8 * variation) * SeamPower *
     (ball === BallCondition.New ? 1 : 0.7);
 
-  const turn = p.turn * (0.8 + 0.9 * turnSkill) * (0.25 + 0.75 * variation) * (0.85 + 0.15 * mastery);
+  const turn = p.turn * (0.8 + 0.9 * turnSkill) * (0.15 + 0.85 * variation) * (0.85 + 0.15 * mastery) * TurnPower;
 
   return new FlightModel({
     swing: swing * batterSign,
@@ -168,7 +175,7 @@ function buildFlight(p, s, variation, mastery, batterSign, armSign, ball, rng) {
 function buildSpin(p, s, variation, batterSign, armSign) {
   const driftSkill = s.drift / 100;
   const top = (p.topSpin - p.backSpin) * (0.6 + 0.4 * variation);
-  const drift = p.driftSpin * (0.5 + 0.5 * driftSkill) * variation * batterSign * armSign;
+  const drift = p.driftSpin * (0.5 + 0.5 * driftSkill) * variation * DriftPower * batterSign * armSign;
   return new Vec3(top, drift, 0);
 }
 

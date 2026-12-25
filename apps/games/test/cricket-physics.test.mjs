@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 
 import { Geometry, LengthBand } from "../site/cricket/sim/core/Geometry.js";
 import { nameOf } from "../site/cricket/sim/core/Enum.js";
-import { BowlingIntent } from "../site/cricket/sim/bowling/DeliveryPlanner.js";
+import { BowlingIntent, DeliveryPlanner } from "../site/cricket/sim/bowling/DeliveryPlanner.js";
 import { BallCondition, BowlerType, DeliveryType, Handedness, PitchType } from "../site/cricket/sim/model/Enums.js";
 import { BowlingSkills, Player } from "../site/cricket/sim/model/Roster.js";
+import { BallPhysics } from "../site/cricket/sim/physics/BallPhysics.js";
 import { PitchConditions } from "../site/cricket/sim/physics/PitchConditions.js";
 import { DeliveryContext, DeliverySimulator } from "../site/cricket/sim/play/DeliverySimulator.js";
 import { FormatRules } from "../site/cricket/sim/rules/FormatRules.js";
@@ -89,6 +90,37 @@ test("physics: the off break turns into a right-hander and the leg break away", 
   assert.ok(offBreak < -0.05);
   assert.ok(legBreak > 0.05);
   assert.ok(googly < -0.05);
+});
+
+test("physics: the variation slider moves the ball a lot at 100% and a little at 20%", (t) => {
+  const pitch = new PitchConditions();
+  // Traced with no release error or scatter: movement in the air before the bounce, then off the pitch.
+  const still = { nextGaussian: () => 0, chance: () => false, range: (lo) => lo, rangeInt: (lo) => lo, next: () => 0.5 };
+  const moved = (type, kph, delivery, variation) => {
+    const intent = new BowlingIntent({ delivery, targetX: 0, targetZ: Geometry.strikerStumpsZ - 5, variation });
+    const plan = DeliveryPlanner.plan(intent, bowlerOf(type, kph), Handedness.Right, BallCondition.New, pitch, still);
+    const s = plan.release.clone(), from = s.position, v0 = s.velocity;
+    const distance = Math.abs(Geometry.strikerStumpsZ - from.z);
+    const line = (p, v, z) => p.x + (v.x / v.z) * (z - p.z);
+    let pre = null;
+    while (s.position.z < Geometry.strikerStumpsZ && s.time < 4) {
+      BallPhysics.step(s, plan.flight, pitch, distance);
+      if (s.position.y <= Geometry.ballRadius && s.velocity.y < 0) {
+        pre ??= { p: s.position, v: s.velocity };
+        BallPhysics.bounce(s, plan.flight, pitch, still, true);
+      }
+    }
+    return { inAir: Math.abs(pre.p.x - line(from, v0, pre.p.z)), off: Math.abs(s.position.x - line(pre.p, pre.v, s.position.z)) };
+  };
+  const swing = moved(BowlerType.FastMedium, 132, DeliveryType.Outswinger, 1).inAir;
+  const little = moved(BowlerType.FastMedium, 132, DeliveryType.Outswinger, 0.2).inAir;
+  const drift = moved(BowlerType.LegSpin, 85, DeliveryType.LegBreak, 1).inAir;
+  const legBreak = moved(BowlerType.LegSpin, 85, DeliveryType.LegBreak, 1).off;
+  t.diagnostic(`swing ${swing.toFixed(2)} m (20%: ${little.toFixed(2)}), drift ${drift.toFixed(2)} m, leg break ${legBreak.toFixed(2)} m`);
+  inRange(swing, 0.3, 0.85, "full swing");
+  inRange(little, 0.03, 0.18, "20% swing");
+  inRange(drift, 0.08, 0.3, "drift");
+  inRange(legBreak, 0.3, 0.8, "leg break");
 });
 
 test("physics: a bouncer arrives above chest height", (t) => {

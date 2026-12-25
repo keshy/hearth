@@ -197,9 +197,13 @@ export class DeliverySimulator {
       ? rel.x + (incoming.bouncePoint.x - rel.x) *
         ((Geometry.strikerStumpsZ - rel.z) / Math.max(incoming.bouncePoint.z - rel.z, 0.1))
       : atStumps.state.position.x;
-    incoming.movement = clamp(
-      Math.abs(atStumps.state.position.x - straightX) / 0.4 + Math.abs(plan.flight.swing) * plan.flight.swingLateness * 0.5,
-      0, 1);
+    // Each extra centimetre troubles the batter a little less than the last, so a big ripper is hard, not unplayable.
+    // Movement in the air counts from the line the ball set out on, and more the later it comes.
+    const v0 = plan.release.velocity;
+    const turnAt = incoming.bounced ? incoming.bouncePoint : atStumps.state.position;
+    const inAir = Math.abs(turnAt.x - (rel.x + (v0.x / v0.z) * (turnAt.z - rel.z)));
+    const deviation = Math.abs(atStumps.state.position.x - straightX) + inAir * (0.5 + 0.5 * plan.flight.swingLateness);
+    incoming.movement = deviation / (deviation + 0.45);
     return incoming;
   }
 

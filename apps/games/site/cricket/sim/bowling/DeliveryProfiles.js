@@ -91,9 +91,9 @@ function build() {
 
     spin(D.LegBreak, "Leg break", { turn: 2.0, top: 60, drift: -70, finger: false, wrist: true, difficulty: 0.15 }),
     spin(D.Googly, "Googly", { turn: -1.7, top: 80, finger: false, wrist: true, difficulty: 0.55 }),
-    spin(D.Flipper, "Flipper", { speed: 1.1, back: 150, kick: -0.9, finger: false, wrist: true, difficulty: 0.65 }),
-    spin(D.Slider, "Slider", { speed: 1.05, back: 60, kick: -0.5, finger: false, wrist: true, difficulty: 0.4 }),
-    spin(D.TopSpinner, "Top spinner", { top: 220, kick: 0.9, finger: true, wrist: true, difficulty: 0.35 }),
+    spin(D.Flipper, "Flipper", { speed: 1.1, back: 150, kick: -1.4, finger: false, wrist: true, difficulty: 0.65 }),
+    spin(D.Slider, "Slider", { speed: 1.05, back: 60, kick: -0.8, finger: false, wrist: true, difficulty: 0.4 }),
+    spin(D.TopSpinner, "Top spinner", { top: 220, kick: 1.5, finger: true, wrist: true, difficulty: 0.35 }),
   ];
   const map = new Map();
   for (const p of list) map.set(p.type, p);

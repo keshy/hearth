@@ -46,6 +46,8 @@ export class BowlingAI {
 
     let line = attack?.line ?? (delivery === DeliveryType.WideYorker ? 0.6 : spinner ? 0.05 : 0.15);
     line += rng.nextGaussian() * 0.06;
+    const variation = 0.55 + 0.3 * rng.nextFloat();
+    line -= BowlingAI.allowance(profile, variation, bowler.bowlingArm);
 
     return new BowlingIntent({
       delivery,
@@ -53,9 +55,16 @@ export class BowlingAI {
       targetX: line * sign,
       targetZ: Geometry.strikerStumpsZ - length,
       effort: attack?.effort ?? (phase === MatchPhase.Death ? 0.85 : 0.78),
-      variation: 0.55 + 0.3 * rng.nextFloat(),
+      variation,
       releaseError: rng.nextGaussian() * (0.012 + 0.035 * (1 - skills.accuracy / 100)),
     });
+  }
+
+  /** How far inside the target line to pitch a ball so its movement brings it back to where it's wanted (batter frame, m). */
+  static allowance(profile, variation, arm) {
+    const armSign = arm === Handedness.Right ? 1 : -1;
+    const seam = Number.isNaN(profile.seam) ? 0 : profile.seam;
+    return (0.14 * profile.swing + 0.06 * seam + 0.1 * profile.turn * armSign) * variation;
   }
 
   /**
