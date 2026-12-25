@@ -60,7 +60,10 @@ export class Hud {
           : ch === "R" ? "rgba(80,160,90,0.85)"
           : "rgba(150,154,158,0.85)";
         if (ch === "r" || ch === "h" || ch === "W" || ch === "w") g.fillStyle = ch === "W" || ch === "w" ? "rgba(60,66,72,0.95)" : "rgba(118,122,128,0.88)";
-        if (ch === "c" || ch === "o") g.fillStyle = "rgba(95,90,80,0.9)";
+        if (ch === "~") g.fillStyle = "rgba(18,52,74,0.6)";
+        if (ch === ",") g.fillStyle = "rgba(70,130,145,0.85)";
+        if (ch === "t") g.fillStyle = "rgba(50,90,45,0.95)";
+        if (ch === "c" || ch === "o" || ch === "m") g.fillStyle = "rgba(95,90,80,0.9)";
         g.fillRect(i * k, j * k, k, k);
       }
     g.font = "bold 22px system-ui";

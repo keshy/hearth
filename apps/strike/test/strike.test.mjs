@@ -4,6 +4,7 @@ import { MAPS, mapById } from "../site/js/data/maps.js";
 import { WEAPONS } from "../site/js/data/weapons.js";
 import { COUNTRIES, unitById } from "../site/js/data/units.js";
 import { World, move, PLAYER, U } from "../site/js/sim/world.js";
+import { Bots } from "../site/js/sim/bots.js";
 import { Game, TICK, EMPTY_CMD, hitBody, forward } from "../site/js/sim/game.js";
 
 const cmd = (o = {}) => ({ ...EMPTY_CMD, ...o });
@@ -216,6 +217,36 @@ test("starting money can be set, and comes back at halftime", () => {
   run(g, g.R.overTime + 0.1);
   assert.equal(g.round.half, 2);
   assert.equal(ct.money, 10000);
+});
+
+test("bots hear gunfire they can't see", () => {
+  const g = new Game(mapById("ship"), { seed: 4, mode: "hostage" });
+  const t = g.addPlayer("b1", "Maya", "t", true);
+  const ct = g.addPlayer("c1", "Casey", "ct");
+  const bots = new Bots(g, "normal");
+  g.start();
+  run(g, g.R.freeze + 0.1);
+  bots.update();
+  ct.pos = [t.pos[0] + 14, 0, t.pos[2]]; // behind the bridge house wall
+  g.emit({ t: "shot", p: "c1", w: "ak47", from: g.eye(ct), to: [], hit: [] });
+  g.takeEvents();
+  bots.update();
+  assert.ok(bots.brain(t).heard, "heard the shot");
+});
+
+test("open sea stops people but not bullets, and swallows grenades", () => {
+  const w = new World(mapById("ship"));
+  const body = { pos: [60, 0, 7], vel: [0, 0, 0], onGround: true, duck: 0 };
+  for (let i = 0; i < 64 * 3; i++) move(w, body, { ...EMPTY_CMD, fwd: 1, yaw: 0, jump: i % 40 === 0 }, TICK, 6);
+  assert.ok(body.pos[2] >= 6 && body.pos[1] < 1.6, `still on deck at ${body.pos}`);
+  assert.equal(w.ray([60, 1.6, 7], [0, 0, -1], 100), null);
+  assert.equal(w.ray([60, 1.6, 7], [0, -0.6, -0.8], 100), null, "a shot at the sea hits nothing");
+});
+
+test("crates and beds indoors have a ceiling over them", () => {
+  const w = new World(mapById("hospital"));
+  assert.ok(w.boxes.some((b) => b.kind === "bed"));
+  for (const b of w.boxes.filter((x) => x.kind === "bed")) assert.ok(w.roofedAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2));
 });
 
 test("losing streaks pay more, a planted bomb pays the losers extra", () => {

@@ -46,7 +46,7 @@ function miniMap(canvas, map) {
   canvas.height = map.h * 6;
   const g = canvas.getContext("2d");
   grid.forEach((row, j) => [...row].forEach((ch, i) => {
-    g.fillStyle = ch === "#" ? "#14181c" : "Ww=C".includes(ch) ? "#3a4048" : "AaBb".includes(ch) ? "#8a4a40" : ch === "R" ? "#3f7a48" : ch === "T" ? "#7a5a2a" : ch === "U" ? "#2a4a7a" : "rahH".includes(ch) ? "#5a6068" : "co".includes(ch) ? "#4a4438" : "#7a8088";
+    g.fillStyle = ch === "#" ? (map.look.jungle ? "#1c2a18" : "#14181c") : ch === "~" ? "#12344a" : ch === "," ? "#2f6470" : ch === "t" ? "#2f5a2c" : ch === "m" ? "#7fa0ad" : "Ww=C".includes(ch) ? "#3a4048" : "AaBb".includes(ch) ? "#8a4a40" : ch === "R" ? "#3f7a48" : ch === "T" ? "#7a5a2a" : ch === "U" ? "#2a4a7a" : "rahH".includes(ch) ? "#5a6068" : "co".includes(ch) ? "#4a4438" : "#7a8088";
     g.fillRect(i * 6, j * 6, 6, 6);
   }));
 }
@@ -174,7 +174,9 @@ async function enterMatch(sessionCfg, makeSession) {
     const looks = looksFor(cfg);
     session = makeSession();
     session.onEvents = onEvents;
-    await view.load(session.world, THEMES[cfg.theme] || THEMES.day, looks);
+    const theme = THEMES[cfg.theme] || THEMES.day;
+    await view.load(session.world, theme, looks);
+    view.map.onThunder = () => sound.thunder();
     hud.setup(session.world, cfg, names);
     $("#board-ct-name").textContent = names.ctFull;
     $("#board-t-name").textContent = names.tFull;
@@ -186,6 +188,7 @@ async function enterMatch(sessionCfg, makeSession) {
     document.body.classList.remove("in-lobby");
     running = true;
     sound.start();
+    sound.ambience({ rain: !!theme.rain, sea: !!session.world.map.sea, jungle: !!session.world.map.look.jungle });
     startLoop();
     input.lock();
     showClickToPlay();
@@ -268,6 +271,7 @@ function leaveMatch() {
   session = null;
   room = null;
   view.unload();
+  sound.ambience(null);
   hud.closeBuy();
   hud.board(false);
   for (const id of ["#pausemenu", "#teammenu", "#chatbox", "#clicktoplay"]) $(id).style.display = "none";

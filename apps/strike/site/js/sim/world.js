@@ -22,8 +22,9 @@ export const PLAYER = {
   stopSpeed: 80 * U,
 };
 
-const H = { wall: 6, inside: 3.2, low: 1.0, crate: 1.1, stack: 2.4, barrel: 1.1, roof: 3.2, roofThick: 0.3, sill: 1.0, lintel: 2.1 };
-const SOLID = new Set(["#", "W", "w", "=", "c", "C", "o"]);
+const H = { wall: 6, inside: 3.2, low: 1.0, crate: 1.1, stack: 2.4, barrel: 1.1, roof: 3.2, roofThick: 0.3, sill: 1.0, lintel: 2.1, tree: 6, bed: 0.75 };
+const SOLID = new Set(["#", "W", "w", "=", "c", "C", "o", "t", "m", "~"]);
+const UNDER = new Set(["c", "C", "o", "m", "="]); // takes the ceiling of the cells round it
 const ROOFED = new Set(["r", "a", "b", "h", "W", "w"]);
 
 export function paintGrid(map) {
@@ -72,6 +73,7 @@ export class World {
     this.h = map.h;
     this.size = [map.w * CELL, map.h * CELL];
     this.boxes = [];
+    this.roofs = this.roofGrid();
     this.build();
     this.index();
     this.zones();
@@ -81,6 +83,51 @@ export class World {
     const i = Math.floor(x / CELL);
     const j = Math.floor(z / CELL);
     return this.grid[j]?.[i] ?? "#";
+  }
+
+  // Which cells have a ceiling: the indoor ones, and any crate, barrel, bed or
+  // counter standing among them.
+  roofGrid() {
+    const roof = this.grid.map((row) => [...row].map((ch) => ROOFED.has(ch)));
+    for (let pass = 0, more = true; more && pass < 8; pass++) {
+      more = false;
+      const add = [];
+      this.grid.forEach((row, j) => [...row].forEach((ch, i) => {
+        if (roof[j][i] || !UNDER.has(ch)) return;
+        const near = [roof[j - 1]?.[i], roof[j + 1]?.[i], roof[j]?.[i - 1], roof[j]?.[i + 1]].filter(Boolean).length;
+        if (near >= 2) add.push([i, j]);
+      }));
+      for (const [i, j] of add) { roof[j][i] = true; more = true; }
+    }
+    return roof.map((row) => row.map((r) => (r ? "r" : ".")).join(""));
+  }
+
+  // Is this cell a doorway or window in a tall wall: wall at both ends of the
+  // gap, and outdoors on one side?
+  overDoor(i, j) {
+    const at = (a, b) => this.grid[b]?.[a];
+    if (!"rw".includes(at(i, j))) return false;
+    const outside = (a, b) => { const ch = at(a, b); return ch !== undefined && ch !== "#" && this.roofs[b][a] !== "r"; };
+    const wallAlong = (di, dj) => {
+      for (let k = 1; k <= 4; k++) {
+        const ch = at(i + di * k, j + dj * k);
+        if (ch === "#") return true;
+        if (!ch || !"rw".includes(ch)) return false;
+      }
+      return false;
+    };
+    return (wallAlong(1, 0) && wallAlong(-1, 0) && (outside(i, j - 1) || outside(i, j + 1)))
+      || (wallAlong(0, 1) && wallAlong(0, -1) && (outside(i - 1, j) || outside(i + 1, j)));
+  }
+
+  roofedAt(x, z) {
+    return this.roofs[Math.floor(z / CELL)]?.[Math.floor(x / CELL)] === "r";
+  }
+
+  // Open sea: past the rail there's nothing to stand on or to hit.
+  voidAt(x, z) {
+    const ch = this.grid[Math.floor(z / CELL)]?.[Math.floor(x / CELL)];
+    return ch === "~" || (ch === undefined && !!this.map.sea);
   }
 
   add(min, max, kind, extra = {}) {
@@ -101,21 +148,29 @@ export class World {
     for (const r of mergeCells(this.grid, (ch) => ch === "=")) full(r, 0, H.low, "low");
     for (const r of mergeCells(this.grid, (ch) => ch === "C")) full(r, 0, H.stack, "stack");
     for (const r of mergeCells(this.grid, (ch) => ch >= "1" && ch <= "6")) full(r, 0, floorOf(r.ch), "step");
-    for (const r of mergeCells(this.grid, (ch) => ROOFED.has(ch))) full(r, H.roof, H.roof + H.roofThick, "roof");
+    for (const r of mergeCells(this.roofs, (ch) => ch === "r")) full(r, H.roof, H.roof + H.roofThick, "roof");
+    // The wall carries on above doors and windows in the tall outside walls.
+    this.grid.forEach((row, j) => [...row].forEach((ch, i) => {
+      if (this.overDoor(i, j)) this.add([i * c, H.roof + H.roofThick, j * c], [(i + 1) * c, H.wall, (j + 1) * c], "header");
+    }));
     this.grid.forEach((row, j) => {
       [...row].forEach((ch, i) => {
         const cx = (i + 0.5) * c;
         const cz = (j + 0.5) * c;
         if (ch === "c") this.add([cx - 0.85, 0, cz - 0.85], [cx + 0.85, H.crate, cz + 0.85], "crate", { pen: true });
         if (ch === "o") this.add([cx - 0.45, 0, cz - 0.45], [cx + 0.45, H.barrel, cz + 0.45], "barrel", { pen: true });
+        if (ch === "t") this.add([cx - 0.4, 0, cz - 0.4], [cx + 0.4, H.tree, cz + 0.4], "tree");
+        if (ch === "m") this.add([cx - 0.5, 0, cz - 0.95], [cx + 0.5, H.bed, cz + 0.95], "bed", { pen: true });
       });
     });
+    for (const r of mergeCells(this.grid, (ch) => ch === "~")) full(r, 0, 12, "void");
     // The edge of the world.
     const [W, D] = this.size;
-    this.add([-2, 0, -2], [0, 12, D + 2], "edge");
-    this.add([W, 0, -2], [W + 2, 12, D + 2], "edge");
-    this.add([-2, 0, -2], [W + 2, 12, 0], "edge");
-    this.add([-2, 0, D], [W + 2, 12, D + 2], "edge");
+    const edge = this.map.sea ? "void" : "edge";
+    this.add([-2, 0, -2], [0, 12, D + 2], edge);
+    this.add([W, 0, -2], [W + 2, 12, D + 2], edge);
+    this.add([-2, 0, -2], [W + 2, 12, 0], edge);
+    this.add([-2, 0, D], [W + 2, 12, D + 2], edge);
   }
 
   // A bucket of boxes per cell, so a body or a bullet only checks what's near.
@@ -249,7 +304,7 @@ export class World {
     let best = null;
     if (d[1] < 0) {
       const t = -o[1] / d[1];
-      if (t >= 0 && t < len) best = { t, box: null, normal: [0, 1, 0] };
+      if (t >= 0 && t < len && !this.voidAt(o[0] + d[0] * t, o[2] + d[2] * t)) best = { t, box: null, normal: [0, 1, 0] };
     }
     const end = [o[0] + d[0] * len, o[2] + d[2] * len];
     // Walk the cells the ray crosses.
@@ -264,7 +319,7 @@ export class World {
       for (const b of this.bucket(i, j)) {
         if (this.stamp[b.id] === this.tick) continue;
         this.stamp[b.id] = this.tick;
-        if (skip && skip(b)) continue;
+        if (b.kind === "void" || (skip && skip(b))) continue;
         const h = rayBox(o, d, b.min, b.max);
         if (h && h.t < len && (!best || h.t < best.t)) best = { t: h.t, box: b, normal: h.normal };
       }

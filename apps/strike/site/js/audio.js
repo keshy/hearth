@@ -34,6 +34,55 @@ export class Sound {
     if (this.master) this.master.gain.value = v;
   }
 
+  // The place around you, quiet enough to hear footsteps over: rain, the sea,
+  // or birds and insects. null stops it.
+  ambience(what) {
+    for (const n of this.around || []) { try { n.stop(); } catch { /* already stopped */ } }
+    this.around = [];
+    clearInterval(this.birds);
+    if (!what || !this.ctx) return;
+    const c = this.ctx;
+    const bed = (type, freq, gain, swell) => {
+      const src = c.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const f = c.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      const g = c.createGain();
+      g.gain.value = gain;
+      src.connect(f).connect(g).connect(this.master);
+      src.start();
+      this.around.push(src);
+      if (swell) {
+        const lfo = c.createOscillator(), depth = c.createGain();
+        lfo.frequency.value = swell;
+        depth.gain.value = gain * 0.6;
+        lfo.connect(depth).connect(g.gain);
+        lfo.start();
+        this.around.push(lfo);
+      }
+    };
+    if (what.rain) bed("highpass", 2600, 0.03);
+    if (what.sea) bed("lowpass", 420, 0.09, 0.13);
+    if (what.jungle && !what.rain) {
+      bed("bandpass", 5200, 0.008, 7);
+      this.birds = setInterval(() => {
+        if (Math.random() < 0.55 || c.state !== "running") return;
+        const at = this.at || [0, 0, 0], a = Math.random() * 6.28;
+        const d = this.out([at[0] + Math.cos(a) * 14, 8, at[2] + Math.sin(a) * 14], 0.25);
+        const f = 1800 + Math.random() * 1800, n = 2 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < n; i++) this.tone(d, { freq: f, to: f * (1.2 + Math.random() * 0.3), dur: 0.12, gain: 0.35, start: i * 0.17 });
+      }, 2200);
+    }
+  }
+
+  thunder() {
+    if (!this.ctx) return;
+    const d = this.out(null, 0.5);
+    this.burst(d, { decay: 2.6, attack: 0.25, freq: 140, q: 0.3, type: "lowpass", gain: 1, start: 0.9 + Math.random() });
+  }
+
   // listener follows the camera.
   listen(pos, yaw) {
     const c = this.ctx;

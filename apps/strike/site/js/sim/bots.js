@@ -177,7 +177,7 @@ export class Bots {
       b.target = null;
     }
     // Gunshots and footsteps give enemies away.
-    for (const e of g.events) {
+    for (const e of g.lastEvents) {
       if (e.t !== "shot" || !e.from) continue;
       const q = g.players.get(e.p);
       if (!q || q.side === p.side) continue;
@@ -246,6 +246,20 @@ export class Bots {
     if (b.path?.length > 1) yaw = yawTo(p.pos, b.path[Math.min(2, b.path.length - 1)]);
     else if (b.heard && g.time - b.heard.at < 6) yaw = yawTo(p.pos, b.heard.pos);
     else if (b.lastSeen && g.time - b.lastSeen.at < 4) yaw = yawTo(p.pos, b.lastSeen.pos);
+    else {
+      // Standing guard: keep checking the ways in, the longer views first.
+      if (!(b.watchUntil > g.time)) {
+        b.watchUntil = g.time + 0.9 + g.rand() * 1.4;
+        const eye = g.eye(p);
+        let far = -1;
+        for (let i = 0; i < 4; i++) {
+          const a = g.rand() * Math.PI * 2;
+          const len = g.world.ray(eye, forward(a, 0), 40)?.t ?? 40;
+          if (len > far) { far = len; b.watch = a; }
+        }
+      }
+      yaw = b.watch;
+    }
     const turn = this.skill.turn * 0.5 / 64;
     b.yaw += Math.max(-turn, Math.min(turn, wrap(yaw - b.yaw)));
     b.pitch += (0 - b.pitch) * 0.1;
@@ -267,11 +281,12 @@ export class Bots {
       }
       if (bomb?.state === "planted") return this.near(p, bomb.pos, 6);
       if (p.slots[5] && this.plan.tSite) return W.center(...this.siteCell(this.plan.tSite, p));
+      // Guards come running when they hear a fight.
+      if (b.heard && g.time - b.heard.at < 5) return b.heard.pos;
       if (g.hasHostages && W.hostageSpots.length && (!g.hasBomb || p.id.charCodeAt(p.id.length - 1) % 2)) {
         const h = g.hostages.filter((x) => x.alive && !x.rescued);
-        if (h.length) return this.near(p, h[p.id.length % h.length].pos, 5);
+        if (h.length) return this.near(p, h[(p.id.charCodeAt(p.id.length - 1) >> 1) % Math.min(2, h.length)].pos, 5);
       }
-      if (b.heard && g.time - b.heard.at < 5) return b.heard.pos;
       if (this.plan.tSite) return W.center(...this.siteCell(this.plan.tSite, p));
       return W.spawns.ct[0];
     }

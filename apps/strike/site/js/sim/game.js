@@ -75,6 +75,7 @@ export class Game {
     this.lossStreak = { t: 0, ct: 0 };
     this.round = { n: 0, phase: "waiting", timer: 0, winner: null, reason: "", half: 1 };
     this.events = [];
+    this.lastEvents = []; // the tick just gone, for the bots to hear
     this.history = [];
     this.nextId = 1;
   }
@@ -83,7 +84,7 @@ export class Game {
   get hasHostages() { return this.cfg.mode === "hostage" || this.cfg.mode === "both"; }
 
   emit(e) { this.events.push(e); }
-  takeEvents() { const e = this.events; this.events = []; return e; }
+  takeEvents() { const e = this.events; this.events = []; this.lastEvents = e; return e; }
 
   // ---------- people ----------
 
@@ -659,6 +660,7 @@ export class Game {
           if (sp > 2) this.emit({ t: "bounce", pos: n.pos.map(r2) });
         } else n.pos = n.pos.map((v, i) => v + n.vel[i] * dt);
       }
+      if (n.pos[1] < -8) { n.done = true; continue; } // into the sea
       n.still = Math.hypot(...n.vel) < 0.3 ? n.still + dt : 0;
       const fuse = WEAPONS[n.kind].fuse;
       if ((n.kind === "smoke" ? n.still > 0.6 || this.time - n.born > 6 : this.time - n.born >= fuse)) this.detonate(n);
