@@ -1,0 +1,650 @@
+// Strike Force: the lobby, then the match. The match runs on a fixed 1/64 s
+// tick (from a worker clock, so a host in a background tab keeps everyone's
+// game going) and draws as fast as the screen allows.
+
+import { View } from "./js/render/view.js";
+import { Hud } from "./js/ui/hud.js";
+import { Input } from "./js/input.js";
+import { Sound } from "./js/audio.js";
+import { HostSession, ClientSession, activeId } from "./js/net/session.js";
+import { rooms, Live } from "./js/net/rooms.js";
+import { MAPS, THEMES, mapById, CELL } from "./js/data/maps.js";
+import { COUNTRIES, FACTIONS, unitById, factionById } from "./js/data/units.js";
+import { WEAPONS } from "./js/data/weapons.js";
+import { TICK, forward, hitBody } from "./js/sim/game.js";
+import { eyeHeight, paintGrid } from "./js/sim/world.js";
+
+const $ = (s) => document.querySelector(s);
+const SETUP = "strike.setup";
+const NAME = "strike.name";
+
+const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, teamSize: 5, skill: "normal" };
+let setup = { ...defaults, ...(JSON.parse(localStorage.getItem(SETUP) || "null") || {}) };
+const save = () => localStorage.setItem(SETUP, JSON.stringify(setup));
+
+const view = new View($("#game"));
+const hud = new Hud($("#hud"));
+const input = new Input($("#game"));
+const sound = new Sound();
+
+// ---------- lobby ----------
+
+function chips(el, options, value, onPick) {
+  el.innerHTML = "";
+  for (const [v, label] of options) {
+    const b = document.createElement("button");
+    b.className = `chip${v === value ? " on" : ""}`;
+    b.textContent = label;
+    b.onclick = () => onPick(v);
+    el.append(b);
+  }
+}
+
+function miniMap(canvas, map) {
+  const grid = paintGrid(map);
+  canvas.width = map.w * 6;
+  canvas.height = map.h * 6;
+  const g = canvas.getContext("2d");
+  grid.forEach((row, j) => [...row].forEach((ch, i) => {
+    g.fillStyle = ch === "#" ? "#14181c" : "Ww=C".includes(ch) ? "#3a4048" : "AaBb".includes(ch) ? "#8a4a40" : ch === "R" ? "#3f7a48" : ch === "T" ? "#7a5a2a" : ch === "U" ? "#2a4a7a" : "rahH".includes(ch) ? "#5a6068" : "co".includes(ch) ? "#4a4438" : "#7a8088";
+    g.fillRect(i * 6, j * 6, 6, 6);
+  }));
+}
+
+function renderLobby() {
+  const maps = $("#maps");
+  maps.innerHTML = "";
+  for (const m of MAPS) {
+    const b = document.createElement("button");
+    b.className = `map-card${m.id === setup.map ? " on" : ""}`;
+    const c = document.createElement("canvas");
+    miniMap(c, m);
+    const info = document.createElement("div");
+    info.className = "info";
+    info.innerHTML = `<span class="mode">${{ bomb: "Bomb defusal", hostage: "Hostage rescue", both: "Bomb + hostages" }[m.mode]}</span><b></b><p></p>`;
+    info.querySelector("b").textContent = m.name;
+    info.querySelector("p").textContent = m.blurb;
+    b.append(c, info);
+    b.onclick = () => {
+      setup.map = m.id;
+      if (!m.themes.includes(setup.theme)) setup.theme = m.themes[0];
+      setup.mode = m.mode;
+      save();
+      renderLobby();
+    };
+    maps.append(b);
+  }
+  const map = mapById(setup.map);
+  chips($("#themes"), map.themes.map((t) => [t, THEMES[t].name]), setup.theme, (v) => { setup.theme = v; save(); renderLobby(); });
+  const modes = map.mode === "both" ? [["both", "Both"], ["bomb", "Bomb"], ["hostage", "Hostages"]] : [[map.mode, map.mode === "bomb" ? "Bomb defusal" : "Hostage rescue"]];
+  if (!modes.some(([v]) => v === setup.mode)) setup.mode = map.mode;
+  chips($("#modes"), modes, setup.mode, (v) => { setup.mode = v; save(); renderLobby(); });
+
+  const cs = $("#country");
+  if (!cs.options.length) {
+    for (const c of COUNTRIES) cs.append(new Option(`${c.flag}  ${c.name}`, c.id));
+    for (const f of FACTIONS) $("#faction").append(new Option(f.name, f.id));
+    cs.onchange = () => { setup.country = cs.value; setup.unit = COUNTRIES.find((c) => c.id === cs.value).units[0].id; save(); renderLobby(); };
+    $("#unit").onchange = () => { setup.unit = $("#unit").value; save(); };
+    $("#faction").onchange = () => { setup.faction = $("#faction").value; save(); };
+  }
+  cs.value = setup.country;
+  const us = $("#unit");
+  us.innerHTML = "";
+  for (const u of (COUNTRIES.find((c) => c.id === setup.country) || COUNTRIES[0]).units) us.append(new Option(u.name, u.id));
+  us.value = setup.unit;
+  if (us.value !== setup.unit) setup.unit = us.value;
+  $("#faction").value = setup.faction;
+  chips($("#sides"), [["auto", "Auto"], ["ct", "Counter-T"], ["t", "Terrorist"]], setup.side, (v) => { setup.side = v; save(); renderLobby(); });
+  chips($("#rounds"), [[10, "Short · 10"], [16, "16"], [24, "Long · 24"]], setup.maxRounds, (v) => { setup.maxRounds = v; save(); renderLobby(); });
+  chips($("#ff"), [[false, "Off"], [true, "On"]], setup.friendlyFire, (v) => { setup.friendlyFire = v; save(); renderLobby(); });
+  chips($("#bots"), [[true, "On"], [false, "Off"]], setup.bots, (v) => { setup.bots = v; save(); renderLobby(); });
+  chips($("#teamsize"), [1, 2, 3, 4, 5].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
+  chips($("#skill"), [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]], setup.skill, (v) => { setup.skill = v; save(); renderLobby(); });
+}
+
+function playerName() {
+  const n = $("#name").value.trim();
+  if (n) localStorage.setItem(NAME, n);
+  return n || "Player";
+}
+
+function lobbyMsg(text, err) {
+  const el = $("#lobby-msg");
+  el.textContent = text;
+  el.classList.toggle("err", !!err);
+}
+
+let roomTimer = null;
+async function pollRooms() {
+  clearTimeout(roomTimer);
+  if (!document.body.classList.contains("in-lobby")) return;
+  const box = $("#rooms");
+  try {
+    const list = await rooms.list();
+    box.innerHTML = "";
+    if (!list.length) box.innerHTML = `<p class="empty">No matches right now. Host one and others in the house can join.</p>`;
+    for (const r of list) {
+      const row = document.createElement("div");
+      row.className = "room";
+      const t = document.createElement("div");
+      t.className = "t";
+      t.innerHTML = "<b></b><span></span>";
+      t.querySelector("b").textContent = r.title || "Match";
+      const online = r.players.filter((p) => p.online).length;
+      t.querySelector("span").textContent = `${online} ${online === 1 ? "person" : "people"} playing · room ${r.id}`;
+      const b = document.createElement("button");
+      b.className = "btn primary";
+      b.textContent = "Join";
+      b.onclick = () => joinMatch(r);
+      row.append(t, b);
+      box.append(row);
+    }
+  } catch (e) {
+    box.innerHTML = `<p class="empty">Home-network matches aren't available here (${e.message}). You can still play with bots.</p>`;
+  }
+  roomTimer = setTimeout(pollRooms, 3000);
+}
+
+// ---------- the match ----------
+
+let session = null;
+let room = null;
+let live = null;
+let running = false;
+let me = null;
+let cfg = null;
+let names = null;
+let voice = "en-US";
+
+function looksFor(c) {
+  const unit = unitById(c.unit);
+  const fac = factionById(c.faction);
+  names = { ct: unit.short, t: fac.short, ctFull: `${unit.country.flag} ${unit.name}`, tFull: fac.name };
+  voice = unit.voice?.startsWith("en") ? unit.voice : "en-US";
+  return { ct: { uniform: unit.uniform, gear: unit.gear }, t: { uniform: fac.uniform, gear: fac.gear, scarf: fac.scarf } };
+}
+
+async function enterMatch(sessionCfg, makeSession) {
+  document.body.classList.add("loading");
+  $("#loading-text").textContent = `Loading ${mapById(sessionCfg.map).name}…`;
+  try {
+    cfg = sessionCfg;
+    const looks = looksFor(cfg);
+    session = makeSession();
+    session.onEvents = onEvents;
+    await view.load(session.world, THEMES[cfg.theme] || THEMES.day, looks);
+    hud.setup(session.world, cfg, names);
+    $("#board-ct-name").textContent = names.ctFull;
+    $("#board-t-name").textContent = names.tFull;
+    $("#tm-ct").textContent = names.ctFull;
+    $("#tm-ct-unit").textContent = unitById(cfg.unit).country.name;
+    $("#tm-t").textContent = names.tFull;
+    $("#room-code").innerHTML = room ? `Room <b>${room.id}</b> — others on the home network can join from the lobby` : "Practice match with bots";
+    $("#restart").style.display = session.host ? "" : "none";
+    document.body.classList.remove("in-lobby");
+    running = true;
+    sound.start();
+    startLoop();
+    input.lock();
+    showClickToPlay();
+  } catch (e) {
+    console.error(e);
+    lobbyMsg(`Couldn't start: ${e.message}`, true);
+    leaveMatch();
+  } finally {
+    document.body.classList.remove("loading");
+  }
+}
+
+function practice() {
+  const c = { ...setup };
+  me = "me";
+  room = null;
+  enterMatch(c, () => new HostSession(c, { id: "me", name: playerName(), side: c.side }));
+}
+
+async function hostMatch() {
+  const c = { ...setup };
+  const name = playerName();
+  try {
+    lobbyMsg("Opening a room…");
+    room = await rooms.create(name, `${name}'s match — ${mapById(c.map).name}`, c);
+  } catch (e) {
+    lobbyMsg(`Couldn't open a room: ${e.message}`, true);
+    return;
+  }
+  me = room.me;
+  let pendingMsgs = [];
+  live = new Live(room.id, (m) => (session ? session.receive(m) : pendingMsgs.push(m)), () => running && notice("Lost the connection to the house server"));
+  try { await live.ready; } catch { lobbyMsg("Couldn't connect to the live channel", true); return; }
+  await enterMatch(c, () => new HostSession(c, { id: me, name, side: c.side }, live));
+  pendingMsgs.forEach((m) => session.receive(m));
+  lobbyMsg("");
+}
+
+async function joinMatch(r) {
+  const name = playerName();
+  try {
+    lobbyMsg(`Joining ${r.title}…`);
+    room = await rooms.join(r.id, name);
+  } catch (e) {
+    lobbyMsg(`Couldn't join: ${e.message}`, true);
+    return;
+  }
+  me = room.me;
+  const side = setup.side;
+  let started = false;
+  let hiTimer = null;
+  const early = [];
+  live = new Live(room.id, (m) => {
+    if (session) return session.receive(m);
+    if (m.t === "m" && m.d?.t === "cfg" && !started) {
+      started = true;
+      clearInterval(hiTimer);
+      enterMatch(m.d.cfg, () => Object.assign(new ClientSession(m.d.cfg, me, live), { hostId: room.host })).then(() => {
+        early.forEach((x) => session?.receive(x));
+        live?.send({ t: "ready" }, "host");
+      });
+    } else if (m.t === "m") early.push(m);
+  }, () => {
+    if (running) { notice("Disconnected from the match"); setTimeout(leaveMatch, 1500); }
+  });
+  try { await live.ready; } catch { lobbyMsg("Couldn't connect to the match", true); return; }
+  const hi = () => live.send({ t: "hi", name, side }, "host");
+  hi();
+  hiTimer = setInterval(() => (started ? clearInterval(hiTimer) : hi()), 1500);
+  setTimeout(() => { if (!started) { clearInterval(hiTimer); lobbyMsg("The host isn't answering — is their game still open?", true); live.close(); live = null; } }, 12000);
+}
+
+function leaveMatch() {
+  running = false;
+  if (session?.host && room) rooms.close(room.id);
+  else if (room) rooms.leave(room.id, me);
+  session?.close();
+  live?.close();
+  live = null;
+  session = null;
+  room = null;
+  view.unload();
+  hud.closeBuy();
+  hud.board(false);
+  for (const id of ["#pausemenu", "#teammenu", "#chatbox", "#clicktoplay"]) $(id).style.display = "none";
+  if (document.pointerLockElement) document.exitPointerLock();
+  document.body.classList.add("in-lobby");
+  pollRooms();
+}
+
+window.addEventListener("pagehide", () => {
+  if (room && session?.host) fetch(`/_api/rooms/${room.id}`, { method: "DELETE", keepalive: true, headers: { "X-Player": localStorage.getItem("strike.player") } });
+});
+
+function notice(text) { hud.notice(text, "warn"); }
+
+// ---------- the loop ----------
+
+let acc = 0;
+let lastPump = 0;
+let lastFrame = 0;
+let worker = null;
+
+function startLoop() {
+  acc = 0;
+  lastPump = lastFrame = performance.now();
+  if (!worker) {
+    const src = "let t=null;onmessage=e=>{clearInterval(t);if(e.data)t=setInterval(()=>postMessage(0),8)}";
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    worker.onmessage = () => pump();
+  }
+  worker.postMessage(1);
+  requestAnimationFrame(frame);
+}
+
+function pump() {
+  if (!running || !session) return;
+  const now = performance.now();
+  acc += Math.min(0.25, (now - lastPump) / 1000);
+  lastPump = now;
+  let n = 0;
+  while (acc >= TICK && n < 16) {
+    tick();
+    acc -= TICK;
+    n++;
+  }
+  if (n === 16) acc = 0;
+}
+
+let spawnRound = -1;
+let gameoverAt = 0;
+
+function tick() {
+  session.step(input.cmd());
+  const s = session.latest || session.snap;
+  if (session.host && s?.round.ph === "gameover") {
+    gameoverAt ||= performance.now();
+    if (performance.now() - gameoverAt > 15000) { session.restart(); gameoverAt = 0; }
+  } else gameoverAt = 0;
+}
+
+const spec = { idx: 0, firstPerson: false, p: null, free: null };
+let deathAt = 0, deathEye = null, killer = null, wasAlive = false;
+const steps = new Map();
+let beepAt = 0;
+let spotted = new Set(), spotAt = 0;
+
+function frame(now) {
+  if (!running) { worker?.postMessage(0); return; }
+  requestAnimationFrame(frame);
+  pump();
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const v = session.view(acc / TICK);
+  if (!v) return;
+  const self = v.self;
+  const s = v.latest;
+  // A new round (or the start): face the way you spawned.
+  if (self && s.round.n !== spawnRound && self.a) {
+    spawnRound = s.round.n;
+    if (self.sy !== undefined) { input.yaw = self.sy; input.pitch = 0; }
+  }
+  if (self && wasAlive && !self.a) {
+    deathAt = now;
+    deathEye = [self.pos[0], self.pos[1] + eyeHeight(self.d) * 0.4 + 0.3, self.pos[2]];
+  }
+  wasAlive = !!self?.a;
+  document.body.classList.toggle("alive", !!self?.a);
+  chooseSpectate(v, now);
+  const look = { yaw: input.yaw, pitch: input.pitch };
+  const [dx, dy] = input.takeLook();
+  view.vm.look2(dx, dy);
+  const w = WEAPONS[activeId(self)];
+  input.zoomFactor = self?.z && w?.scope ? w.scope[self.z - 1] / 90 : 1;
+  const out = view.frame(dt, v, me, look, spec) || {};
+  const cam = view.camera;
+  sound.listen(cam.position.toArray(), self?.a ? input.yaw : cam.rotation.y);
+  footsteps(v, dt);
+  bombBeeps(s, now);
+  if (now - spotAt > 120) { spotAt = now; spotted = spot(v); }
+  const aim = aimAt(v);
+  hud.update(v, {
+    me, side: self?.s, yaw: self?.a ? input.yaw : cam.rotation.y, fov: cam.fov, scoped: out.scoped, spec,
+    hint: useHint(v), aimName: aim?.n, aimEnemy: aim && aim.s !== self?.s, spotted,
+  });
+}
+
+function chooseSpectate(v, now) {
+  const self = v.self;
+  spec.p = null;
+  spec.free = null;
+  if (self?.a) return;
+  if (deathEye && now - deathAt < 2200) {
+    const k = killer && v.snap.P.find((p) => p.id === killer);
+    const to = k ? k.pos : null;
+    const yaw = to ? Math.atan2(-(to[0] - deathEye[0]), -(to[2] - deathEye[2])) : input.yaw;
+    spec.free = { pos: deathEye, yaw, pitch: -0.1 };
+    return;
+  }
+  const mySide = self?.s;
+  let pool = v.snap.P.filter((p) => p.a && p.s !== "spec" && (mySide === "spec" || !mySide || p.s === mySide));
+  if (!pool.length) pool = v.snap.P.filter((p) => p.a && p.s !== "spec");
+  if (!pool.length) {
+    const [W, D] = session.world.size;
+    spec.free = { pos: [W / 2, 34, D + 6], yaw: 0, pitch: -0.75 };
+    return;
+  }
+  pool.sort((a, b) => (a.id < b.id ? -1 : 1));
+  spec.p = pool[((spec.idx % pool.length) + pool.length) % pool.length];
+  spec.id = spec.p.id;
+}
+
+function footsteps(v, dt) {
+  for (const p of v.snap.P) {
+    if (!p.a) { steps.delete(p.id); continue; }
+    let st = steps.get(p.id);
+    if (!st) { st = { pos: p.pos, d: 0, g: p.g }; steps.set(p.id, st); }
+    const moved = Math.hypot(p.pos[0] - st.pos[0], p.pos[2] - st.pos[2]);
+    const speed = moved / Math.max(dt, 1e-3);
+    const mine = p.id === me;
+    if (p.g && !st.g) sound.land(mine ? null : p.pos);
+    if (p.g && speed > 3.6 && moved < 2) {
+      st.d += moved;
+      if (st.d > 1.9) { st.d = 0; sound.step(mine ? null : p.pos, mine ? 0.12 : 0.35); }
+    }
+    st.pos = p.pos;
+    st.g = p.g;
+  }
+}
+
+function bombBeeps(s, now) {
+  const b = s.B;
+  if (b?.st !== "planted" || b.left == null) return;
+  const every = b.left > 20 ? 1000 : b.left > 10 ? 500 : b.left > 5 ? 260 : 130;
+  if (now - beepAt > every) { beepAt = now; sound.beep(b.pos, b.left < 10); }
+}
+
+// spot finds enemies someone on your team can see, for the radar.
+function spot(v) {
+  const out = new Set();
+  const self = v.self;
+  if (!self) return out;
+  const world = session.world;
+  const mates = v.snap.P.filter((p) => p.a && p.s === self.s);
+  for (const e of v.snap.P) {
+    if (!e.a || e.s === self.s || e.s === "spec") continue;
+    const c = [e.pos[0], e.pos[1] + 1.2, e.pos[2]];
+    for (const m of mates) {
+      const eye = [m.pos[0], m.pos[1] + eyeHeight(m.d), m.pos[2]];
+      const f = forward(m.id === me ? input.yaw : m.y, 0);
+      const to = [c[0] - eye[0], c[2] - eye[2]];
+      const len = Math.hypot(...to);
+      if (len > 70 || (to[0] * f[0] + to[1] * f[2]) / len < 0.45) continue;
+      if (world.clear(eye, c)) { out.add(e.id); break; }
+    }
+  }
+  return out;
+}
+
+// aimAt is whoever is under your crosshair.
+function aimAt(v) {
+  const self = v.self;
+  if (!self?.a) return null;
+  const eye = [self.pos[0], self.pos[1] + eyeHeight(self.d), self.pos[2]];
+  const d = forward(input.yaw, input.pitch);
+  const wall = session.world.ray(eye, d, 80);
+  let best = null;
+  for (const p of v.snap.P) {
+    if (!p.a || p.id === me || p.s === "spec") continue;
+    const h = hitBody(eye, d, p.pos, p.d);
+    if (h && h.t < (wall ? wall.t : 80) && (!best || h.t < best.t)) best = { t: h.t, p };
+  }
+  return best?.p || null;
+}
+
+function useHint(v) {
+  const self = v.self;
+  if (!self?.a) return "";
+  const s = v.latest;
+  const eye = [self.pos[0], self.pos[1] + eyeHeight(self.d), self.pos[2]];
+  const f = forward(input.yaw, input.pitch);
+  if (self.ac === 5 && s.round.ph === "live") return session.world.siteAt(self.pos) ? "Hold fire to plant the bomb" : "Take the bomb to a bomb site";
+  if (self.s === "ct" && s.B?.st === "planted" && Math.hypot(s.B.pos[0] - self.pos[0], s.B.pos[2] - self.pos[2]) < 1.6 && !self.us) return `Hold E to defuse${self.df ? "" : " (no kit: 10 seconds)"}`;
+  for (const d of s.D || []) {
+    const to = d.pos.map((x, i) => x - eye[i]);
+    const len = Math.hypot(...to);
+    if (len < 2.2 && (to[0] * f[0] + to[1] * f[1] + to[2] * f[2]) / len > 0.9) {
+      const nm = WEAPONS[d.i]?.name || (d.i === "defuser" ? "defuse kit" : d.i);
+      return `Press E to pick up the ${nm}`;
+    }
+  }
+  if (self.s === "ct") for (const h of s.H || []) {
+    if (!h.a || h.r) continue;
+    if (Math.hypot(h.pos[0] - eye[0], h.pos[1] + 1.2 - eye[1], h.pos[2] - eye[2]) < 2.2) return h.f === me ? "Press E to tell the hostage to wait" : "Press E to lead the hostage out";
+  }
+  return "";
+}
+
+// ---------- events ----------
+
+let saidGo = 0;
+function onEvents(evs) {
+  const snap = session.latest || session.snap;
+  const find = (id) => snap?.P.find((p) => p.id === id);
+  const selfSide = find(me)?.s;
+  const ctx = { me, name: (id) => find(id)?.n, find, side: selfSide };
+  for (const e of evs) {
+    view.event(e, me, snap);
+    hud.event(e, ctx);
+    const pos = (id) => (id === me ? null : find(id)?.pos);
+    switch (e.t) {
+      case "shot": sound.shot(e.w, e.p === me ? null : e.from); break;
+      case "reload": sound.reload(pos(e.p)); break;
+      case "dry": if (e.p === me) sound.dry(); break;
+      case "hit":
+        if (e.v === me) sound.hurt();
+        else if (e.a === me) sound.hit(null, e.group === "head", e.armor, true);
+        break;
+      case "stab": sound.knife(pos(e.p), e.hit); break;
+      case "boom": sound.boom(e.pos, e.kind); break;
+      case "flash": if (e.p === me) sound.ring(e.secs); break;
+      case "bounce": sound.bounce(e.pos); break;
+      case "pickup": if (e.p === me) sound.pickup(); break;
+      case "buy": if (e.p === me) sound.buy(); break;
+      case "kill": if (e.v === me) killer = e.k; break;
+      case "planted": sound.say("The bomb has been planted.", "en-US"); break;
+      case "defused": sound.say("The bomb has been defused.", voice); break;
+      case "rescued": sound.say("Hostage rescued.", voice); break;
+      case "roundEnd": setTimeout(() => sound.say(e.winner === "ct" ? `${names.ct} win.` : `${names.t} win.`, e.winner === "ct" ? voice : "en-US"), e.t === "roundEnd" && (e.how === "defuse" || e.how === "bomb") ? 1400 : 200); break;
+      case "round":
+        if (e.phase === "live" && saidGo !== e.n) { saidGo = e.n; sound.say(selfSide === "ct" ? "Go, go, go!" : "Let's move out!", selfSide === "ct" ? voice : "en-US"); }
+        if (e.phase === "freeze") { killer = null; deathEye = null; spec.idx = 0; }
+        break;
+      case "hostLeft": notice("The host ended the match"); setTimeout(leaveMatch, 2000); break;
+      default: break;
+    }
+  }
+}
+
+// ---------- keys and menus ----------
+
+const menuOpen = () => hud.buyOpen || $("#teammenu").style.display !== "none" || $("#pausemenu").style.display !== "none" || $("#chatbox").style.display !== "none";
+
+function showClickToPlay() {
+  $("#clicktoplay").style.display = running && !input.locked && !menuOpen() ? "" : "none";
+}
+
+$("#clicktoplay").addEventListener("click", () => { sound.start(); input.lock(); });
+$("#game").addEventListener("click", () => { if (running && !input.locked && !menuOpen()) input.lock(); });
+
+let ignoreUnlock = false;
+input.on("lock", (locked) => {
+  if (!running) return;
+  if (locked) {
+    for (const id of ["#pausemenu", "#clicktoplay"]) $(id).style.display = "none";
+    return;
+  }
+  if (ignoreUnlock) { ignoreUnlock = false; return; }
+  if (!menuOpen()) openPause();
+});
+
+function unlockFor(fn) {
+  if (input.locked) { ignoreUnlock = true; document.exitPointerLock(); }
+  fn();
+}
+
+function openPause() {
+  $("#sens").value = input.sens;
+  $("#sens-v").textContent = input.sens.toFixed(2);
+  $("#vol").value = sound.volume;
+  $("#pausemenu").style.display = "";
+  $("#clicktoplay").style.display = "none";
+}
+
+$("#sens").oninput = (e) => { input.setSens(Number(e.target.value)); $("#sens-v").textContent = input.sens.toFixed(2); };
+$("#vol").oninput = (e) => sound.setVolume(Number(e.target.value));
+$("#resume").onclick = () => { $("#pausemenu").style.display = "none"; input.lock(); };
+$("#leave").onclick = () => leaveMatch();
+$("#feedback").onclick = () => window.hearth?.feedback?.("Strike Force: ");
+$("#restart").onclick = () => { session?.restart?.(); $("#pausemenu").style.display = "none"; input.lock(); };
+for (const b of document.querySelectorAll("#teammenu [data-side]")) {
+  b.onclick = () => {
+    const side = b.dataset.side;
+    session.setTeam(session.host ? me : side, side);
+    $("#teammenu").style.display = "none";
+    input.lock();
+  };
+}
+
+function toggleBuy() {
+  const v = session?.view(1);
+  const self = v?.self;
+  if (hud.buyOpen) { hud.closeBuy(); input.lock(); return; }
+  if (!self?.a || !v.latest.round.buy || !session.world.inBuyZone(self.s, self.pos)) {
+    hud.notice(v?.latest.round.buy ? "You can only buy in your spawn area" : "The buy time is over");
+    return;
+  }
+  unlockFor(() => hud.openBuy(self, (id) => input.buyItem(id)));
+}
+
+function openChat(team) {
+  unlockFor(() => {
+    $("#chatbox").style.display = "";
+    $("#chat-scope").textContent = team ? "Team:" : "Say:";
+    const inp = $("#chat-input");
+    inp.value = "";
+    inp.dataset.team = team ? "1" : "";
+    setTimeout(() => inp.focus(), 0);
+  });
+}
+
+$("#chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    const t = e.target.value.trim();
+    if (t) session.chat(t, !!e.target.dataset.team);
+    $("#chatbox").style.display = "none";
+    input.lock();
+  } else if (e.key === "Escape") {
+    $("#chatbox").style.display = "none";
+    input.lock();
+  }
+  e.stopPropagation();
+});
+
+input.on("key", (k) => {
+  if (!running) return;
+  if (k === "Tab") return hud.board(true);
+  if (k === "KeyB") return toggleBuy();
+  if (k === "Escape" && hud.buyOpen) { hud.closeBuy(); input.lock(); return; }
+  if (!input.locked) return;
+  const self = session.view(1)?.self;
+  if (k.startsWith("Digit")) {
+    const n = Number(k.slice(5));
+    if (n >= 1 && n <= 5) input.pickSlot(n);
+  } else if (k === "KeyQ") input.pickSlot("last");
+  else if (k === "KeyM") unlockFor(() => ($("#teammenu").style.display = ""));
+  else if (k === "KeyY") openChat(false);
+  else if (k === "KeyU") openChat(true);
+  else if (k === "Space" && !self?.a) spec.firstPerson = !spec.firstPerson;
+});
+input.on("keyup", (k) => { if (k === "Tab") hud.board(false); });
+input.on("mouse", (b) => {
+  const self = session?.view(1)?.self;
+  if (running && !self?.a && b === 0) spec.idx++;
+  if (running && !self?.a && b === 2) spec.idx--;
+});
+input.on("wheel", (dir) => {
+  const self = session?.view(1)?.self;
+  if (!self?.a) return;
+  const have = [1, 2, 3, 4, 5].filter((k) => { const s = self.sl?.[k]; return s && (!Array.isArray(s) || s.length); });
+  const i = have.indexOf(self.ac);
+  input.pickSlot(have[(i + dir + have.length) % have.length]);
+});
+
+// ---------- start ----------
+
+$("#name").value = localStorage.getItem(NAME) || "";
+$("#practice").onclick = () => { sound.start(); practice(); };
+$("#host").onclick = () => { sound.start(); hostMatch(); };
+renderLobby();
+pollRooms();
+
+window.__strike = { get session() { return session; }, get room() { return room; }, view, input, hud, sound, practice, hostMatch, joinMatch, rooms, setup: () => setup };

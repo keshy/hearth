@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Strike Force</title>
+  <meta name="description" content="A tactical team shooter in the style of Counter-Strike: real special forces units against insurgents, bomb defusal and hostage rescue, with bots and home-network multiplayer.">
+  <meta name="theme-color" content="#101418">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body class="in-lobby">
+  <canvas id="game" tabindex="0"></canvas>
+
+  <!-- The lobby -->
+  <section id="lobby">
+    <header class="lobby-top">
+      <a class="back" href="/">← All apps</a>
+      <div class="logo"><span>STRIKE</span> FORCE</div>
+      <div class="grow"></div>
+      <label class="you">Your name <input id="name" maxlength="20" autocomplete="nickname" placeholder="Callsign"></label>
+    </header>
+    <div class="lobby-body">
+      <div class="panel setup">
+        <h2>Set up a match</h2>
+        <div class="field">
+          <label>Map</label>
+          <div id="maps" class="maps"></div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label>Look</label>
+            <div id="themes" class="chips"></div>
+          </div>
+          <div class="field" id="mode-field">
+            <label>Objective</label>
+            <div id="modes" class="chips"></div>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label>Counter-terrorists</label>
+            <div class="pair">
+              <select id="country"></select>
+              <select id="unit"></select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Terrorists</label>
+            <select id="faction"></select>
+          </div>
+        </div>
+        <div class="row3">
+          <div class="field">
+            <label>Your side</label>
+            <div id="sides" class="chips"></div>
+          </div>
+          <div class="field">
+            <label>Match length</label>
+            <div id="rounds" class="chips"></div>
+          </div>
+          <div class="field">
+            <label>Friendly fire</label>
+            <div id="ff" class="chips"></div>
+          </div>
+        </div>
+        <div class="row3">
+          <div class="field">
+            <label>Bots</label>
+            <div id="bots" class="chips"></div>
+          </div>
+          <div class="field">
+            <label>Team size</label>
+            <div id="teamsize" class="chips"></div>
+          </div>
+          <div class="field">
+            <label>Bot skill</label>
+            <div id="skill" class="chips"></div>
+          </div>
+        </div>
+        <div class="go">
+          <button id="practice" class="btn primary">Play with bots</button>
+          <button id="host" class="btn">Host a home match</button>
+        </div>
+        <p class="note" id="lobby-msg"></p>
+      </div>
+      <div class="side-col">
+        <div class="panel">
+          <h2>Join a match</h2>
+          <div id="rooms" class="rooms"><p class="empty">Looking for matches on the home network…</p></div>
+        </div>
+        <div class="panel keys">
+          <h2>Controls</h2>
+          <dl>
+            <dt>WASD</dt><dd>Move</dd><dt>Mouse</dt><dd>Aim · fire · scope / alt</dd>
+            <dt>Space</dt><dd>Jump</dd><dt>Ctrl / C</dt><dd>Crouch</dd><dt>Shift</dt><dd>Walk quietly</dd>
+            <dt>R</dt><dd>Reload</dd><dt>E</dt><dd>Use: defuse, hostage, pick up</dd><dt>G</dt><dd>Drop weapon</dd>
+            <dt>1–5 · wheel</dt><dd>Switch weapon</dd><dt>Q</dt><dd>Last weapon</dd><dt>B</dt><dd>Buy menu</dd>
+            <dt>Tab</dt><dd>Scores</dd><dt>M</dt><dd>Choose team</dd><dt>Y / U</dt><dd>Chat · team chat</dd><dt>Esc</dt><dd>Menu</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Loading -->
+  <div id="loading"><div class="spinner"></div><p id="loading-text">Loading…</p></div>
+
+  <!-- In-game HUD -->
+  <section id="hud">
+    <canvas id="radar" width="220" height="200"></canvas>
+    <div id="topbar">
+      <div class="team ct"><span id="side-ct-name"></span><b id="score-ct">0</b><span id="alive-ct" class="alive"></span></div>
+      <div class="mid"><div id="clock">0:00</div><div id="round-n"></div></div>
+      <div class="team t"><span id="alive-t" class="alive"></span><b id="score-t">0</b><span id="side-t-name"></span></div>
+    </div>
+    <div id="bombtimer" style="display:none"></div>
+    <div id="killfeed"></div>
+    <div id="notices"></div>
+    <div id="chatlog"></div>
+    <div id="crosshair"><i class="l"></i><i class="r"></i><i class="u"></i><i class="d"></i><b></b></div>
+    <div id="aimname"></div>
+    <div id="damage"></div>
+    <div id="usehint" style="display:none"></div>
+    <div id="progress" style="display:none"><div class="label"></div><div class="track"><div class="fill"></div></div></div>
+    <div id="banner"><div class="big"></div><div class="sub"></div></div>
+    <div id="bottom-left">
+      <div class="stat hp"><span class="icon">✚</span><b id="hp">100</b></div>
+      <div class="stat ar"><span class="icon">⛨</span><b id="ar">0</b><span id="helmet" class="helmet">⛑</span></div>
+      <div id="money">$800</div>
+      <div id="buyhint">Press <kbd>B</kbd> to buy</div>
+    </div>
+    <div id="bottom-right">
+      <div class="gear"><span id="kit" style="display:none">✂ Kit</span><span id="c4icon" style="display:none">💣 C4</span><span id="nades"></span></div>
+      <div id="wname"></div>
+      <div class="ammo"><b id="ammo"></b><span id="reserve"></span></div>
+    </div>
+    <div id="spectating" style="display:none">Spectating <b id="spec-name"></b> · <kbd>Click</kbd> next · <kbd>Space</kbd> view</div>
+    <div id="scope" style="display:none"><div class="ring"></div><i class="h"></i><i class="v"></i></div>
+    <div id="flash"></div>
+
+    <div id="buymenu" style="display:none">
+      <header><h2>Buy</h2><span class="cash"></span><span class="hint">Click to buy · <kbd>B</kbd> or <kbd>Esc</kbd> to close</span></header>
+      <div class="cols"></div>
+    </div>
+
+    <div id="board" style="display:none">
+      <table id="board-ct"><caption><span class="nm" id="board-ct-name">Counter-Terrorists</span><b class="sc"></b></caption>
+        <thead><tr><th>Player</th><th>Money</th><th>K</th><th>A</th><th>D</th><th>MVP</th></tr></thead><tbody></tbody></table>
+      <table id="board-t"><caption><span class="nm" id="board-t-name">Terrorists</span><b class="sc"></b></caption>
+        <thead><tr><th>Player</th><th>Money</th><th>K</th><th>A</th><th>D</th><th>MVP</th></tr></thead><tbody></tbody></table>
+    </div>
+
+    <div id="teammenu" class="modal" style="display:none">
+      <h2>Choose your team</h2>
+      <div class="teams">
+        <button data-side="ct" class="tbtn ct"><b id="tm-ct"></b><span id="tm-ct-unit"></span></button>
+        <button data-side="t" class="tbtn t"><b id="tm-t"></b><span>Insurgents</span></button>
+      </div>
+      <div class="row"><button data-side="auto" class="btn">Auto assign</button><button data-side="spec" class="btn">Spectate</button></div>
+    </div>
+
+    <div id="pausemenu" class="modal" style="display:none">
+      <h2>Paused</h2>
+      <p class="room-code" id="room-code"></p>
+      <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="4" step="0.05"><span id="sens-v"></span></label>
+      <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
+      <div class="row">
+        <button id="resume" class="btn primary">Resume</button>
+        <button id="restart" class="btn" style="display:none">New match</button>
+        <button id="feedback" class="btn">Send feedback</button>
+        <button id="leave" class="btn danger">Leave match</button>
+      </div>
+    </div>
+
+    <div id="chatbox" style="display:none"><span id="chat-scope">Say:</span><input id="chat-input" maxlength="140" autocomplete="off"></div>
+    <div id="clicktoplay" style="display:none">Click to play</div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

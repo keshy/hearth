@@ -50,3 +50,4 @@ jobs:
           node --test apps/chandramouli/test/*.test.mjs
           node --test apps/selavu/test/*.test.mjs
           node --test apps/fly/test/*.test.mjs
+          node --test apps/strike/test/*.test.mjs

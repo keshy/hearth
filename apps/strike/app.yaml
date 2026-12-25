@@ -1,0 +1,10 @@
+title: Strike Force
+description: A tactical team shooter played like Counter-Strike — real special forces units from 15 countries against insurgents, bomb defusal and hostage rescue maps, a full buy menu, bots, and matches with everyone in the house.
+kind: static
+icon: /icon.svg
+tags: [games]
+# Only site/ is published; test/ holds checks for movement, guns, rounds and bots.
+output: site
+# Rooms let others in the house find and join a match; the host's browser
+# runs it and everyone talks over the room's live channel.
+capabilities: [rooms]

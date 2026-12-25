@@ -1,0 +1,3 @@
+Textures (tex/) and skies (sky/): Poly Haven, https://polyhaven.com — CC0.
+Soldier model (models/Soldier.glb): from the three.js examples (rigged and animated with Mixamo).
+three.js (vendor/): MIT, see vendor/three.LICENSE.txt.
