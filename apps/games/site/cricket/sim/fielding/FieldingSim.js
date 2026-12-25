@@ -91,12 +91,19 @@ export class FieldingResult {
   }
 }
 
+/** How much harder a catch is for a keeper up to the stumps with no time to see it. */
+const KeeperSnap = 0.15;
+
 /** Simulates the ball across the outfield and the fielding side's response. */
 export class FieldingSim {
   static sampleDt = 0.02;
   static rollingDecel = 3.0;
   static standingReach = 1.0;
   static diveReach = 2.4;
+  /** Seconds the hands need to get to full standing reach; a keeper up to the stumps has far less. */
+  static handsTime = 1;
+  /** How long a diving keeper will leave an edge for a slip who can take it standing. */
+  static leaveForSlip = 0.3;
 
   /**
    * C# out params become a returned object:
@@ -204,17 +211,24 @@ export class FieldingSim {
         const covered = f.covered(sample.time);
         const sinceReaction = sample.time - reaction;
         if (sinceReaction < 0.05) continue;
-        if (covered + FieldingSim.standingReach >= dist) {
+        // Hardly any time to react: only a ball close to the hands can be reached.
+        const reach = FieldingSim.standingReach * clamp(sinceReaction / FieldingSim.handsTime, 0.3, 1);
+        if (covered + reach >= dist) {
           best = f; bestTime = sample.time; bestPoint = sample.position; bestIsCatch = catchable; bestDive = false;
           break;
         }
         // A full-length dive takes time to launch.
-        const diveReach = FieldingSim.standingReach + (FieldingSim.diveReach - FieldingSim.standingReach) * clamp(sinceReaction / 0.4, 0, 1);
+        const diveReach = reach + (FieldingSim.diveReach - FieldingSim.standingReach) * clamp(sinceReaction / 0.4, 0, 1);
         if (covered + diveReach >= dist) {
           best = f; bestTime = sample.time; bestPoint = sample.position; bestIsCatch = catchable; bestDive = true;
           break;
         }
       }
+    }
+
+    if (best != null && best.isKeeper && bestIsCatch && bestDive) {
+      const slip = slipTaking(result.ballPath, fielders, best, bestTime, firstBounce);
+      if (slip) { best = slip.fielder; bestTime = slip.sample.time; bestPoint = slip.sample.position; bestDive = false; }
     }
 
     if (best == null) {
@@ -243,7 +257,7 @@ export class FieldingSim {
       const reactionWindow = bestTime - best.reaction;
       const difficulty = 0.03 + (bestDive ? 0.3 : 0) + 0.25 * clamp((ballSpeed - 25) / 20, 0, 1) +
         (bestPoint.y > 2.2 || bestPoint.y < 0.35 ? 0.1 : 0) +
-        (best.isKeeper ? 0 : 0.45 * clamp(1 - reactionWindow / 0.5, 0, 1));
+        (best.isKeeper ? KeeperSnap * clamp(1 - reactionWindow / 0.25, 0, 1) : 0.45 * clamp(1 - reactionWindow / 0.5, 0, 1));
       const p = clamp((0.7 + 0.3 * best.catchSkill) * (1 - 0.8 * difficulty), 0.03, 0.98);
       result.catchWasDifficult = difficulty > 0.4;
       if (rng.nextFloat() < p) {
@@ -263,6 +277,22 @@ export class FieldingSim {
     resolveRuns(result, best, running, rng);
     return result;
   }
+}
+
+/** A fielder behind the bat who can take the ball standing, just after the diving keeper would have got to it. */
+function slipTaking(path, fielders, keeper, keeperTime, firstBounce) {
+  for (const sample of path) {
+    if (sample.time < keeperTime) continue;
+    if (sample.time > keeperTime + FieldingSim.leaveForSlip || sample.time >= firstBounce) return null;
+    const h = sample.position.y;
+    if (h <= 0.15 || h >= 2.4) continue;
+    for (const f of fielders) {
+      if (f === keeper || f.position.z < Geometry.strikerStumpsZ) continue;
+      const dx = f.position.x - sample.position.x, dz = f.position.z - sample.position.z;
+      if (f.covered(sample.time) + FieldingSim.standingReach >= Math.sqrt(dx * dx + dz * dz)) return { fielder: f, sample };
+    }
+  }
+  return null;
 }
 
 function resolveRuns(result, fielder, running, rng) {

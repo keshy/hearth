@@ -111,7 +111,7 @@ export class ShotResolver {
     if (!result.madeContact) return result;
 
     const scale = ShotResolver.timingWindowScale(skills.timing, assist) * (form?.windowMult ?? 1);
-    computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, Math.abs(error) / scale, suit);
+    computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, Math.abs(error) / scale, suit, ball.spinner);
     return result;
   }
 }
@@ -132,7 +132,7 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
   // Going aerial means committing early and swinging through the line: far less margin for error,
   // and less still when trying to hit it out of the ground.
   if (!defensive && (shot.lofted || loftIntent)) shotRisk *= LoftRisk + LoftPowerRisk * DetMath.ipow(clamp(power, 0, 1), 2);
-  const pFalse = Math.min(0.92, baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk * falseMult);
+  const pFalse = Math.min(0.92, baseError * (1.4 - tech) * (1 + 1.5 * ball.movement) * shotRisk * falseMult * (ball.spinner ? 1 : PaceFalse));
 
   if (rng.nextFloat() >= pFalse) return ContactQuality.Middle;
 
@@ -142,7 +142,7 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
   const late = timing === TimingGrade.Late || timing === TimingGrade.VeryLate;
 
   const wMiss = 0.2 + 0.3 * ball.movement;
-  const wOutside = ball.line === LineBand.Off || ball.line === LineBand.WideOff ? 0.35 + (late ? 0.25 : 0) : 0.1;
+  const wOutside = ball.line === LineBand.Off || ball.line === LineBand.WideOff ? 0.35 + (late ? 0.25 : 0) + (ball.spinner ? 0 : PaceEdge * ball.movement) : 0.1;
   const wInside = 0.15 + (ball.line === LineBand.Stumps ? 0.1 : 0);
   const wTop = crossBat ? 0.4 : 0.08;
   const wBottom = ball.length === LengthBand.Yorker ? 0.35 : 0.03;
@@ -156,6 +156,10 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
   return ContactQuality.BottomEdge;
 }
 
+/** Pace finds the edge a little more often than spin, and more still when the ball is moving. */
+const PaceFalse = 1.15;
+const PaceEdge = 1.6;
+
 const LoftRisk = 0.5;
 const LoftPowerRisk = 1.8;
 /** A perfectly middled loft at full power clears most grounds, with little to spare. */
@@ -165,7 +169,7 @@ const LoftCarryLoss = 3.5;
 /** Carry lost going aerial to a ball that doesn't suit the shot (a good length on off stump, say). */
 const LoftSuitLoss = 0.5;
 
-function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, timingOff = 0, suit = 1) {
+function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, batterSign, rng, timingOff = 0, suit = 1, spinner = false) {
   const defence = shot.type === ShotType.ForwardDefence || shot.type === ShotType.BackDefence;
   const power = clamp(intent.power, 0, 1);
   const batSpeed = shot.maxBatSpeed * (0.35 + 0.65 * power) * (0.85 + (0.3 * skills.power) / 100);
@@ -198,10 +202,16 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
 
   switch (result.contact) {
     case ContactQuality.OutsideEdge:
-      direction = 150 + 25 * rng.nextFloat();
-      // Soft hands in defence often make the edge die before it reaches the cordon.
-      elevation = defence ? -3 + 8 * rng.nextFloat() : 2 + 10 * rng.nextFloat();
-      speed = incomingSpeed * (0.45 + 0.2 * rng.nextFloat()) * (defence ? 0.6 : 1);
+      // Mostly fine, to the keeper and first slip, thinning out through the cordon to gully.
+      direction = 178 - 42 * DetMath.ipow(rng.nextFloat(), 2);
+      if (spinner) {
+        elevation = defence ? -3 + 8 * rng.nextFloat() : 2 + 10 * rng.nextFloat();
+        speed = incomingSpeed * (0.45 + 0.2 * rng.nextFloat()) * (defence ? 0.6 : 1);
+      } else {
+        // The pace on the ball carries it. Soft hands in defence often make it die before the cordon.
+        elevation = defence ? -3 + 13 * rng.nextFloat() : 3 + 12 * rng.nextFloat();
+        speed = incomingSpeed * (0.65 + 0.25 * rng.nextFloat()) * (defence ? 0.85 : 1);
+      }
       break;
     case ContactQuality.InsideEdge:
       direction = -(140 + 35 * rng.nextFloat());

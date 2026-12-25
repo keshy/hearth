@@ -104,6 +104,10 @@ export class CommentaryBank {
       "Edged and taken! {fielder} behind the stumps.",
       "Nicked off! {bowler} gets his man.",
       "Thin edge, and the keeper does the rest.");
+    P("wicket_caught_slip",
+      "Edged, and taken at slip! {fielder} holds on.",
+      "Nicked to the cordon, and {fielder} swallows it!",
+      "That's why you keep a slip in. {batter} is gone.");
     P("wicket_lbw",
       "Huge appeal... and given! {batter} is out leg before.",
       "Trapped in front! That's plumb.",

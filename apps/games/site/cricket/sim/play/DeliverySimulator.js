@@ -122,6 +122,8 @@ export class DeliveryReport {
     this.nearMissStumps = false;
     this.playedOn = false;
     this.caughtBehind = false;
+    /** Edged to a slip. */
+    this.caughtAtSlip = false;
     this.wasBouncer = false;
     this.headHighNoBall = false;
     this.deadBallTime = 0;
@@ -309,6 +311,9 @@ function resolveContact(report, ctx, dismissalsCount, rng) {
   if (fielding.caught) {
     if (dismissalsCount) {
       report.caughtBehind = fielding.fielderId === ctx.keeper.id;
+      const at = fielders.find((f) => f.player.id === fielding.fielderId)?.position;
+      report.caughtAtSlip = !report.caughtBehind && shot.contact === ContactQuality.OutsideEdge && at != null &&
+        at.z > Geometry.strikerStumpsZ + 2 && Math.abs(at.x) < 10;
       o.dismissal = new Dismissal({ type: DismissalType.Caught, batterOutId: ctx.striker.id, fielderId: fielding.fielderId });
     }
     return;

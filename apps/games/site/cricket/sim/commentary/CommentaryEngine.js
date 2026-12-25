@@ -269,6 +269,7 @@ function wicketSituation(e) {
     case DismissalType.Bowled: return r != null && r.playedOn ? "wicket_played_on" : "wicket_bowled";
     case DismissalType.Caught:
       if (r != null && r.caughtBehind) return "wicket_caught_behind";
+      if (r != null && r.caughtAtSlip) return "wicket_caught_slip";
       return r?.fielding != null && r.fielding.catchWasDifficult ? "wicket_caught_hard" : "wicket_caught";
     case DismissalType.Lbw: return "wicket_lbw";
     case DismissalType.RunOut: return "wicket_runout";

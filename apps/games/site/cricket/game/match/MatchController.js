@@ -839,7 +839,8 @@ export class MatchController {
       const r = this._rigOf(spot.playerId);
       const home = Conv.toUnity(spot.world(this._strikerHand));
       const toBat = V.sub(simPos(0, Geometry.strikerStumpsZ), home);
-      const walk = spot.distance > 20 ? 2.2 * k : 0;
+      const slip = spot.distance < 25 && Math.abs(spot.angleDeg) > 150;
+      const walk = spot.distance > 20 && !slip ? 2.2 * k : 0;
       setRpos(r, V.add(home, V.mul(V.normalized(toBat), walk)));
       if (k > 0.6) r.ready();
     }
@@ -1482,7 +1483,7 @@ export class MatchController {
       const outName = S.p(d.batterOutId)?.shortName ?? "";
       let how;
       switch (d.type) {
-        case DismissalType.Caught: how = this._report.caughtBehind ? "Caught behind" : `Caught by ${S.p(d.fielderId)?.shortName}`; break;
+        case DismissalType.Caught: how = this._report.caughtBehind ? "Caught behind" : this._report.caughtAtSlip ? `Caught at slip by ${S.p(d.fielderId)?.shortName}` : `Caught by ${S.p(d.fielderId)?.shortName}`; break;
         case DismissalType.Bowled: how = this._report.playedOn ? "Played on" : "Bowled"; break;
         case DismissalType.Lbw: how = "LBW"; break;
         case DismissalType.RunOut: how = "Run out"; break;

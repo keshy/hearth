@@ -18,6 +18,7 @@ const ALL_POSITIONS = Object.freeze([
   new NamedPosition("slip1", "First slip", 168, 19),
   new NamedPosition("slip2", "Second slip", 162, 20),
   new NamedPosition("slip3", "Third slip", 156, 21),
+  new NamedPosition("slipspin", "Slip (close, for spin)", 160, 4.5),
   new NamedPosition("gully", "Gully", 132, 18),
   new NamedPosition("sillypoint", "Silly point", 85, 6),
   new NamedPosition("point", "Point", 95, 24),
@@ -159,7 +160,7 @@ export class FieldPresets {
 
   static spinAttacking() {
     return FieldSetting.fromNamed("Attacking (spin)", true,
-      "slip1", "sillypoint", "shortleg", "point", "cover", "midoff", "midon", "midwicket", "deepsquare");
+      "slipspin", "sillypoint", "shortleg", "point", "cover", "midoff", "midon", "midwicket", "deepsquare");
   }
 
   static spinDefensive() {
