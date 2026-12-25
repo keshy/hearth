@@ -18,7 +18,7 @@ const $ = (s) => document.querySelector(s);
 const SETUP = "strike.setup";
 const NAME = "strike.name";
 
-const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, teamSize: 5, skill: "normal" };
+const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, teamSize: 5, skill: "normal", startMoney: 800 };
 let setup = { ...defaults, ...(JSON.parse(localStorage.getItem(SETUP) || "null") || {}) };
 const save = () => localStorage.setItem(SETUP, JSON.stringify(setup));
 
@@ -101,6 +101,7 @@ function renderLobby() {
   chips($("#bots"), [[true, "On"], [false, "Off"]], setup.bots, (v) => { setup.bots = v; save(); renderLobby(); });
   chips($("#teamsize"), [1, 2, 3, 4, 5].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
   chips($("#skill"), [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]], setup.skill, (v) => { setup.skill = v; save(); renderLobby(); });
+  chips($("#money"), [[800, "Classic · $800"], [3000, "$3,000"], [6000, "$6,000"], [10000, "$10,000"], [16000, "Max · $16,000"]], setup.startMoney, (v) => { setup.startMoney = v; save(); renderLobby(); });
 }
 
 function playerName() {

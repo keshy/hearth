@@ -202,6 +202,22 @@ test("defusing takes 10 seconds, or 5 with a kit", () => {
   assert.equal(g.round.winner, "ct");
 });
 
+test("starting money can be set, and comes back at halftime", () => {
+  const g = new Game(mapById("sandstorm"), { seed: 7, maxRounds: 2, rules: { startMoney: 10000 } });
+  const t = g.addPlayer("t1", "Terry", "t");
+  const ct = g.addPlayer("c1", "Casey", "ct");
+  g.start();
+  assert.equal(t.money, 10000);
+  assert.equal(ct.money, 10000);
+  run(g, g.R.freeze + 0.1);
+  ct.money = 0;
+  g.kill(ct, t, "glock");
+  g.step();
+  run(g, g.R.overTime + 0.1);
+  assert.equal(g.round.half, 2);
+  assert.equal(ct.money, 10000);
+});
+
 test("losing streaks pay more, a planted bomb pays the losers extra", () => {
   const { g, t, ct } = duel();
   ct.money = 0;

@@ -56,7 +56,7 @@ export class HostSession {
     this.me = me.id;
     this.live = live;
     this.host = true;
-    this.game = new Game(mapById(cfg.map), { mode: cfg.mode, maxRounds: cfg.maxRounds, friendlyFire: cfg.friendlyFire, seed: (Math.random() * 1e9) | 0 });
+    this.game = new Game(mapById(cfg.map), { mode: cfg.mode, maxRounds: cfg.maxRounds, friendlyFire: cfg.friendlyFire, rules: cfg.startMoney ? { startMoney: cfg.startMoney } : {}, seed: (Math.random() * 1e9) | 0 });
     this.world = this.game.world;
     this.bots = new Bots(this.game, cfg.skill);
     this.botN = 0;
