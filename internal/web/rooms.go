@@ -128,6 +128,7 @@ func (s *Server) dropRoom(app string, rooms map[string]*room, id string) {
 	}
 	delete(rooms, id)
 	os.Remove(filepath.Join(s.roomDir(app), id+".json"))
+	s.closeLive(app, id)
 }
 
 func (s *Server) roomsApp(w http.ResponseWriter, r *http.Request) (registry.App, bool) {
