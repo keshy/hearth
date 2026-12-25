@@ -101,7 +101,7 @@ function renderLobby() {
   chips($("#bots"), [[true, "On"], [false, "Off"]], setup.bots, (v) => { setup.bots = v; save(); renderLobby(); });
   chips($("#teamsize"), [1, 2, 3, 4, 5].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
   chips($("#skill"), [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]], setup.skill, (v) => { setup.skill = v; save(); renderLobby(); });
-  chips($("#money"), [[800, "Classic · $800"], [3000, "$3,000"], [6000, "$6,000"], [10000, "$10,000"], [16000, "Max · $16,000"]], setup.startMoney, (v) => { setup.startMoney = v; save(); renderLobby(); });
+  chips($("#startmoney"), [[800, "Classic · $800"], [3000, "$3,000"], [6000, "$6,000"], [10000, "$10,000"], [16000, "Max · $16,000"]], setup.startMoney, (v) => { setup.startMoney = v; save(); renderLobby(); });
 }
 
 function playerName() {
