@@ -75,7 +75,9 @@ export class DeliveryPlanner {
     // Accuracy: release timing, over-effort and delivery difficulty push the ball off the marker.
     const timing = Math.abs(intent.releaseError);
     const overEffort = Math.max(0, effort - 0.85) / 0.15;
-    const spread = 0.06 + 0.22 * (1 - accuracy) + 0.25 * profile.difficulty * (1 - mastery) + 0.15 * overEffort;
+    const loose = DeliveryPlanner.looseness(profile, variation);
+    const spread = 0.06 + 0.22 * (1 - accuracy) + 0.25 * profile.difficulty * (1 - mastery) + 0.15 * overEffort +
+      LooseSpread * loose * (1.5 - accuracy);
     const lengthError = intent.releaseError * 9 + rng.nextGaussian() * spread * 1.4;
     const lineError = Math.sign(intent.releaseError) * timing * 2.5 + rng.nextGaussian() * spread;
 
@@ -113,6 +115,15 @@ export class DeliveryPlanner {
     });
   }
 
+  /**
+   * How much control a bowler gives up for big movement, 0–1: nothing up to FreeVariation, all of it at 100%.
+   * Balls that go straight on have nothing to gain from the slider, so they never pay.
+   */
+  static looseness(profile, variation) {
+    const moves = profile.swing !== 0 || profile.seam !== 0 || profile.turn !== 0;
+    return moves ? Math.max(0, variation - FreeVariation) / (1 - FreeVariation) : 0;
+  }
+
   static releasePoint(intent, arm, spinner) {
     // Over the wicket for a right-armer releases just to the off side of the stumps (+X);
     // round the wicket comes from the other side. Left-armers mirror.
@@ -146,6 +157,10 @@ const SwingPower = 4;
 const SeamPower = 2.3;
 const TurnPower = 1.65;
 const DriftPower = 6;
+
+/** Movement above this costs accuracy, up to LooseSpread metres of extra scatter for a middling bowler at 100%. */
+const FreeVariation = 0.7;
+const LooseSpread = 0.14;
 
 function buildFlight(p, s, variation, mastery, batterSign, armSign, ball, rng) {
   // An ordinary bowler still moves it plenty; the best move it about half as much again.

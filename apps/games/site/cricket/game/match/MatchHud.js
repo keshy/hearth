@@ -7,6 +7,7 @@ import { nameOf } from "../../sim/core/Enum.js";
 import { Geometry, Bands, LengthBand } from "../../sim/core/Geometry.js";
 import { BowlerType, Handedness, BowlingSide, CreasePosition, DismissalType, MatchFormat, Footwork } from "../../sim/model/Enums.js";
 import { AssistLevel } from "../../sim/batting/ShotResolver.js";
+import { DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
 import { DeliveryProfiles } from "../../sim/bowling/DeliveryProfiles.js";
 import { FieldPresets } from "../../sim/fielding/FieldSetting.js";
 import { SessionState } from "../../sim/play/MatchSession.js";
@@ -89,12 +90,13 @@ function movementLabel(p) {
 }
 
 /** "Swings 24 cm away, then 9 cm in off the pitch" from the controller's preview (metres, + = away). */
-function movementText(m) {
+function movementText(m, loose) {
+  const tail = loose ? "less accurate" : "[ ] for more or less";
   const part = (v) => `${Math.round(Math.abs(v) * 100)} cm ${v > 0 ? "away" : "in"}`;
   const air = Math.abs(m.swing) >= 0.03, pitch = Math.abs(m.offPitch) >= 0.03;
-  if (air && pitch) return `swings ${part(m.swing)}, then ${part(m.offPitch)} off the pitch · [ ] for more or less`;
-  if (air) return `swings ${part(m.swing)} · [ ] for more or less`;
-  if (pitch) return `moves ${part(m.offPitch)} off the pitch · [ ] for more or less`;
+  if (air && pitch) return `swings ${part(m.swing)}, then ${part(m.offPitch)} off the pitch · ${tail}`;
+  if (air) return `swings ${part(m.swing)} · ${tail}`;
+  if (pitch) return `moves ${part(m.offPitch)} off the pitch · ${tail}`;
   return "goes straight on";
 }
 
@@ -743,7 +745,8 @@ export class MatchHud {
       H.move.sync();
       txt(H.sideBtn, b.side === BowlingSide.OverTheWicket ? "Over" : "Round");
       const m = this.movement;
-      const move = m ? movementText(m) : "";
+      const loose = DeliveryPlanner.looseness(DeliveryProfiles.get(b.delivery), b.variation) > 0;
+      const move = m ? movementText(m, loose) : "";
       txt(H.bowlHint, `${S.bowler.shortName} to ${S.striker.shortName} · ${move || "drag the marker or WASD for line and length"}`);
       return;
     }

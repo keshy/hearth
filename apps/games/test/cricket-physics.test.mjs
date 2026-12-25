@@ -9,6 +9,7 @@ import { BowlingSkills, Player } from "../site/cricket/sim/model/Roster.js";
 import { BallPhysics } from "../site/cricket/sim/physics/BallPhysics.js";
 import { PitchConditions } from "../site/cricket/sim/physics/PitchConditions.js";
 import { DeliveryContext, DeliverySimulator } from "../site/cricket/sim/play/DeliverySimulator.js";
+import { SimRandom } from "../site/cricket/sim/core/SimRandom.js";
 import { FormatRules } from "../site/cricket/sim/rules/FormatRules.js";
 
 const inRange = (v, lo, hi, msg) => assert.ok(v >= lo && v <= hi, `${msg ?? "value"} ${v} not in [${lo}, ${hi}]`);
@@ -121,6 +122,25 @@ test("physics: the variation slider moves the ball a lot at 100% and a little at
   inRange(little, 0.03, 0.18, "20% swing");
   inRange(drift, 0.08, 0.3, "drift");
   inRange(legBreak, 0.3, 0.8, "leg break");
+});
+
+test("physics: big movement costs accuracy above 70%, and straight balls never pay", () => {
+  const pitch = new PitchConditions();
+  // Average distance off the marker with perfect timing, over the same run of random numbers.
+  const miss = (delivery, variation) => {
+    const rng = new SimRandom(11);
+    let sum = 0;
+    for (let i = 0; i < 300; i++) {
+      const intent = new BowlingIntent({ delivery, targetX: 0, targetZ: Geometry.strikerStumpsZ - 5, variation });
+      const p = DeliveryPlanner.plan(intent, bowlerOf(BowlerType.FastMedium, 132), Handedness.Right, BallCondition.New, pitch, rng);
+      sum += Math.abs(p.aimedBounce.x - p.intendedBounce.x);
+    }
+    return sum / 300;
+  };
+  const swing = (v) => miss(DeliveryType.Outswinger, v);
+  assert.equal(swing(0.7), swing(0.3), "free up to 70%");
+  inRange(swing(1) / swing(0.7), 1.3, 2.5, "extra scatter at 100%");
+  assert.equal(miss(DeliveryType.Yorker, 1), miss(DeliveryType.Yorker, 0.3), "yorker unaffected");
 });
 
 test("physics: a bouncer arrives above chest height", (t) => {
