@@ -143,7 +143,7 @@ export class View {
       }
       if (!h.a && !a.dead) a.die(null);
       a.setVisible(!h.r);
-      a.update(dt, { pos: h.pos, yaw: h.y, pitch: 0, duck: h.f || h.mv ? 0 : 0.85, vel: h.mv ? [Math.sin(-h.y) * 3, 0, -Math.cos(h.y) * 3] : [0, 0, 0] });
+      a.update(dt, { pos: h.pos, yaw: h.y, pitch: 0, free: !!(h.f || h.mv), duck: h.f || h.mv ? 0 : 0.85, vel: h.mv ? [Math.sin(-h.y) * 3, 0, -Math.cos(h.y) * 3] : [0, 0, 0] });
     }
     for (const [id, a] of this.hostages) if (!hseen.has(id)) { a.dispose(); this.hostages.delete(id); }
 

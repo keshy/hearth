@@ -51,11 +51,16 @@ class Builder {
     return this.box(0.032, h, 0.045, x, y - h / 2, z, mat, -0.28);
   }
   mag(z, mat = "metal", len = 0.18, curve = 0) {
-    const n = curve ? 3 : 1;
+    // Short pieces end to end, each tipped a little more forward.
+    const n = curve ? 5 : 1;
+    const l = (len + 0.03) / n;
+    let y = 0.005, at = z;
     for (let i = 0; i < n; i++) {
-      const l = len / n;
-      const m = this.box(0.028, l, 0.065, 0, -0.045 - l * (i + 0.5), z - (curve * i * l) / 2, mat, curve * (i + 0.5) * 0.35);
-      m.position.z -= curve * i * 0.02;
+      const a = curve * (i + 0.5) * 0.14;
+      const dy = Math.cos(a) * l, dz = Math.sin(a) * l;
+      this.box(0.028, l * 1.18, 0.062, 0, y - dy / 2, at - dz / 2, mat, a);
+      y -= dy;
+      at -= dz;
     }
   }
   scope(y, z, len = 0.3, r = 0.022) {

@@ -55,17 +55,37 @@ function twoBone(upper, lower, end, target, pole) {
   aimBone(lower, lower.children.length ? end.getWorldPosition(V()) : e, V().copy(a).addScaledVector(d, dist));
 }
 
+// How a hand sits on what it's holding, in gun space: where the wrist goes
+// from the point it grips, which way the fingers point and which way the palm
+// faces. In both hands' own space the fingers run along +y and the palm is -x.
+function grasp(wrist, fingers, palm) {
+  const y = new THREE.Vector3(...fingers).normalize();
+  const x = new THREE.Vector3(...palm).negate();
+  x.addScaledVector(y, -x.dot(y)).normalize();
+  const z = new THREE.Vector3().crossVectors(x, y);
+  return { wrist: new THREE.Vector3(...wrist), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+}
+const GRASP = {
+  grip: grasp([0.03, 0.005, 0.085], [-0.12, -0.25, -1], [-1, 0, 0]), // right hand on a pistol grip
+  under: grasp([-0.075, -0.045, 0.06], [0.75, 0.05, -0.65], [0, 1, 0]), // left hand under the barrel
+  cup: grasp([-0.045, -0.02, 0.075], [0.2, -0.2, -1], [1, 0, 0]), // left hand round the right, on a pistol
+  fist: grasp([0.035, 0.055, 0.075], [-0.1, -0.75, -0.65], [-1, 0, 0]), // round a knife handle
+  hold: grasp([0.04, -0.02, 0.09], [-0.1, 0.15, -1], [-1, 0, 0]), // round a grenade
+  side: grasp([0, -0.02, 0.08], [0.1, 0, -1], [1, 0, 0]), // one side of the bomb
+};
+const CURL = { fist: [1.0, 1.35, 0.8], trigger: [0.45, 0.8, 0.5], wrap: [0.75, 0.95, 0.6], loose: [0.3, 0.4, 0.3] };
+
 // Where each kind of gun sits relative to the shoulders, and where the
 // support hand goes on it (gun space, meters).
 const HOLD = {
-  rifle: { at: [0.17, -0.2, -0.22], left: [0, -0.005, -0.3] },
-  sniper: { at: [0.17, -0.2, -0.2], left: [0, -0.005, -0.34] },
-  smg: { at: [0.16, -0.22, -0.26], left: [0, -0.03, -0.17] },
-  shotgun: { at: [0.17, -0.2, -0.22], left: [0, -0.01, -0.3] },
-  pistol: { at: [0.06, -0.14, -0.44], left: [-0.025, -0.05, 0.02] },
-  knife: { at: [0.24, -0.55, -0.22], left: null },
-  grenade: { at: [0.22, -0.4, -0.2], left: null },
-  c4: { at: [0.0, -0.5, -0.32], left: [-0.1, 0, 0] },
+  rifle: { at: [0.15, -0.16, -0.25], left: [0, 0, -0.3] },
+  sniper: { at: [0.15, -0.16, -0.25], left: [0, 0, -0.26] },
+  smg: { at: [0.14, -0.18, -0.3], left: [0, -0.005, -0.19] },
+  shotgun: { at: [0.15, -0.16, -0.25], left: [0, 0, -0.3] },
+  pistol: { at: [0.05, -0.12, -0.5], left: [0, -0.04, 0.01], leftHand: "cup" },
+  knife: { at: [0.22, -0.4, -0.34], grip: [0, 0, 0.04], hand: "fist", left: null },
+  grenade: { at: [0.24, -0.25, -0.3], grip: [0, 0, 0], hand: "hold", left: null },
+  c4: { at: [0.0, -0.42, -0.36], grip: [0.09, 0, 0], hand: "hold", left: [-0.09, 0, 0], leftHand: "side" },
 };
 
 export class Person {
@@ -76,7 +96,6 @@ export class Person {
     this.body = new THREE.Group();
     this.root.add(this.body);
     this.model = SkeletonUtils.clone(g.scene);
-    this.model.rotation.y = Math.PI; // the model faces +z; we face -z
     this.body.add(this.model);
     this.bones = {};
     this.model.traverse((o) => {
@@ -153,11 +172,37 @@ export class Person {
 
   shot() { this.kick = 1; }
 
+  // hand puts one hand on the gun at a point: arm, wrist, then fingers.
+  hand(side, point, how, pole) {
+    const B = this.bones;
+    const G = GRASP[how];
+    twoBone(B[`${side}Arm`], B[`${side}ForeArm`], B[`${side}Hand`], this.gun.localToWorld(new THREE.Vector3(...point).add(G.wrist)), pole);
+    const h = B[`${side}Hand`];
+    const parent = h.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    h.quaternion.copy(parent.multiply(this.gun.getWorldQuaternion(new THREE.Quaternion())).multiply(G.q));
+    h.updateMatrixWorld(true);
+  }
+
+  // curl closes a hand's fingers; the index can have its own bend (a trigger).
+  curl(side, bend, index = bend) {
+    for (const f of ["Index", "Middle", "Ring", "Pinky"])
+      for (let i = 1; i <= 3; i++) {
+        const b = this.bones[`${side}Hand${f}${i}`];
+        if (b) b.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (f === "Index" ? index : bend)[i - 1]);
+      }
+  }
+
   die(dir) {
     if (this.dead) return;
     this.dead = true;
     this.fall = 0;
     this.setWeapon(null);
+    // Let go: arms and legs drop out of the aiming pose.
+    for (const [k, act] of Object.entries(this.acts)) act.setEffectiveWeight(k === "idle" ? 1 : 0);
+    this.mixer.update(0.001);
+    this.curl("Left", CURL.loose);
+    this.curl("Right", CURL.loose);
+    this.model.position.y = 0;
     // Fall away from the shot, with a bit of a twist.
     const f = new THREE.Vector3(-Math.sin(this.yaw || 0), 0, -Math.cos(this.yaw || 0));
     const back = dir ? f.x * dir[0] + f.z * dir[2] < 0.3 : true;
@@ -172,7 +217,7 @@ export class Person {
     this.body.position.set(0, 0, 0);
   }
 
-  // s: { pos, yaw, pitch, duck, vel, onGround, weapon, reloading, alive }
+  // s: { pos, yaw, pitch, duck, vel, onGround, weapon, reloading, alive, free }
   update(dt, s) {
     this.yaw = s.yaw;
     this.root.position.set(s.pos[0], s.pos[1], s.pos[2]);
@@ -212,7 +257,7 @@ export class Person {
       for (const side of ["Left", "Right"]) {
         const foot = B[`${side}Foot`].getWorldPosition(V());
         foot.y += drop * 0.92;
-        twoBone(B[`${side}UpLeg`], B[`${side}Leg`], B[`${side}Foot`], foot, toWorld(side === "Left" ? 0.2 : -0.2, 0.5 - drop, -1.2));
+        twoBone(B[`${side}UpLeg`], B[`${side}Leg`], B[`${side}Foot`], foot, toWorld(side === "Left" ? -0.2 : 0.2, 0.5 - drop, -1.2));
       }
     }
     // Lean the chest and head into where they're looking.
@@ -220,6 +265,9 @@ export class Person {
     if (B.Spine1) this.turnWorld(B.Spine1, pitch * 0.35);
     if (B.Neck) this.turnWorld(B.Neck, pitch * 0.4);
     if (this.look.hostage) {
+      this.curl("Left", CURL.loose);
+      this.curl("Right", CURL.loose);
+      if (s.free) return; // cut loose: arms swing as they run
       // Hands bound in front.
       const at = toWorld(0, 1.05 - drop, -0.25);
       twoBone(B.RightArm, B.RightForeArm, B.RightHand, at, toWorld(0.6, 0.6, 0.3));
@@ -234,12 +282,10 @@ export class Person {
     this.aim.position.set(h.at[0], shoulder + h.at[1] - reloadDip * 0.1, h.at[2] + this.kick * 0.05);
     this.aim.rotation.set(pitch + this.kick * 0.08 - reloadDip * 0.5, 0, 0);
     this.aim.updateMatrixWorld(true);
-    const grip = this.gun.localToWorld(new THREE.Vector3(0, -0.035, 0.03));
-    twoBone(B.RightArm, B.RightForeArm, B.RightHand, grip, toWorld(0.7, shoulder - 0.6, 0.4));
-    if (h.left) {
-      const support = this.gun.localToWorld(new THREE.Vector3(...h.left));
-      twoBone(B.LeftArm, B.LeftForeArm, B.LeftHand, support, toWorld(-0.6, shoulder - 0.7, 0));
-    }
+    this.hand("Right", h.grip || [0, -0.045, 0.05], h.hand || "grip", toWorld(0.7, shoulder - 0.6, 0.4));
+    this.curl("Right", CURL.fist, h.hand ? CURL.fist : CURL.trigger);
+    if (h.left) this.hand("Left", h.left, h.leftHand || "under", toWorld(-0.6, shoulder - 0.7, 0));
+    this.curl("Left", h.left ? CURL.wrap : CURL.loose);
   }
 
   // turnWorld pitches a bone about the person's own sideways axis.
