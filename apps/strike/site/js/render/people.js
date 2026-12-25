@@ -2,12 +2,14 @@
 // idle), cloned for everyone and dressed in their unit's colours with a vest
 // and helmet or a scarf. Arms are posed with two-bone IK so both hands stay
 // on whatever gun they're carrying; legs bend the same way to crouch; the
-// dead fall where they were shot.
+// dead go limp and crumple where they were shot.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { gunModel } from "./guns.js";
+import { bonesOf, twoBone, setWorldQuat, placeHand, curl, GRASP, CURL } from "./bones.js";
+import { Ragdoll } from "./ragdoll.js";
 import { WEAPONS } from "../data/weapons.js";
 import { height, PLAYER } from "../sim/world.js";
 
@@ -21,59 +23,70 @@ export async function loadPeople() {
 }
 
 const V = () => new THREE.Vector3();
-const tmp = { a: V(), b: V(), c: V(), d: V(), e: V(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), q3: new THREE.Quaternion() };
 
-// aimBone turns a bone so its child (at childPos, world space) points at target.
-function aimBone(bone, childPos, target) {
-  const p = bone.getWorldPosition(tmp.a);
-  const cur = tmp.b.subVectors(childPos, p).normalize();
-  const want = tmp.c.subVectors(target, p).normalize();
-  if (cur.lengthSq() < 1e-8 || want.lengthSq() < 1e-8) return;
-  const turn = tmp.q.setFromUnitVectors(cur, want);
-  const world = bone.getWorldQuaternion(tmp.q2).premultiply(turn);
-  const parent = bone.parent.getWorldQuaternion(tmp.q3).invert();
-  bone.quaternion.copy(parent.multiply(world));
-  bone.updateMatrixWorld(true);
+// armsOf makes a pair of arms on their own, cut from the soldier's body, for
+// your own view. Each is a model with bones; look colours the sleeves.
+const cut = {};
+export function armsOf(look) {
+  if (!soldier) return null;
+  const arms = {};
+  for (const side of ["Left", "Right"]) {
+    const model = SkeletonUtils.clone(soldier.scene);
+    const bones = bonesOf(model);
+    const drop = [];
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      if (!o.material.name.includes("Body")) return drop.push(o);
+      o.geometry = cut[side] ||= armOnly(o, side);
+      o.frustumCulled = false;
+      o.material = o.material.clone();
+      o.material.color = new THREE.Color(look.uniform).multiplyScalar(1.9);
+      o.material.side = THREE.DoubleSide;
+      o.material.vertexColors = true;
+    });
+    for (const o of drop) o.removeFromParent();
+    // Start from the natural hang of the arms, not the T-pose.
+    const mixer = new THREE.AnimationMixer(model);
+    mixer.clipAction(soldier.animations.find((a) => a.name === "Idle")).play();
+    mixer.update(0);
+    const root = new THREE.Group();
+    root.add(model);
+    root.updateMatrixWorld(true);
+    const rest = Object.fromEntries(Object.entries(bones).map(([n, b]) => [n, b.quaternion.clone()]));
+    arms[side] = { root, bones, rest, shoulder: bones[`${side}Arm`].getWorldPosition(V()) };
+  }
+  return arms;
 }
 
-// twoBone bends upper→lower→end to reach target, the middle joint leaning
-// toward pole.
-function twoBone(upper, lower, end, target, pole) {
-  const a = upper.getWorldPosition(V());
-  const l = lower.getWorldPosition(V());
-  const e = end.getWorldPosition(V());
-  const lenA = a.distanceTo(l), lenB = l.distanceTo(e);
-  const d = V().subVectors(target, a);
-  const dist = Math.min(Math.max(d.length(), 0.01), lenA + lenB - 0.002);
-  d.normalize();
-  const x = (lenA * lenA - lenB * lenB + dist * dist) / (2 * dist);
-  const h = Math.sqrt(Math.max(0, lenA * lenA - x * x));
-  const side = V().subVectors(pole, a);
-  side.addScaledVector(d, -side.dot(d)).normalize();
-  const joint = V().copy(a).addScaledVector(d, x).addScaledVector(side, h);
-  aimBone(upper, l, joint);
-  aimBone(lower, lower.children.length ? end.getWorldPosition(V()) : e, V().copy(a).addScaledVector(d, dist));
+// armOnly keeps the triangles that hang mostly on one arm's bones.
+function armOnly(mesh, side) {
+  const g = mesh.geometry;
+  const on = mesh.skeleton.bones.map((b) => new RegExp(`${side}(Arm|ForeArm|Hand)`).test(b.name));
+  const { skinIndex: si, skinWeight: sw } = g.attributes;
+  const held = (i) => {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (on[si.getComponent(i, k)]) w += sw.getComponent(i, k);
+    return w > 0.5;
+  };
+  const from = g.index, keep = [];
+  for (let i = 0; i < from.count; i += 3) {
+    const t = [from.getX(i), from.getX(i + 1), from.getX(i + 2)];
+    if (t.every(held)) keep.push(...t);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [n, a] of Object.entries(g.attributes)) out.setAttribute(n, a);
+  out.setIndex(keep);
+  // Dark gloves: a vertex counts as glove by how much the hand moves it.
+  const hand = mesh.skeleton.bones.map((b) => /Hand/.test(b.name));
+  const shade = new Float32Array(si.count * 3);
+  for (let i = 0; i < si.count; i++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (hand[si.getComponent(i, k)]) w += sw.getComponent(i, k);
+    shade.fill(1 - 0.78 * Math.min(1, w * 1.6), i * 3, i * 3 + 3);
+  }
+  out.setAttribute("color", new THREE.BufferAttribute(shade, 3));
+  return out;
 }
-
-// How a hand sits on what it's holding, in gun space: where the wrist goes
-// from the point it grips, which way the fingers point and which way the palm
-// faces. In both hands' own space the fingers run along +y and the palm is -x.
-function grasp(wrist, fingers, palm) {
-  const y = new THREE.Vector3(...fingers).normalize();
-  const x = new THREE.Vector3(...palm).negate();
-  x.addScaledVector(y, -x.dot(y)).normalize();
-  const z = new THREE.Vector3().crossVectors(x, y);
-  return { wrist: new THREE.Vector3(...wrist), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
-}
-const GRASP = {
-  grip: grasp([0.03, 0.005, 0.085], [-0.12, -0.25, -1], [-1, 0, 0]), // right hand on a pistol grip
-  under: grasp([-0.075, -0.045, 0.06], [0.75, 0.05, -0.65], [0, 1, 0]), // left hand under the barrel
-  cup: grasp([-0.045, -0.02, 0.075], [0.2, -0.2, -1], [1, 0, 0]), // left hand round the right, on a pistol
-  fist: grasp([0.035, 0.055, 0.075], [-0.1, -0.75, -0.65], [-1, 0, 0]), // round a knife handle
-  hold: grasp([0.04, -0.02, 0.09], [-0.1, 0.15, -1], [-1, 0, 0]), // round a grenade
-  side: grasp([0, -0.02, 0.08], [0.1, 0, -1], [1, 0, 0]), // one side of the bomb
-};
-const CURL = { fist: [1.0, 1.35, 0.8], trigger: [0.45, 0.8, 0.5], wrap: [0.75, 0.95, 0.6], loose: [0.3, 0.4, 0.3] };
 
 // Where each kind of gun sits relative to the shoulders, and where the
 // support hand goes on it (gun space, meters).
@@ -89,17 +102,15 @@ const HOLD = {
 };
 
 export class Person {
-  constructor(look) {
+  constructor(look, world) {
     const g = soldier;
     this.look = look;
+    this.world = world;
     this.root = new THREE.Group();
-    this.body = new THREE.Group();
-    this.root.add(this.body);
     this.model = SkeletonUtils.clone(g.scene);
-    this.body.add(this.model);
-    this.bones = {};
+    this.root.add(this.model);
+    this.bones = bonesOf(this.model);
     this.model.traverse((o) => {
-      if (o.isBone) this.bones[o.name.replace(/^mixamorig:?/, "")] = o;
       if (o.isMesh) {
         o.castShadow = true;
         o.receiveShadow = true;
@@ -124,7 +135,7 @@ export class Person {
     this.gunId = null;
     this.kick = 0;
     this.dead = false;
-    this.fall = 0;
+    this.vel = [0, 0, 0];
   }
 
   // Vest, helmet or scarf, in the unit's colours, hung on the skeleton.
@@ -172,64 +183,39 @@ export class Person {
 
   shot() { this.kick = 1; }
 
-  // hand puts one hand on the gun at a point: arm, wrist, then fingers.
+  // hand puts one hand on the gun at a point.
   hand(side, point, how, pole) {
-    const B = this.bones;
     const G = GRASP[how];
-    twoBone(B[`${side}Arm`], B[`${side}ForeArm`], B[`${side}Hand`], this.gun.localToWorld(new THREE.Vector3(...point).add(G.wrist)), pole);
-    const h = B[`${side}Hand`];
-    const parent = h.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
-    h.quaternion.copy(parent.multiply(this.gun.getWorldQuaternion(new THREE.Quaternion())).multiply(G.q));
-    h.updateMatrixWorld(true);
+    placeHand(this.bones, side, this.gun, new THREE.Vector3(...point).add(G.wrist), G.q, pole);
   }
 
-  // curl closes a hand's fingers; the index can have its own bend (a trigger).
-  curl(side, bend, index = bend) {
-    for (const f of ["Index", "Middle", "Ring", "Pinky"])
-      for (let i = 1; i <= 3; i++) {
-        const b = this.bones[`${side}Hand${f}${i}`];
-        if (b) b.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (f === "Index" ? index : bend)[i - 1]);
-      }
-  }
-
-  die(dir) {
+  // die lets go of everything: the body falls from exactly how it stood.
+  // dir is the way the shot was going, head if that's where it hit.
+  die(dir, head) {
     if (this.dead) return;
     this.dead = true;
-    this.fall = 0;
     this.setWeapon(null);
-    // Let go: arms and legs drop out of the aiming pose.
-    for (const [k, act] of Object.entries(this.acts)) act.setEffectiveWeight(k === "idle" ? 1 : 0);
-    this.mixer.update(0.001);
-    this.curl("Left", CURL.loose);
-    this.curl("Right", CURL.loose);
-    this.model.position.y = 0;
-    // Fall away from the shot, with a bit of a twist.
-    const f = new THREE.Vector3(-Math.sin(this.yaw || 0), 0, -Math.cos(this.yaw || 0));
-    const back = dir ? f.x * dir[0] + f.z * dir[2] < 0.3 : true;
-    this.fallDir = back ? 1 : -1;
-    this.fallRoll = (Math.random() - 0.5) * 0.6;
+    this.root.updateMatrixWorld(true);
+    this.saved = Object.values(this.bones).map((b) => [b, b.position.clone(), b.quaternion.clone()]);
+    curl(this.bones, "Left", CURL.loose);
+    curl(this.bones, "Right", CURL.loose);
+    const front = new THREE.Vector3(0, 0, -1).applyQuaternion(this.root.quaternion);
+    this.limp = new Ragdoll(this.bones, this.world, { front, vel: this.vel, push: dir, head });
   }
 
   revive() {
+    if (!this.dead) return;
     this.dead = false;
-    this.fall = 0;
-    this.body.rotation.set(0, 0, 0);
-    this.body.position.set(0, 0, 0);
+    this.limp = null;
+    for (const [b, p, q] of this.saved) (b.position.copy(p), b.quaternion.copy(q));
   }
 
   // s: { pos, yaw, pitch, duck, vel, onGround, weapon, reloading, alive, free }
   update(dt, s) {
-    this.yaw = s.yaw;
+    if (this.dead) return this.limp.update(dt);
+    this.vel = s.vel;
     this.root.position.set(s.pos[0], s.pos[1], s.pos[2]);
     this.root.rotation.y = s.yaw;
-    if (this.dead) {
-      this.fall = Math.min(1, this.fall + dt * 2.6);
-      const k = 1 - (1 - this.fall) ** 3;
-      this.body.rotation.x = this.fallDir * k * Math.PI * 0.5;
-      this.body.rotation.z = this.fallRoll * k;
-      this.body.position.y = 0.14 * k;
-      return;
-    }
     if (!this.look.hostage) this.setWeapon(s.weapon);
     const speed = Math.hypot(s.vel[0], s.vel[2]);
     const wIdle = speed < 0.4 ? 1 : 0;
@@ -265,8 +251,8 @@ export class Person {
     if (B.Spine1) this.turnWorld(B.Spine1, pitch * 0.35);
     if (B.Neck) this.turnWorld(B.Neck, pitch * 0.4);
     if (this.look.hostage) {
-      this.curl("Left", CURL.loose);
-      this.curl("Right", CURL.loose);
+      curl(this.bones, "Left", CURL.loose);
+      curl(this.bones, "Right", CURL.loose);
       if (s.free) return; // cut loose: arms swing as they run
       // Hands bound in front.
       const at = toWorld(0, 1.05 - drop, -0.25);
@@ -283,18 +269,15 @@ export class Person {
     this.aim.rotation.set(pitch + this.kick * 0.08 - reloadDip * 0.5, 0, 0);
     this.aim.updateMatrixWorld(true);
     this.hand("Right", h.grip || [0, -0.045, 0.05], h.hand || "grip", toWorld(0.7, shoulder - 0.6, 0.4));
-    this.curl("Right", CURL.fist, h.hand ? CURL.fist : CURL.trigger);
+    curl(this.bones, "Right", CURL.fist, h.hand ? CURL.fist : CURL.trigger);
     if (h.left) this.hand("Left", h.left, h.leftHand || "under", toWorld(-0.6, shoulder - 0.7, 0));
-    this.curl("Left", h.left ? CURL.wrap : CURL.loose);
+    curl(this.bones, "Left", h.left ? CURL.wrap : CURL.loose);
   }
 
   // turnWorld pitches a bone about the person's own sideways axis.
   turnWorld(bone, angle) {
-    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.getWorldQuaternion(tmp.q2));
-    const world = bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
-    const parent = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
-    bone.quaternion.copy(parent.multiply(world));
-    bone.updateMatrixWorld(true);
+    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.quaternion);
+    setWorldQuat(bone, bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle)));
   }
 
   setVisible(v) { this.root.visible = v; }

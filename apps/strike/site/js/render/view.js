@@ -68,7 +68,7 @@ export class View {
     if (a && a.side !== p.s) { a.dispose(); a = null; this.people.delete(p.id); }
     if (!a) {
       const look = p.s === "ct" ? { ...this.looks.ct, helmet: true } : { ...this.looks.t, helmet: false };
-      a = new Person(look);
+      a = new Person(look, this.world);
       a.side = p.s;
       this.scene.add(a.root);
       this.people.set(p.id, a);
@@ -96,12 +96,12 @@ export class View {
       }
     } else if (e.t === "kill") {
       const a = this.people.get(e.v);
-      a?.die(this.lastHitDir?.[e.v]);
+      a?.die(this.lastHitDir?.[e.v], e.hs);
     } else if (e.t === "hit") {
       (this.lastHitDir ||= {})[e.v] = e.dir;
     } else if (e.t === "reload" && e.p === me) {
       const w = WEAPONS[e.w];
-      this.vm.reload(w?.reload || 2.5);
+      this.vm.reload(w?.reload || 2.5, w?.shellReload);
     } else if (e.t === "stab" && e.p === me) this.vm.swing(e.heavy);
     else if (e.t === "throw" && e.p === me) this.vm.throwIt();
     else if (e.t === "boom") fx.boom(e.pos, e.kind, this.camera.position.distanceTo(new THREE.Vector3(...e.pos)));
@@ -137,11 +137,12 @@ export class View {
       hseen.add(h.id);
       let a = this.hostages.get(h.id);
       if (!a) {
-        a = new Person({ uniform: "#c9b18a", gear: "#3b2f27", hostage: true });
+        a = new Person({ uniform: "#c9b18a", gear: "#3b2f27", hostage: true }, this.world);
         this.scene.add(a.root);
         this.hostages.set(h.id, a);
       }
       if (!h.a && !a.dead) a.die(null);
+      else if (h.a) a.revive();
       a.setVisible(!h.r);
       a.update(dt, { pos: h.pos, yaw: h.y, pitch: 0, free: !!(h.f || h.mv), duck: h.f || h.mv ? 0 : 0.85, vel: h.mv ? [Math.sin(-h.y) * 3, 0, -Math.cos(h.y) * 3] : [0, 0, 0] });
     }
