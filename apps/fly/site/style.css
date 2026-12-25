@@ -177,12 +177,21 @@ h1 { font-size: clamp(30px, 5vw, 48px); margin: 18px 0 6px; letter-spacing: -0.0
 .presets button { height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); font-weight: 600; }
 .presets .primary { height: 38px; border-radius: 999px; }
 
+/* ---------- headset mode ---------- */
+#vr-touch, #vr-msg { display: none; }
+body.vr .hud, body.vr #labels, body.vr #weather-fx, body.vr #haze, body.vr #toast { display: none !important; }
+body.vr #vr-touch { display: block; position: fixed; inset: 0; z-index: 40; touch-action: none; }
+body.vr #vr-msg { display: flex; position: fixed; inset: auto 0 34% 0; z-index: 41; pointer-events: none; opacity: 0; transition: opacity 0.3s; }
+body.vr #vr-msg.show { opacity: 1; }
+#vr-msg span { flex: 1; display: flex; justify-content: center; padding: 0 14%; text-align: center; font-weight: 700; font-size: 15px; line-height: 1.35; white-space: pre-line; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+body.vr .cesium-widget-credits, body.vr .cesium-credit-lightbox-overlay { display: none !important; }
+
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
   .top { gap: 6px; left: 8px; right: 8px; }
   .chip { height: 36px; padding: 0 11px; }
   .chip.icon { width: 36px; }
-  #toggle-markers span { display: none; }
+  #toggle-markers span, #headset span { display: none; }
   .where { padding: 3px 10px; }
   .where b { font-size: 14px; }
   .where span { max-width: 32vw; }

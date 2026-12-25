@@ -27,6 +27,7 @@
     </div>
     <div class="grow"></div>
     <button type="button" class="chip icon" id="open-search" title="Search for a place (/)" aria-label="Search for a place">🔍</button>
+    <button type="button" class="chip only-touch" id="headset" title="Fly with the phone in a VR headset">🥽 <span>Headset</span></button>
     <button type="button" class="chip" id="time-chip" title="Change the time of day"></button>
     <span class="chip quiet" id="wx-chip" hidden></span>
     <button type="button" class="chip toggle" id="toggle-markers" aria-pressed="true" title="Map labels and mini-map (M)">📍 <span>Markers</span></button>
@@ -55,6 +56,8 @@
     <span>Flap</span>
   </button>
   <div id="status" class="hud" hidden></div>
+  <div id="vr-touch" aria-label="Tap to flap, hold to leave the headset"></div>
+  <div id="vr-msg" aria-live="polite"><span></span><span></span></div>
 
   <!-- City picker -->
   <section id="picker">

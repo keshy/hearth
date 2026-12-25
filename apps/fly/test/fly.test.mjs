@@ -6,6 +6,7 @@ import { effects, describe, briefs, batchURL } from "../site/js/weather.js";
 import { parsePhoton, photonURL, distanceKm } from "../site/js/search.js";
 import { parsePlaces, overName, placesQuery } from "../site/js/places.js";
 import { CITIES, REGIONS } from "../site/js/cities.js";
+import { headPose, newNod, nodStep, gazeSteer, gazePitch } from "../site/js/headset.js";
 
 const fly = (b, input, seconds, env = {}) => {
   const events = [];
@@ -206,4 +207,52 @@ test("every city is placed and grouped", () => {
     ids.add(c.id);
   }
   assert.ok(CITIES.length >= 50);
+});
+
+const deg = (r) => Math.round((r * 180) / Math.PI) + 0;
+
+test("a phone held level in a headset faces the horizon, and tilts read as pitch and roll", () => {
+  const level = headPose(30, 0, -90, 90);
+  assert.equal(deg(level.pitch), 0);
+  assert.equal(deg(level.roll), 0);
+  const down = headPose(30, 0, -70, 90);
+  assert.equal(deg(down.pitch), -20);
+  assert.equal(deg(down.yaw), deg(level.yaw));
+  const tilted = headPose(30, 15, -90, 90);
+  assert.equal(deg(tilted.roll), 15);
+  assert.equal(deg(tilted.pitch), 0);
+  // Turning on the spot turns the view by the same amount.
+  assert.equal(deg(headPose(60, 0, -90, 90).yaw) - deg(level.yaw), -30);
+  // The other landscape way round reads the same.
+  const flipped = headPose(30, 0, 90, 270);
+  assert.equal(deg(flipped.pitch), 0);
+  assert.equal(deg(flipped.roll), 0);
+});
+
+test("a quick nod flaps once; a slow look down doesn't", () => {
+  const nod = newNod();
+  const flaps = [];
+  // Head level, dips 20 degrees in 0.15 s, comes back up, then rests.
+  const path = (t) => (t < 0.2 ? 0 : t < 0.35 ? -((t - 0.2) / 0.15) * 0.35 : t < 0.5 ? -0.35 + ((t - 0.35) / 0.15) * 0.35 : 0);
+  for (let t = 0; t < 1.2; t += 1 / 60) if (nodStep(nod, path(t), t)) flaps.push(t);
+  assert.equal(flaps.length, 1);
+  // Two nods in a row are two wingbeats.
+  for (let t = 1.2; t < 2.4; t += 1 / 60) if (nodStep(nod, path(t - 1.2), t)) flaps.push(t);
+  assert.equal(flaps.length, 2);
+
+  const slow = newNod();
+  let any = false;
+  for (let t = 0; t < 3; t += 1 / 60) any ||= nodStep(slow, -t * 0.3, t);
+  assert.equal(any, false);
+});
+
+test("the bird turns toward where you look, but glances and gentle looks down don't steer", () => {
+  assert.equal(gazeSteer(0.1, 0), 0);
+  assert.ok(gazeSteer(0.6, 0) > 0);
+  assert.ok(gazeSteer(-0.6, 0) < 0);
+  assert.equal(gazeSteer(2, 0), 1);
+  assert.equal(gazeSteer(-3, 0.5), 1, "wraps the short way round");
+  assert.equal(gazePitch(-0.5), 0);
+  assert.ok(gazePitch(-1.2) < 0);
+  assert.equal(gazePitch(0.4), 0);
 });

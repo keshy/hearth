@@ -1,7 +1,8 @@
 import { CITIES, REGIONS, localTime } from "./js/cities.js";
 import { BIRD, newBird, step, ahead } from "./js/flight.js";
 import { sunElevation, grade, phase, atLocalHour, localHour, clock } from "./js/sky.js";
-import { SKY_GLSL } from "./js/shader.js";
+import { SKY_GLSL, LENS_GLSL } from "./js/shader.js";
+import { headPose, newNod, nodStep, gazeSteer, gazePitch, wrapPi } from "./js/headset.js";
 import { weatherURL, effects, batchURL, briefs } from "./js/weather.js";
 import { photonURL, parsePhoton, distanceKm } from "./js/search.js";
 import { placesURL, parsePlaces, overName } from "./js/places.js";
@@ -49,6 +50,7 @@ const state = {
   last: performance.now(),
   placed: [],
   over: { at: 0, lat: 0, lng: 0 },
+  vr: null, // headset mode: { pose, anchor, nod, ... } while it's on
 };
 window.__fly = state;
 const input = { left: 0, right: 0, up: 0, down: 0, flapHeld: false, flapTap: false, stick: { x: 0, y: 0 } };
@@ -75,12 +77,26 @@ function toast(text, ms = 3200) {
   t.classList.add("show");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => t.classList.remove("show"), ms);
+  if (state.vr) vrSay(text, ms);
+}
+
+function takeOffHint() {
+  return state.vr ? "Nod to take off" : touch ? "Tap Flap to take off" : "Press Space to take off";
 }
 
 function status(text) {
   const s = $("status");
   s.hidden = !text;
   if (text) s.textContent = text;
+  if (state.vr && text) vrSay(text, 2500);
+}
+
+// vrSay shows a message once for each eye.
+function vrSay(text, ms) {
+  for (const n of document.querySelectorAll("#vr-msg span")) n.textContent = text;
+  $("vr-msg").classList.add("show");
+  clearTimeout(vrSay.timer);
+  vrSay.timer = setTimeout(() => $("vr-msg").classList.remove("show"), ms);
 }
 
 // ---------- picker ----------
@@ -266,7 +282,7 @@ async function goTo(place) {
   state.over = { at: Date.now(), lat: b.lat, lng: b.lng };
   $("over").textContent = `at ${place.name}`;
   state.hovering = true;
-  status(touch ? "Tap Flap to take off" : "Press Space to take off");
+  status(takeOffHint());
   state.last = performance.now();
   state.paused = false;
 }
@@ -336,6 +352,11 @@ async function ensureViewer() {
       desat: () => state.grade.desat,
     },
   }));
+  state.lens = scene.postProcessStages.add(new C.PostProcessStage({
+    fragmentShader: LENS_GLSL,
+    uniforms: { k1: 0.22, k2: 0.24, aspect: () => scene.canvas.width / 2 / Math.max(1, scene.canvas.height) },
+  }));
+  state.lens.enabled = false;
   scene.preRender.addEventListener(frame);
   attachLook(viewer.canvas);
 }
@@ -450,11 +471,12 @@ async function fly(city) {
   $("loading").hidden = true;
   state.last = performance.now();
   state.paused = false;
-  status(touch ? "Tap Flap to take off" : "Press Space to take off");
+  status(takeOffHint());
   toast(touch ? "Flap to fly and climb, stop to glide down. Steer with the left pad, drag anywhere to look around." : "Space flaps; stop flapping to glide down. A/D turn, W/S climb or dive, drag to look around.", 6000);
 }
 
 function toPicker() {
+  leaveHeadset();
   state.paused = true;
   if (state.viewer) state.viewer.useDefaultRenderLoop = false;
   document.body.classList.add("picking");
@@ -499,8 +521,9 @@ function frame() {
   state.frame++;
   if (state.frame % 3 === 0) sampleGround();
 
-  const steer = input.right - input.left || input.stick.x;
-  const pitch = input.up - input.down || -input.stick.y;
+  const head = state.vr?.pose;
+  const steer = head ? gazeSteer(state.vr.anchor + head.yaw, b.heading) : input.right - input.left || input.stick.x;
+  const pitch = head ? gazePitch(head.pitch) : input.up - input.down || -input.stick.y;
   if (state.hovering) {
     if (!(input.flapHeld || input.flapTap)) {
       placeCamera(dt);
@@ -527,7 +550,7 @@ function frame() {
     toast("Bonk! 🐦 Flap to climb over it.");
     setTimeout(() => (frame.bonked = false), 2500);
   }
-  if (b.perched) status("Perched · flap to take off");
+  if (b.perched) status(state.vr ? "Perched · nod to take off" : "Perched · flap to take off");
   else if (wasPerched || ev.ceiling) status(ev.ceiling ? "That's as high as birds go · glide down" : "");
   else if (!$("status").hidden && !ev.ceiling) status("");
 
@@ -580,12 +603,15 @@ function plausible(h) {
 function placeCamera(dt) {
   const b = state.bird;
   state.roll += (b.bank * 0.22 - state.roll) * Math.min(1, dt * 3);
-  state.viewer.scene.camera.setView({
-    destination: C.Cartesian3.fromDegrees(b.lng, b.lat, b.height),
-    orientation: { heading: b.heading + state.look.yaw, pitch: clamp(state.look.pitch + b.path * 0.4, -1.5, 1.45), roll: state.roll },
-  });
+  const head = state.vr?.pose;
+  // In the headset the camera is the wearer's head, exactly; anything else
+  // moving the view makes people queasy.
+  const orientation = head
+    ? { heading: state.vr.anchor + head.yaw, pitch: clamp(head.pitch, -1.5, 1.5), roll: head.roll }
+    : { heading: b.heading + state.look.yaw, pitch: clamp(state.look.pitch + b.path * 0.4, -1.5, 1.45), roll: state.roll };
+  state.viewer.scene.camera.setView({ destination: C.Cartesian3.fromDegrees(b.lng, b.lat, b.height), orientation });
   document.body.style.setProperty("--bank", `${(b.bank * 180) / Math.PI}deg`);
-  const heading = ((((b.heading + state.look.yaw) * 180) / Math.PI) % 360 + 360) % 360;
+  const heading = (((orientation.heading * 180) / Math.PI) % 360 + 360) % 360;
   $("compass-tape").style.transform = `translateX(${-(heading + 360) * 4}px)`;
 }
 
@@ -621,7 +647,7 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     openFlySearch();
   }
-  else if (e.code === "Escape") toPicker();
+  else if (e.code === "Escape") state.vr ? leaveHeadset() : toPicker();
 });
 addEventListener("keyup", (e) => {
   if (e.code === "Space") input.flapHeld = false;
@@ -712,6 +738,110 @@ function attachLook(canvas) {
   btn.addEventListener("pointercancel", up);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
+
+// ---------- headset mode ----------
+// The phone goes in a VR viewer: the view splits into one picture per eye,
+// the head looks around and steers, and a nod flaps.
+
+const HOLD_TO_LEAVE = 1200;
+
+async function enterHeadset() {
+  if (state.vr || !state.viewer || !state.bird) return;
+  const DOE = window.DeviceOrientationEvent;
+  if (typeof DOE?.requestPermission === "function") {
+    const ok = await DOE.requestPermission().catch(() => "denied");
+    if (ok !== "granted") return toast("Headset mode needs motion access to follow your head. Allow it and try again.", 6000);
+  }
+  try {
+    await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+    await screen.orientation?.lock?.("landscape");
+  } catch {}
+  const scene = state.viewer.scene;
+  state.vr = { pose: null, anchor: state.bird.heading, nod: newNod(), fov: scene.camera.frustum.fov, sse: state.tileset?.maximumScreenSpaceError, fullscreen: !!document.fullscreenElement };
+  try {
+    state.vr.wake = await navigator.wakeLock?.request("screen");
+  } catch {}
+  scene.useWebVR = true;
+  // Cesium's own head tracking would fight ours.
+  scene._deviceOrientationCameraController?.destroy();
+  scene._deviceOrientationCameraController = undefined;
+  // Negative puts the left eye's picture on the left; a far focal length keeps
+  // the eyes parallel, as headset lenses expect.
+  scene.eyeSeparation = -0.5;
+  scene.focalLength = 1e6;
+  scene.camera.frustum.fov = rad(90);
+  if (state.tileset) state.tileset.maximumScreenSpaceError = 24;
+  state.lens.enabled = true;
+  closeFlySearch();
+  document.body.classList.add("vr");
+  Object.assign(input, { left: 0, right: 0, up: 0, down: 0, flapHeld: false, stick: { x: 0, y: 0 } });
+  addEventListener("deviceorientation", onHead);
+  vrSay("Look where you want to go\nNod to flap\nHold a finger on the screen to leave", 7000);
+  setTimeout(() => {
+    if (state.vr && !state.vr.pose) vrSay("This phone isn't sharing its motion sensors\nTap the screen to flap, hold to leave", 7000);
+  }, 2500);
+}
+
+function leaveHeadset() {
+  const vr = state.vr;
+  if (!vr) return;
+  state.vr = null;
+  removeEventListener("deviceorientation", onHead);
+  const scene = state.viewer.scene;
+  scene.useWebVR = false;
+  scene.camera.frustum.fov = vr.fov;
+  if (state.tileset && vr.sse) state.tileset.maximumScreenSpaceError = vr.sse;
+  state.lens.enabled = false;
+  document.body.classList.remove("vr");
+  $("vr-msg").classList.remove("show");
+  if (state.bird) state.look = { yaw: wrapPi(vr.anchor + (vr.pose?.yaw ?? 0) - state.bird.heading), pitch: rad(-16) };
+  vr.wake?.release().catch(() => {});
+  try {
+    screen.orientation?.unlock?.();
+  } catch {}
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (state.hovering) status(takeOffHint());
+}
+
+function onHead(e) {
+  const vr = state.vr;
+  if (!vr || e.alpha == null || !state.bird) return;
+  const angle = screen.orientation?.angle ?? window.orientation ?? 90;
+  const pose = headPose(e.alpha, e.beta, e.gamma, angle);
+  // The first reading lines the head up with the way the bird is facing.
+  if (!vr.pose) vr.anchor = state.bird.heading - pose.yaw;
+  vr.pose = pose;
+  if (nodStep(vr.nod, pose.pitch, e.timeStamp / 1000)) input.flapTap = true;
+}
+
+$("headset").addEventListener("click", enterHeadset);
+
+(function headsetTouch() {
+  const pad = $("vr-touch");
+  let hold = null;
+  pad.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    hold = setTimeout(() => {
+      hold = null;
+      leaveHeadset();
+    }, HOLD_TO_LEAVE);
+  });
+  const up = () => {
+    if (!hold) return;
+    clearTimeout(hold);
+    hold = null;
+    input.flapTap = true;
+  };
+  pad.addEventListener("pointerup", up);
+  pad.addEventListener("pointercancel", () => hold && (clearTimeout(hold), (hold = null)));
+  pad.addEventListener("contextmenu", (e) => e.preventDefault());
+})();
+
+// Leaving fullscreen (the back gesture) leaves the headset too.
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && state.vr?.fullscreen) leaveHeadset();
+  if (document.fullscreenElement && state.vr) state.vr.fullscreen = true;
+});
 
 // ---------- time of day ----------
 
