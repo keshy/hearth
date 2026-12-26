@@ -3,9 +3,10 @@
 // the kill feed top right, a radar top left, a crosshair that opens up as
 // you move and spray, plus the buy menu, scoreboard and round banners.
 
-import { WEAPONS, GEAR, BUY_MENU, usableBy } from "../data/weapons.js";
+import { WEAPONS, GEAR, AMMO, ammoPrice, maxReserve, BUY_MENU, usableBy } from "../data/weapons.js";
 import { CELL } from "../data/maps.js";
 import { Game } from "../sim/game.js";
+import { STYLES, styleOf } from "../sim/characters.js";
 import { activeId } from "../net/session.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -91,13 +92,14 @@ export class Hud {
         break;
       }
       case "round":
-        if (e.phase === "freeze") this.banner(`Round ${e.n}`, null, "Buy your gear — press B", 2.2);
+        if (e.phase === "freeze") this.banner(`Round ${e.n}`, null, document.body.classList.contains("touch") ? "Buy your gear — tap Buy" : "Buy your gear — press B", 2.2);
         break;
       case "planted": this.notice(`The bomb has been planted at ${e.site}`, "warn"); break;
       case "defused": this.notice("The bomb has been defused", "good"); break;
       case "rescued": this.notice(`${name(e.by) || "A hostage"} rescued a hostage`, "good"); break;
       case "hostageDied": this.notice(e.by ? `${name(e.by)} killed a hostage` : "A hostage was killed", "warn"); break;
       case "hostage": if (e.p === me) this.notice(e.follow ? "The hostage is following you" : "The hostage will wait here"); break;
+      case "ammo": if (e.p === me) this.notice(`+${e.n} ammo`, "good"); break;
       case "msg": if (!e.to || e.to === me) e.big ? this.banner(e.text, null, "", 3) : this.notice(e.text); break;
       case "chat": this.chat(e, ctx); break;
       case "gameover": this.banner(e.score.t > e.score.ct ? `${this.names.t} win the match` : e.score.ct > e.score.t ? `${this.names.ct} win the match` : "The match is a draw", e.score.t > e.score.ct ? "t" : "ct", `${e.score.t} – ${e.score.ct}`, 8); break;
@@ -193,10 +195,13 @@ export class Hud {
       }
       const nades = (me.sl?.[4] || []).map((g) => ({ he: "HE", flash: "FL", smoke: "SM" })[g]).join(" ");
       $("#nades", R).textContent = nades;
-      const canBuy = me.a && s.round.buy && this.world.inBuyZone(me.s, me.pos);
-      $("#buyhint", R).style.display = canBuy && !this.buyOpen ? "" : "none";
-      if (!canBuy && this.buyOpen) this.closeBuy();
-      if (this.buyOpen) this.refreshBuy(me);
+      // The shop shuts after a while, but keeps selling ammo.
+      const canShop = this.canShop(v);
+      const thumbs = document.body.classList.contains("touch");
+      $("#buyhint", R).style.display = canShop && !this.buyOpen && !thumbs ? "" : "none";
+      $("#buyhint", R).innerHTML = s.round.buy ? "Press <kbd>B</kbd> to buy" : "Press <kbd>B</kbd> for more ammo";
+      if (!canShop && this.buyOpen) this.closeBuy();
+      if (this.buyOpen) this.refreshBuy(me, s.round.buy);
       // Planting or defusing.
       const bar = $("#progress", R);
       if (me.us) {
@@ -321,6 +326,12 @@ export class Hud {
 
   // ---------- buy menu ----------
 
+  canShop(v) {
+    const me = v?.self;
+    const ph = v?.latest.round.ph;
+    return !!me?.a && (ph === "freeze" || ph === "live") && this.world.inBuyZone(me.s, me.pos);
+  }
+
   openBuy(me, onBuy) {
     this.buyOpen = true;
     this.onBuy = onBuy;
@@ -333,10 +344,10 @@ export class Hud {
       col.append(h("h3", "", `${ci + 1}  ${cat.name}`));
       cat.items.forEach((id, ii) => {
         if (!usableBy(id, me.s)) return;
-        const it = WEAPONS[id] || GEAR[id];
+        const it = WEAPONS[id] || GEAR[id] || AMMO[id];
         const b = h("button", "item");
         b.dataset.id = id;
-        b.append(h("span", "n", it.name), h("span", "p", `$${it.price}`));
+        b.append(h("span", "n", it.name), h("span", "p", AMMO[id] ? "" : `$${it.price}`));
         b.onclick = () => this.onBuy(id);
         col.append(b);
       });
@@ -345,12 +356,21 @@ export class Hud {
     this.refreshBuy(me);
   }
 
-  refreshBuy(me) {
+  refreshBuy(me, open = true) {
     for (const b of this.root.querySelectorAll("#buymenu .item")) {
       const id = b.dataset.id;
+      if (AMMO[id]) {
+        const s = me.sl?.[AMMO[id].slot];
+        const w = WEAPONS[s?.id];
+        const full = !!w && s.reserve >= maxReserve(w);
+        b.querySelector(".n").textContent = w ? `${w.name} ammo +${w.mag}` : AMMO[id].name;
+        b.querySelector(".p").textContent = !w ? "" : full ? "Full" : `$${ammoPrice(w)}`;
+        b.disabled = !w || full || me.$ < ammoPrice(w);
+        continue;
+      }
       const price = (WEAPONS[id] || GEAR[id]).price;
       const owned = (id === "kevlar" && me.ar >= 100) || (id === "helmet" && me.hm && me.ar >= 100) || (id === "defuser" && me.df) || me.sl?.[1]?.id === id || me.sl?.[2]?.id === id;
-      b.disabled = me.$ < price || owned;
+      b.disabled = !open || me.$ < price || owned;
       b.classList.toggle("owned", owned);
     }
     $("#buymenu .cash", this.root).textContent = `$${me.$}`;
@@ -376,7 +396,9 @@ export class Hud {
       body.innerHTML = "";
       for (const p of rows) {
         const tr = h("tr", `${p.a ? "" : "deadrow"} ${p.id === ctx.me ? "me" : ""}`);
-        tr.append(h("td", "", `${p.b ? "BOT " : ""}${p.n}`), h("td", "", side === ctx.side ? `$${p.$}` : ""), h("td", "", p.k), h("td", "", p.as), h("td", "", p.de), h("td", "", p.mv ? `★${p.mv}` : ""));
+        const who = h("td", "", p.n);
+        if (p.b) who.append(h("span", "style", STYLES[styleOf(p.n)].name));
+        tr.append(who, h("td", "", side === ctx.side ? `$${p.$}` : ""), h("td", "", p.k), h("td", "", p.as), h("td", "", p.de), h("td", "", p.mv ? `★${p.mv}` : ""));
         body.append(tr);
       }
       $(`#board-${side} .sc`, this.root).textContent = s.score[side];

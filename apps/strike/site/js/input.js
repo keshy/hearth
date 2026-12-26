@@ -4,6 +4,8 @@
 // what's held into one command.
 
 const SENS_KEY = "strike.sens";
+const TOUCH_SENS_KEY = "strike.touchSens";
+const ASSIST_KEY = "strike.assist";
 
 export class Input {
   constructor(el) {
@@ -22,6 +24,17 @@ export class Input {
     this.handlers = {};
     this.lookDelta = [0, 0];
     this.zoomFactor = 1;
+    // Thumbs instead (touch.js): on once a finger touches the screen.
+    this.touch = false;
+    this.playing = false; // stands in for the mouse being captured
+    this.touchSens = Number(localStorage.getItem(TOUCH_SENS_KEY)) || 1.0;
+    this.aimAssist = localStorage.getItem(ASSIST_KEY) !== "off";
+    this.stick = [0, 0]; // right, forward
+    this.touchHeld = new Set();
+    this.touchDuck = false;
+    this.touchBusy = false;
+    this.taps = new Set();
+    this.drag = 1;
     window.addEventListener("keydown", (e) => this.key(e, true));
     window.addEventListener("keyup", (e) => this.key(e, false));
     window.addEventListener("blur", () => { this.keys.clear(); this.mouse.left = this.mouse.right = false; });
@@ -55,17 +68,58 @@ export class Input {
     });
   }
 
-  get locked() { return document.pointerLockElement === this.el; }
+  get locked() { return this.touch ? this.playing : document.pointerLockElement === this.el; }
+
+  setTouch(on) {
+    if (this.touch === on) return;
+    const was = this.locked;
+    if (on && document.pointerLockElement) document.exitPointerLock();
+    this.touch = on;
+    this.playing = on && was;
+    document.body.classList.toggle("touch", on);
+    this.emit("touch", on);
+  }
+
+  // tap holds a button down for one command, however short the touch.
+  tap(what) { this.taps.add(what); }
+
+  // turn looks around by a finger's drag in pixels.
+  turn(dx, dy) {
+    if (!this.locked) return;
+    const k = 0.0052 * this.touchSens * this.zoomFactor * this.drag;
+    this.yaw -= dx * k;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * k * 0.85));
+    this.lookDelta[0] += dx;
+    this.lookDelta[1] += dy;
+  }
+
+  setAssist(on) {
+    this.aimAssist = on;
+    localStorage.setItem(ASSIST_KEY, on ? "on" : "off");
+  }
+
+  unlock() {
+    if (!this.touch) return document.exitPointerLock();
+    if (!this.playing) return;
+    this.playing = false;
+    this.emit("lock", false);
+  }
 
   lock() {
     if (this.locked) return;
+    if (this.touch) {
+      this.playing = true;
+      this.emit("lock", true);
+      return;
+    }
     const p = this.el.requestPointerLock?.({ unadjustedMovement: true });
     p?.catch?.(() => this.el.requestPointerLock?.());
   }
 
   setSens(v) {
-    this.sens = v;
-    localStorage.setItem(SENS_KEY, String(v));
+    if (this.touch) this.touchSens = v;
+    else this.sens = v;
+    localStorage.setItem(this.touch ? TOUCH_SENS_KEY : SENS_KEY, String(v));
   }
 
   on(name, fn) { (this.handlers[name] ||= []).push(fn); }
@@ -100,24 +154,27 @@ export class Input {
   cmd() {
     const on = this.enabled && this.locked;
     const k = (...c) => on && this.held(...c);
-    return {
+    const t = (what) => on && (this.touchHeld.has(what) || this.taps.has(what));
+    const c = {
       seq: ++this.seq,
-      fwd: (k("KeyW") ? 1 : 0) - (k("KeyS") ? 1 : 0),
-      side: (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0),
+      fwd: (k("KeyW") ? 1 : 0) - (k("KeyS") ? 1 : 0) + (on ? this.stick[1] : 0),
+      side: (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0) + (on ? this.stick[0] : 0),
       yaw: this.yaw,
       pitch: this.pitch,
-      jump: k("Space"),
-      duck: k("ControlLeft", "ControlRight", "KeyC"),
+      jump: k("Space") || t("jump"),
+      duck: k("ControlLeft", "ControlRight", "KeyC") || (on && this.touchDuck),
       walk: k("ShiftLeft", "ShiftRight"),
-      fire: on && this.mouse.left,
-      alt: on && this.mouse.right,
-      reload: k("KeyR"),
-      use: k("KeyE"),
-      drop: k("KeyG"),
+      fire: (on && this.mouse.left) || t("fire"),
+      alt: (on && this.mouse.right) || t("aim"),
+      reload: k("KeyR") || t("reload"),
+      use: k("KeyE") || t("use"),
+      drop: k("KeyG") || t("drop"),
       slot: this.slot,
       buy: this.buy,
       view: 0,
     };
+    this.taps.clear();
+    return c;
   }
 
   takeLook() {

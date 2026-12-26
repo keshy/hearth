@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MAPS, mapById } from "../site/js/data/maps.js";
-import { WEAPONS } from "../site/js/data/weapons.js";
+import { WEAPONS, maxReserve } from "../site/js/data/weapons.js";
 import { COUNTRIES, unitById } from "../site/js/data/units.js";
 import { World, move, PLAYER, U } from "../site/js/sim/world.js";
-import { Bots } from "../site/js/sim/bots.js";
+import { Bots, SKILL } from "../site/js/sim/bots.js";
+import { BOT_NAMES, STYLES, styleOf, playing } from "../site/js/sim/characters.js";
 import { Game, TICK, EMPTY_CMD, hitBody, forward } from "../site/js/sim/game.js";
 
 const cmd = (o = {}) => ({ ...EMPTY_CMD, ...o });
@@ -151,6 +152,70 @@ test("guns empty, reload from reserve and run dry", () => {
   run(g, 3, () => t.queue.push(cmd({ seq: g.tick + 1, reload: pressed++ < 2, pitch: 1.2, yaw: t.yaw })));
   assert.equal(t.slots[2].ammo, 7, "reloaded");
   assert.ok(t.slots[2].reserve < 35);
+});
+
+test("reloading is quick, and pressing it while the gun's coming up counts", () => {
+  const { g, t } = duel();
+  t.slots[1] = { ...g.fill({ id: "ak47" }), ammo: 3 };
+  t.active = 2;
+  t.queue.push(cmd({ seq: g.tick + 1, slot: "1:1", yaw: t.yaw }));
+  g.step();
+  t.queue.push(cmd({ seq: g.tick + 1, slot: "1:1", reload: true, yaw: t.yaw })); // still drawing it
+  g.step();
+  assert.equal(t.reloadEnd, 0);
+  run(g, 0.85, () => t.queue.push(cmd({ seq: g.tick + 1, slot: "1:1", yaw: t.yaw })));
+  assert.ok(t.reloadEnd > 0, "reloading");
+  run(g, 1.4, () => t.queue.push(cmd({ seq: g.tick + 1, slot: "1:1", yaw: t.yaw })));
+  assert.equal(t.slots[1].ammo, 30);
+  assert.ok(Object.values(WEAPONS).every((w) => !w.reload || w.reload < 2), "every gun in under two seconds");
+});
+
+test("ammo: for sale all round, taken from guns like yours, and topped up for the next round", () => {
+  const { g, t, ct } = duel();
+  t.slots[1] = g.fill({ id: "ak47" });
+  t.money = 1000;
+  g.time += 60; // long after the shop has shut
+  assert.equal(g.buy(t, "kevlar"), false);
+  assert.equal(g.buy(t, "ammo1"), true);
+  assert.equal(t.slots[1].reserve, 120);
+  assert.equal(t.money, 920);
+  while (g.buy(t, "ammo1"));
+  assert.equal(t.slots[1].reserve, maxReserve(WEAPONS.ak47), "no more than twice what it came with");
+  const at = t.pos;
+  t.pos = [...ct.pos];
+  assert.equal(g.buy(t, "ammo2"), false, "only back where you started");
+  t.pos = at;
+  // A dead man's rifle: its spare ammo's yours, the magazine stays in it.
+  t.slots[1].reserve = 10;
+  const drop = { id: 999, item: { id: "m4a4", ammo: 12, reserve: 60 }, pos: [...t.pos], vel: [0, 0, 0], rest: true, by: "x", at: 0 };
+  g.drops.push(drop);
+  g.pickups(t);
+  assert.equal(t.slots[1].reserve, 70);
+  assert.deepEqual(drop.item, { id: "m4a4", ammo: 12, reserve: 0 });
+  t.slots[1].ammo = 1;
+  t.slots[1].reserve = 0;
+  g.newRound();
+  assert.equal(t.slots[1].ammo, 30);
+  assert.equal(t.slots[1].reserve, 90);
+});
+
+test("bots have characters: fixed to the name, all different, and they throw what they carry", () => {
+  assert.ok(BOT_NAMES.length >= 32);
+  assert.deepEqual(new Set(BOT_NAMES.map(styleOf)), new Set(Object.keys(STYLES)));
+  const numbers = new Set(BOT_NAMES.map((n) => JSON.stringify(playing(n, SKILL.normal, () => 0.5)[1])));
+  assert.ok(numbers.size > 35, "no two alike");
+  const g = new Game(mapById("sandstorm", "big"), { seed: 5 });
+  BOT_NAMES.slice(0, 20).forEach((n, i) => g.addPlayer(`b${i + 1}`, n, i % 2 ? "ct" : "t", true));
+  const bots = new Bots(g, "normal");
+  g.start();
+  let thrown = 0, said = 0;
+  for (let i = 0; i < 64 * 400; i++) {
+    bots.update();
+    g.step();
+    for (const e of g.takeEvents()) { thrown += e.t === "throw"; said += e.t === "chat"; }
+  }
+  assert.ok(thrown > 2, `${thrown} grenades`);
+  assert.ok(said > 0 && said < 45, `${said} lines`);
 });
 
 test("buying: only in the buy zone, in buy time, with the money, for your side", () => {

@@ -5,6 +5,8 @@
 import { View } from "./js/render/view.js";
 import { Hud } from "./js/ui/hud.js";
 import { Input } from "./js/input.js";
+import { Touch, assist } from "./js/touch.js";
+import { LITE } from "./js/render/lite.js";
 import { Sound } from "./js/audio.js";
 import { HostSession, ClientSession, activeId } from "./js/net/session.js";
 import { rooms, Live } from "./js/net/rooms.js";
@@ -28,6 +30,25 @@ const view = new View($("#game"));
 const hud = new Hud($("#hud"));
 const input = new Input($("#game"));
 const sound = new Sound();
+const touch = new Touch(input, {
+  menu: () => (hud.boardOpen ? hud.board(false) : unlockFor(openPause)),
+  scores: () => hud.board(!hud.boardOpen),
+  buy: () => toggleBuy(),
+  view: () => (spec.firstPerson = !spec.firstPerson),
+});
+if (LITE) input.setTouch(true);
+
+// goBig fills the screen, held sideways, with the screen kept on. Browsers
+// allow it only straight after a tap; iPhones not at all.
+let awake = null;
+async function goBig() {
+  if (!input.touch) return;
+  try {
+    await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+    await screen.orientation?.lock?.("landscape");
+  } catch { /* fine without */ }
+  try { awake = await navigator.wakeLock?.request("screen"); } catch { /* fine without */ }
+}
 
 // ---------- lobby ----------
 
@@ -141,7 +162,7 @@ async function pollRooms() {
       const b = document.createElement("button");
       b.className = "btn primary";
       b.textContent = "Join";
-      b.onclick = () => joinMatch(r);
+      b.onclick = () => { sound.start(); goBig(); joinMatch(r); };
       row.append(t, b);
       box.append(row);
     }
@@ -279,7 +300,10 @@ function leaveMatch() {
   hud.closeBuy();
   hud.board(false);
   for (const id of ["#pausemenu", "#teammenu", "#chatbox", "#clicktoplay"]) $(id).style.display = "none";
-  if (document.pointerLockElement) document.exitPointerLock();
+  input.unlock();
+  awake?.release?.();
+  awake = null;
+  if (document.fullscreenElement) document.exitFullscreen?.();
   document.body.classList.add("in-lobby");
   pollRooms();
 }
@@ -349,8 +373,12 @@ function frame(now) {
   lastFrame = now;
   const v = session.view(acc / TICK);
   if (!v) return;
+  view.pace(now - (frame.last || now));
+  frame.last = now;
   const self = v.self;
   const s = v.latest;
+  // No mouse to capture on a touch screen: play goes on when the menus shut.
+  if (input.touch && !input.locked && !menuOpen()) input.lock();
   // A new round (or the start): face the way you spawned.
   if (self && s.round.n !== spawnRound && self.a) {
     spawnRound = s.round.n;
@@ -363,6 +391,7 @@ function frame(now) {
   wasAlive = !!self?.a;
   document.body.classList.toggle("alive", !!self?.a);
   chooseSpectate(v, now);
+  if (self?.a && input.locked) helpAim(v, self, dt);
   const look = { yaw: input.yaw, pitch: input.pitch };
   const [dx, dy] = input.takeLook();
   view.vm.look2(dx, dy);
@@ -375,9 +404,29 @@ function frame(now) {
   bombBeeps(s, now);
   if (now - spotAt > 120) { spotAt = now; spotted = spot(v); }
   const aim = aimAt(v);
+  const hint = useHint(v);
+  if (input.touch) touch.update({ self, canUse: / Use /.test(hint) || self?.us?.k === "defuse", canShop: hud.canShop(v) });
   hud.update(v, {
     me, side: self?.s, yaw: self?.a ? input.yaw : cam.rotation.y, fov: cam.fov, scoped: out.scoped, spec,
-    hint: useHint(v), aimName: aim?.n, aimEnemy: aim && aim.s !== self?.s, spotted,
+    hint, aimName: aim?.n, aimEnemy: aim && aim.s !== self?.s, spotted,
+  });
+}
+
+// helpAim is the aim assist for thumbs. It can't see through walls or smoke.
+function helpAim(v, self, dt) {
+  if (!input.touch) return;
+  const w = WEAPONS[activeId(self)];
+  if (!w?.mag) { input.drag = 1; return; }
+  const eye = [self.pos[0], self.pos[1] + eyeHeight(self.d), self.pos[2]];
+  const smoke = (to) => (v.latest.S || []).some((s) => {
+    const d = to.map((x, i) => x - eye[i]);
+    const t = Math.max(0, Math.min(1, d.reduce((n, x, i) => n + x * (s.pos[i] - eye[i]), 0) / d.reduce((n, x) => n + x * x, 0)));
+    return Math.hypot(...d.map((x, i) => eye[i] + x * t - s.pos[i])) < WEAPONS.smoke.radius;
+  });
+  input.drag = assist(input, dt, {
+    eye, zoom: input.zoomFactor,
+    foes: v.snap.P.filter((p) => p.a && p.s !== self.s && p.s !== "spec").map((p) => ({ pos: p.pos, chest: eyeHeight(p.d) - 0.35 })),
+    clear: (to) => session.world.clear(eye, to) && !smoke(to),
   });
 }
 
@@ -475,19 +524,20 @@ function useHint(v) {
   const s = v.latest;
   const eye = [self.pos[0], self.pos[1] + eyeHeight(self.d), self.pos[2]];
   const f = forward(input.yaw, input.pitch);
-  if (self.ac === 5 && s.round.ph === "live") return session.world.siteAt(self.pos) ? "Hold fire to plant the bomb" : "Take the bomb to a bomb site";
-  if (self.s === "ct" && s.B?.st === "planted" && Math.hypot(s.B.pos[0] - self.pos[0], s.B.pos[2] - self.pos[2]) < 1.6 && !self.us) return `Hold E to defuse${self.df ? "" : " (no kit: 10 seconds)"}`;
+  const press = input.touch ? "Tap Use" : "Press E";
+  if (self.ac === 5 && s.round.ph === "live") return session.world.siteAt(self.pos) ? (input.touch ? "Hold Fire to plant the bomb" : "Hold fire to plant the bomb") : "Take the bomb to a bomb site";
+  if (self.s === "ct" && s.B?.st === "planted" && Math.hypot(s.B.pos[0] - self.pos[0], s.B.pos[2] - self.pos[2]) < 1.6 && !self.us) return `Hold ${input.touch ? "Use" : "E"} to defuse${self.df ? "" : " (no kit: 10 seconds)"}`;
   for (const d of s.D || []) {
     const to = d.pos.map((x, i) => x - eye[i]);
     const len = Math.hypot(...to);
     if (len < 2.2 && (to[0] * f[0] + to[1] * f[1] + to[2] * f[2]) / len > 0.9) {
       const nm = WEAPONS[d.i]?.name || (d.i === "defuser" ? "defuse kit" : d.i);
-      return `Press E to pick up the ${nm}`;
+      return `${press} to pick up the ${nm}`;
     }
   }
   if (self.s === "ct") for (const h of s.H || []) {
     if (!h.a || h.r) continue;
-    if (Math.hypot(h.pos[0] - eye[0], h.pos[1] + 1.2 - eye[1], h.pos[2] - eye[2]) < 2.2) return h.f === me ? "Press E to tell the hostage to wait" : "Press E to lead the hostage out";
+    if (Math.hypot(h.pos[0] - eye[0], h.pos[1] + 1.2 - eye[1], h.pos[2] - eye[2]) < 2.2) return `${press} to ${h.f === me ? "tell the hostage to wait" : "lead the hostage out"}`;
   }
   return "";
 }
@@ -506,7 +556,7 @@ function onEvents(evs) {
     const pos = (id) => (id === me ? null : find(id)?.pos);
     switch (e.t) {
       case "shot": sound.shot(e.w, e.p === me ? null : e.from); break;
-      case "reload": sound.reload(pos(e.p)); break;
+      case "reload": sound.reload(pos(e.p), WEAPONS[e.w]?.shellReload ? 0.8 : WEAPONS[e.w]?.reload); break;
       case "dry": if (e.p === me) sound.dry(); break;
       case "hit":
         if (e.v === me) sound.hurt();
@@ -516,7 +566,7 @@ function onEvents(evs) {
       case "boom": sound.boom(e.pos, e.kind); break;
       case "flash": if (e.p === me) sound.ring(e.secs); break;
       case "bounce": sound.bounce(e.pos); break;
-      case "pickup": if (e.p === me) sound.pickup(); break;
+      case "pickup": case "ammo": if (e.p === me) sound.pickup(); break;
       case "buy": if (e.p === me) sound.buy(); break;
       case "kill": if (e.v === me) killer = e.k; break;
       case "planted": sound.say("The bomb has been planted.", "en-US"); break;
@@ -556,19 +606,25 @@ input.on("lock", (locked) => {
 });
 
 function unlockFor(fn) {
-  if (input.locked) { ignoreUnlock = true; document.exitPointerLock(); }
+  if (input.locked) { ignoreUnlock = true; input.unlock(); }
   fn();
 }
 
 function openPause() {
-  $("#sens").value = input.sens;
-  $("#sens-v").textContent = input.sens.toFixed(2);
+  const sens = input.touch ? input.touchSens : input.sens;
+  $("#sens").value = sens;
+  $("#sens-v").textContent = sens.toFixed(2);
+  $("#assist").checked = input.aimAssist;
   $("#vol").value = sound.volume;
   $("#pausemenu").style.display = "";
   $("#clicktoplay").style.display = "none";
 }
 
-$("#sens").oninput = (e) => { input.setSens(Number(e.target.value)); $("#sens-v").textContent = input.sens.toFixed(2); };
+$("#sens").oninput = (e) => { input.setSens(Number(e.target.value)); $("#sens-v").textContent = Number(e.target.value).toFixed(2); };
+$("#assist").onchange = (e) => input.setAssist(e.target.checked);
+$("#p-team").onclick = () => { $("#pausemenu").style.display = "none"; $("#teammenu").style.display = ""; };
+$("#p-chat").onclick = () => { $("#pausemenu").style.display = "none"; openChat(false); };
+$("#buyclose").onclick = () => { hud.closeBuy(); input.lock(); };
 $("#vol").oninput = (e) => sound.setVolume(Number(e.target.value));
 $("#resume").onclick = () => { $("#pausemenu").style.display = "none"; input.lock(); };
 $("#leave").onclick = () => leaveMatch();
@@ -587,11 +643,18 @@ function toggleBuy() {
   const v = session?.view(1);
   const self = v?.self;
   if (hud.buyOpen) { hud.closeBuy(); input.lock(); return; }
-  if (!self?.a || !v.latest.round.buy || !session.world.inBuyZone(self.s, self.pos)) {
-    hud.notice(v?.latest.round.buy ? "You can only buy in your spawn area" : "The buy time is over");
+  if (!hud.canShop(v)) {
+    if (self?.a) hud.notice("You can only buy in your spawn area");
     return;
   }
   unlockFor(() => hud.openBuy(self, (id) => input.buyItem(id)));
+}
+
+// Counter-Strike's old ammo keys: , for the main gun and . for the pistol.
+function buyAmmo(self, id) {
+  if (!self?.a) return;
+  if (hud.canShop(session.view(1))) input.buyItem(id);
+  else hud.notice("Go back to your spawn area to buy ammo");
 }
 
 function openChat(team) {
@@ -625,7 +688,8 @@ input.on("key", (k) => {
   if (k === "Escape" && hud.buyOpen) { hud.closeBuy(); input.lock(); return; }
   if (!input.locked) return;
   const self = session.view(1)?.self;
-  if (k.startsWith("Digit")) {
+  if (k === "Comma" || k === "Period") buyAmmo(self, k === "Comma" ? "ammo1" : "ammo2");
+  else if (k.startsWith("Digit")) {
     const n = Number(k.slice(5));
     if (n >= 1 && n <= 5) input.pickSlot(n);
   } else if (k === "KeyQ") input.pickSlot("last");
@@ -651,9 +715,11 @@ input.on("wheel", (dir) => {
 // ---------- start ----------
 
 $("#name").value = localStorage.getItem(NAME) || "";
-$("#practice").onclick = () => { sound.start(); practice(); };
-$("#host").onclick = () => { sound.start(); hostMatch(); };
+$("#practice").onclick = () => { sound.start(); goBig(); practice(); };
+$("#host").onclick = () => { sound.start(); goBig(); hostMatch(); };
 renderLobby();
 pollRooms();
 
-window.__strike = { get session() { return session; }, get room() { return room; }, view, input, hud, sound, practice, hostMatch, joinMatch, rooms, setup: () => setup };
+input.on("touch", () => { if (running) showClickToPlay(); });
+
+window.__strike = { touch, get session() { return session; }, get room() { return room; }, view, input, hud, sound, practice, hostMatch, joinMatch, rooms, setup: () => setup };

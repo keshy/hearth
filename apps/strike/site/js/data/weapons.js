@@ -12,7 +12,10 @@ const U = 0.0254; // one Counter-Strike unit in meters
 
 export const SLOTS = { primary: 1, secondary: 2, knife: 3, grenade: 4, c4: 5 };
 
-const gun = (o) => ({ auto: false, pellets: 1, scope: null, side: "both", reserve: o.mag * 3, kick: { v: 0.6, h: 0.3 }, ...o, speed: o.speed * U });
+// The reload times below are Counter-Strike's; here everyone's twice as quick.
+const QUICK = 0.5;
+
+const gun = (o) => ({ auto: false, pellets: 1, scope: null, side: "both", reserve: o.mag * 3, kick: { v: 0.6, h: 0.3 }, ...o, speed: o.speed * U, reload: o.reload * QUICK });
 
 export const WEAPONS = {
   // Pistols
@@ -58,13 +61,22 @@ export const GEAR = {
   defuser: { name: "Defuse Kit", price: 400, side: "ct" },
 };
 
+// Spare ammo, a magazine at a time, for the gun in that slot. You can carry
+// up to twice what the gun comes with.
+export const AMMO = {
+  ammo1: { name: "Main gun ammo", slot: 1 },
+  ammo2: { name: "Pistol ammo", slot: 2 },
+};
+export const ammoPrice = (w) => ({ pistol: 40, smg: 50, shotgun: 65, rifle: 80, sniper: 125 })[w?.kind] ?? 0;
+export const maxReserve = (w) => (w?.reserve || 0) * 2;
+
 // The buy menu, as Counter-Strike lays it out.
 export const BUY_MENU = [
   { name: "Pistols", items: ["glock", "usp", "p250", "tec9", "fiveseven", "deagle"] },
   { name: "SMGs", items: ["mac10", "mp9", "mp5", "ump", "p90"] },
   { name: "Heavy", items: ["nova", "xm1014"] },
   { name: "Rifles", items: ["galil", "famas", "ak47", "m4a4", "m4a1s", "sg553", "aug", "ssg08", "awp"] },
-  { name: "Gear", items: ["kevlar", "helmet", "defuser"] },
+  { name: "Gear", items: ["kevlar", "helmet", "defuser", "ammo1", "ammo2"] },
   { name: "Grenades", items: ["he", "flash", "smoke"] },
 ];
 
@@ -75,6 +87,6 @@ export const WALK_FRACTION = 0.52;
 export const CROUCH_FRACTION = 0.34;
 
 export const usableBy = (id, side) => {
-  const w = WEAPONS[id] || GEAR[id];
+  const w = WEAPONS[id] || GEAR[id] || AMMO[id];
   return w && (!w.side || w.side === "both" || w.side === side);
 };

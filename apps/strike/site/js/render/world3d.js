@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { CELL, THEMES } from "../data/maps.js";
+import { LITE } from "./lite.js";
 import { growJungle, waterMaterial } from "./nature.js";
 
 const SOLID = new Set(["#", "W", "w", "=", "C"]);
@@ -429,7 +430,7 @@ export class Map3D {
     sun.target.position.copy(c);
     sun.castShadow = true;
     Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: half * 2 + 60 });
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.setScalar(LITE ? 2048 : 4096);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = half > 70 ? 0.045 : 0.03;
     scene.add(sun, sun.target);
@@ -493,7 +494,7 @@ export class Map3D {
     many(new THREE.SphereGeometry(0.18, 12, 8), glow, heads);
     // Real lights are costly, so a handful of them follow you from lamp to lamp.
     this.bulbs = [];
-    for (let n = Math.min(this.lamps.length, night || bright ? 14 : 8); n > 0; n--) {
+    for (let n = Math.min(this.lamps.length, LITE ? 4 : night || bright ? 14 : 8); n > 0; n--) {
       const l = new THREE.PointLight("#ffffff", 0, 11, 1.6);
       this.group.add(l);
       this.lights.push(l);

@@ -3,7 +3,7 @@
 // graphics here, so the rules can be tested on their own.
 
 import { World, move, height, eyeHeight, PLAYER, rayBox } from "./world.js";
-import { WEAPONS, GEAR, HITGROUP, MAX_GRENADES, usableBy } from "../data/weapons.js";
+import { WEAPONS, GEAR, AMMO, ammoPrice, maxReserve, HITGROUP, MAX_GRENADES, usableBy } from "../data/weapons.js";
 
 export const TICK = 1 / 64;
 const HISTORY = 64;
@@ -34,7 +34,7 @@ export const RULES = {
   teamKill: -300,
 };
 
-const GRENADE = { gravity: PLAYER.gravity * 0.4, bounce: 0.45, throw: 17, lob: 9, radius: 0.08 };
+export const GRENADE = { gravity: PLAYER.gravity * 0.4, bounce: 0.45, throw: 17, lob: 9, radius: 0.08 };
 const HOSTAGE_SPEED = 4.2;
 
 export function mulberry(seed) {
@@ -186,7 +186,15 @@ export class Game {
       p.slots = { 1: null, 2: { id: p.side === "t" ? "glock" : "usp" }, 3: { id: "knife" }, 4: [], 5: null };
       this.fill(p.slots[2]);
       if (p.deadThisRound) Object.assign(p, { armor: 0, helmet: false, defuser: false });
+    } else {
+      // Whoever lived starts the round with full guns, and keeps any extra.
+      for (const k of [1, 2]) {
+        const w = WEAPONS[p.slots[k]?.id];
+        if (w) Object.assign(p.slots[k], { ammo: w.mag, reserve: Math.max(p.slots[k].reserve, w.reserve) });
+      }
     }
+    p.reloadEnd = 0;
+    p.reloadAsk = -9;
     p.slots[5] = null;
     p.alive = true;
     p.deadThisRound = false;
@@ -387,6 +395,8 @@ export class Game {
     p.active = slot;
     p.drawEnd = this.time + (slot === 3 ? 0.3 : slot === 1 ? 0.8 : 0.5);
     p.reloadEnd = 0;
+    p.reloadAsk = -9;
+    p.priming = null;
     p.zoom = 0;
     p.using = null;
   }
@@ -404,6 +414,8 @@ export class Game {
     const now = this.time;
     // Recoil settles back when you stop shooting.
     if (now - p.lastShot > (w.rate ?? 0.1) * 1.6) p.recoil = Math.max(0, p.recoil - dt * 12);
+    // Reload pressed a moment too early (the gun still coming up) still counts.
+    if (cmd.reload && !prev.reload) p.reloadAsk = now;
     if (now < p.drawEnd || this.round.phase === "freeze" || p.using) return;
 
     if (w.kind === "grenade") {
@@ -444,7 +456,7 @@ export class Game {
         }
       } else return;
     }
-    if (cmd.reload && !prev.reload && s.ammo < w.mag && s.reserve > 0) return this.startReload(p, w);
+    if (now - (p.reloadAsk ?? -9) < 1 && s.ammo < w.mag && s.reserve > 0) return this.startReload(p, w);
     const wantShot = cmd.fire && (w.auto || !prev.fire);
     if (!wantShot || now < p.nextFire) return;
     if (s.ammo <= 0) {
@@ -464,6 +476,7 @@ export class Game {
 
   startReload(p, w, after = 0) {
     p.reloadEnd = this.time + after + w.reload;
+    p.reloadAsk = -9;
     p.zoom = 0;
     this.emit({ t: "reload", p: p.id, w: p.slots[p.active]?.id });
   }
@@ -802,8 +815,22 @@ export class Game {
       if (d.taken) continue;
       if (d.by === p.id && this.time - d.at < 1.2) continue;
       if (flat(p.pos, d.pos) < 0.9 && Math.abs(p.pos[1] + 0.3 - d.pos[1]) < 1.2 && this.canTake(p, d.item)) this.take(p, d);
+      else if (d.item.reserve > 0 && flat(p.pos, d.pos) < 0.9) this.scavenge(p, d.item);
     }
     this.drops = this.drops.filter((d) => !d.taken);
+  }
+
+  // Walking over a gun of the same kind as yours takes its spare ammo.
+  scavenge(p, item) {
+    const w = WEAPONS[item.id];
+    const mine = p.slots[w?.slot];
+    const own = WEAPONS[mine?.id];
+    if (!own || own.kind !== w.kind) return;
+    const n = Math.min(item.reserve, maxReserve(own) - mine.reserve);
+    if (n <= 0) return;
+    mine.reserve += n;
+    item.reserve -= n;
+    this.emit({ t: "ammo", p: p.id, n });
   }
 
   // Looking at a gun on the ground and pressing use swaps it for yours.
@@ -848,7 +875,23 @@ export class Game {
     return this.round.phase === "live" && this.time - this.round.liveAt < this.R.buyTime;
   }
 
+  // Ammo is for sale all round long, if you go back to where you started.
+  canBuyAmmo(p) {
+    return p.alive && (this.round.phase === "freeze" || this.round.phase === "live") && this.world.inBuyZone(p.side, p.pos);
+  }
+
+  buyAmmo(p, id) {
+    const s = p.slots[AMMO[id].slot];
+    const w = WEAPONS[s?.id];
+    if (!w || !this.canBuyAmmo(p) || p.money < ammoPrice(w) || s.reserve >= maxReserve(w)) return false;
+    p.money -= ammoPrice(w);
+    s.reserve = Math.min(maxReserve(w), s.reserve + w.mag);
+    this.emit({ t: "buy", p: p.id, item: id });
+    return true;
+  }
+
   buy(p, id) {
+    if (AMMO[id]) return this.buyAmmo(p, id);
     if (!this.canBuy(p) || !usableBy(id, p.side)) return false;
     const gear = GEAR[id];
     const w = WEAPONS[id];

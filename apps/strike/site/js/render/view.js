@@ -11,14 +11,17 @@ import { eyeHeight } from "../sim/world.js";
 import { Game } from "../sim/game.js";
 import { WEAPONS } from "../data/weapons.js";
 import { activeId } from "../net/session.js";
+import { LITE } from "./lite.js";
 
 const FOV = 74; // vertical; CS's 90 horizontal at 4:3
 
 export class View {
   constructor(canvas) {
     this.canvas = canvas;
-    const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    r.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    const r = new THREE.WebGLRenderer({ canvas, antialias: !LITE, powerPreference: "high-performance" });
+    this.sharp = this.sharpest = Math.min(devicePixelRatio, LITE ? 1.4 : 1.5);
+    r.setPixelRatio(this.sharp);
+    this.slow = 0;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.shadowMap.enabled = true;
@@ -33,6 +36,34 @@ export class View {
     this.hostages = new Map();
     this.resize();
     window.addEventListener("resize", () => this.resize());
+  }
+
+  // pace drops the resolution when frames come too slowly, and brings it back
+  // when there's time to spare. If a drop didn't speed anything up, drawing
+  // isn't what's slow, so the sharper picture comes back for a while.
+  // ms: how long the last frame took to come.
+  pace(ms) {
+    if (!LITE || !ms || ms > 250) return;
+    this.slow = this.slow ? this.slow + (ms - this.slow) * 0.03 : ms;
+    const now = performance.now();
+    if (now < (this.paceAt ||= now + 4000)) return;
+    this.paceAt = now + 2500;
+    const was = this.dropped;
+    this.dropped = null;
+    if (was && this.slow > was.slow * 0.93) {
+      this.paceAt = now + 30000;
+      return this.setSharp(was.sharp);
+    }
+    if (this.slow > 26 && this.sharp > 0.7) {
+      this.dropped = { sharp: this.sharp, slow: this.slow };
+      this.setSharp(Math.max(0.7, this.sharp * 0.82));
+    } else if (this.slow < 17.5 && this.sharp < this.sharpest) this.setSharp(Math.min(this.sharpest, this.sharp * 1.08));
+  }
+
+  setSharp(v) {
+    this.sharp = v;
+    this.renderer.setPixelRatio(v);
+    this.resize();
   }
 
   resize() {

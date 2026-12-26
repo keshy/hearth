@@ -102,7 +102,9 @@ export class HostSession {
       const want = this.cfg.bots ? Math.max(0, this.cfg.teamSize - humans) : 0;
       const bots = team.filter((p) => p.bot).sort((a, b) => a.alive - b.alive);
       for (let i = bots.length; i < want; i++) {
-        const name = BOT_NAMES.find((n) => !this.names.has(n)) || `Bot ${this.botN}`;
+        // A different cast every match.
+        const free = BOT_NAMES.filter((n) => !this.names.has(n));
+        const name = free[Math.floor(Math.random() * free.length)] || `Bot ${this.botN}`;
         this.names.add(name);
         g.addPlayer(`b${++this.botN}`, name, side, true);
       }

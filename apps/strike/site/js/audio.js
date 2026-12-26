@@ -180,12 +180,14 @@ export class Sound {
 
   land(pos) { if (this.ctx) this.burst(this.out(pos, 0.6), { dur: 0.12, freq: 220, q: 1, gain: 1 }); }
 
-  reload(pos) {
+  // reload: magazine out, magazine in and the bolt, over secs seconds.
+  reload(pos, secs = 1.25) {
     if (!this.ctx) return;
     const d = this.out(pos, pos ? 0.6 : 0.5);
-    this.burst(d, { dur: 0.03, freq: 3000, q: 4, gain: 0.7, start: 0.2 });
-    this.burst(d, { dur: 0.05, freq: 1800, q: 3, gain: 0.8, start: 0.9 });
-    this.burst(d, { dur: 0.04, freq: 2500, q: 5, gain: 0.8, start: 1.6 });
+    const at = Math.max(0.5, secs);
+    this.burst(d, { dur: 0.03, freq: 3000, q: 4, gain: 0.7, start: at * 0.12 });
+    this.burst(d, { dur: 0.05, freq: 1800, q: 3, gain: 0.8, start: at * 0.66 });
+    this.burst(d, { dur: 0.04, freq: 2500, q: 5, gain: 0.8, start: at * 0.84 });
   }
 
   dry() { if (this.ctx) this.burst(this.out(null, 0.5), { dur: 0.02, freq: 4000, q: 6, gain: 0.8 }); }
