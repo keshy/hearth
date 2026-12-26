@@ -58,6 +58,12 @@ export function stageOf(text) {
   return at;
 }
 
+// Where to eat and stay: each a single place that can be found on a map.
+const PICKS_SHAPE = `"eat": [{"title": "", "area": "", "what": "what to order there and why it suits their food preferences"}],
+ "stay": [{"title": "", "area": "", "what": "why it suits them", "night": {"low": 0, "high": 0}, "nights": 0}]`;
+const PICKS_RULES = `- Every "eat" is one real restaurant, café, stall or market, and every "stay" is one real hotel, guesthouse or rental: "title" is its name exactly as Google Maps has it and nothing else, "area" its neighbourhood and town. Never two places in one entry, and never just a dish, a chain or a kind of hotel.
+- "night" is the price in money of one night there for the whole family, all the rooms they need, taxes included. "nights" is how many nights to stay there. If the stays are alternatives in one town, give each the full number of nights.`;
+
 export function planAsk({ place, settings, today }) {
   const system = `You are a well-travelled, honest trip planner for one family. You plan one place on their wishlist so they can decide when to go and what to save.
 
@@ -73,6 +79,7 @@ Rules:
 - Money is for the WHOLE family for the WHOLE trip at the ideal length, in ${settings.currency}, as whole numbers in today's prices. Give an honest low and high for each line. Flights are from their home.
 - "months" scores January to December for this place, for this family: 3 the best time, 2 good, 1 possible, 0 avoid (dangerous weather, closed, or miserable). If their wish names a season or event (cherry blossom, northern lights), only its months score 3 and the rest score 1 or 0, because dates are chosen from these scores.
 - "timed" is only for a wish that names an event or a short natural season they'd be sad to miss (a festival, an eclipse, cherry blossom): its name, and the days to be there for in each year from ${today.slice(0, 4)} to ${Number(today.slice(0, 4)) + 4}. Look up dates that move from year to year; for a natural season give the usual peak. Leave out a year you can't work out. Otherwise "timed" is null.
+${PICKS_RULES}
 - Plain, warm, specific sentences. No brochure language.
 
 Reply with one JSON object and nothing else, keys in this order:
@@ -82,8 +89,7 @@ Reply with one JSON object and nothing else, keys in this order:
  "why": "2 sentences on why it suits this family",
  "poster": "one sentence describing the most iconic scene there, for an illustrator; no people's faces, no text",
  "todo": [{"title": "", "what": "1-2 sentences", "for_us": "why this family, short", "kind": "nature|culture|food|adventure|beach|city|kids|rest", "time": "e.g. half a day", "must": true}],
- "eat": [{"title": "dish, market or restaurant", "what": "why it suits their food preferences"}],
- "stay": [{"title": "area or named place", "what": "why", "night": 0}],
+ ${PICKS_SHAPE},
  "months": [0,0,0,0,0,0,0,0,0,0,0,0],
  "best": "the best time and why, 1-2 sentences", "avoid": "when not to go and why, 1 sentence",
  "timed": {"name": "", "dates": [{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}]},
@@ -95,7 +101,7 @@ Reply with one JSON object and nothing else, keys in this order:
  "entry": "visa or entry notes to check, 1 sentence",
  "watch_out": ["honest cautions"]
 }
-Give 8 to 10 "todo" (best first; "must" is true for the top 3 only), 4 to 6 "eat", 2 to 4 "stay", an "outline" covering the ideal length.`;
+Give 8 to 10 "todo" (best first; "must" is true for the top 3 only), 4 to 6 "eat", 3 to 5 "stay", an "outline" covering the ideal length.`;
   const asks = place.asks || [];
   let prompt = `Plan this wish: """${place.ask}"""`;
   if (place.plan) prompt += `\nIt was planned before as ${place.plan.name}, ${place.plan.country}, ${place.plan.days.ideal} days. Keep it the same place.`;
@@ -111,11 +117,27 @@ function cleanTimed(v) {
   return name && dates.length ? { name, dates } : null;
 }
 
+// Plans from before version 2 have eats and stays that can't be looked up on a
+// map, and no dependable price per night.
+export const PLAN_VERSION = 2;
+
+const titled = (l, max, extra = () => ({})) => list(l, max).map((x) => ({ title: str(x?.title, 120), what: str(x?.what, 500), ...extra(x) })).filter((x) => x.title);
+
+function cleanPicks(v) {
+  const night = (n) => {
+    const a = Math.max(0, Math.round(num(n?.low))), b = Math.max(0, Math.round(num(n?.high)));
+    return a || b ? { low: Math.min(a || b, b || a), high: Math.max(a, b) } : null;
+  };
+  return {
+    eat: titled(v?.eat, 10, (x) => ({ area: str(x?.area, 120) })),
+    stay: titled(v?.stay, 6, (x) => ({ area: str(x?.area, 120), night: night(x?.night), nights: clamp(Math.round(num(x?.nights)), 0, 60) })),
+  };
+}
+
 const KINDS = ["nature", "culture", "food", "adventure", "beach", "city", "kids", "rest"];
 
 export function cleanPlan(v, { currency, tasteAt, now = Date.now(), sources = [] }) {
   const months = list(v?.months, 12).map((n) => clamp(Math.round(num(n)), 0, 3));
-  const titled = (l, max, extra = () => ({})) => list(l, max).map((x) => ({ title: str(x?.title, 120), what: str(x?.what, 500), ...extra(x) })).filter((x) => x.title);
   const budget = list(v?.budget, 12).map((l) => {
     const a = Math.max(0, Math.round(num(l?.low))), b = Math.max(0, Math.round(num(l?.high)));
     return { item: str(l?.item, 60), low: Math.min(a, b), high: Math.max(a, b), note: str(l?.note, 300) };
@@ -125,8 +147,7 @@ export function cleanPlan(v, { currency, tasteAt, now = Date.now(), sources = []
     name: str(v?.name, 60), country: str(v?.country, 60), flag: str(v?.flag, 16), emoji: str(v?.emoji, 16) || "🧭",
     tagline: str(v?.tagline, 140), why: str(v?.why, 600), poster: str(v?.poster, 500),
     todo: titled(v?.todo, 14, (x) => ({ forUs: str(x?.for_us, 300), kind: KINDS.includes(x?.kind) ? x.kind : "culture", time: str(x?.time, 60), must: x?.must === true && ++musts <= 3 })),
-    eat: titled(v?.eat, 10),
-    stay: titled(v?.stay, 6, (x) => ({ night: Math.max(0, Math.round(num(x?.night))) })),
+    ...cleanPicks(v), v: PLAN_VERSION,
     months, best: str(v?.best, 400), avoid: str(v?.avoid, 300),
     timed: cleanTimed(v?.timed),
     events: list(v?.events, 6).map((e) => ({ title: str(e?.title, 120), when: str(e?.when, 120) })).filter((e) => e.title),
@@ -144,6 +165,84 @@ export function cleanPlan(v, { currency, tasteAt, now = Date.now(), sources = []
   plan.days = { ideal, min: clamp(Math.round(num(v.days.min)) || ideal, 1, ideal), max: Math.max(ideal, clamp(Math.round(num(v.days.max)) || ideal, 1, 60)) };
   return plan;
 }
+
+// ---------- eats and stays on Google Maps ----------
+
+// picksAsk brings an older plan's eats and stays up to date, leaving the rest
+// of the plan as it is.
+export function picksAsk({ plan, settings }) {
+  const stay = plan.budget.find((b) => /stay/i.test(b.item));
+  return {
+    system: `You choose where one family eats and stays on a trip that's already planned.
+
+About the family:
+${aboutUs(settings)}
+
+Rules:
+${PICKS_RULES}
+- They've seen these picks, so keep them: go through the eats and stays so far one by one, in order, and give the same place under its proper name. Don't swap one for another you like better.
+- Only where an entry isn't one findable place do you choose: if it names two, keep the better one for them; if it's only a dish, an area or a kind of hotel, pick one real place there that fits what it says. Then add more only if there are too few.
+- The stays together must cover the towns in the outline.
+- Use Google Search for current prices, in ${plan.currency}.${stay ? ` The plan allows ${stay.low} to ${stay.high} ${plan.currency} for all the nights together (${stay.note}).` : ""}
+
+Reply with one JSON object and nothing else:
+{${PICKS_SHAPE}}
+Give 4 to 6 "eat" and 3 to 5 "stay".`,
+    prompt: `${plan.name}, ${plan.country}, ${plan.days.ideal} days.
+Outline: ${plan.outline.map((o) => `day ${o.days}: ${o.title}`).join("; ")}
+Eats so far: ${plan.eat.map((e) => `${e.title} (${e.what})`).join("; ")}
+Stays so far: ${plan.stay.map((s) => `${s.title} (${s.what})`).join("; ")}`,
+    search: true, maxTokens: 8192, temperature: 0.3,
+  };
+}
+
+export function readPicks(v) {
+  const got = cleanPicks(v);
+  if (!got.eat.length || !got.stay.length) throw new Error("the places came back incomplete");
+  return got;
+}
+
+const where = (x, plan) => [...new Set([x.title, x.area || plan.name, plan.country])].filter(Boolean).join(", ");
+
+// The reply is lines, not JSON: Google only links the Maps pages it used to
+// plain text, and often leaves them all out of JSON.
+export function mapsAsk(items, plan) {
+  return {
+    system: "You look places up on Google Maps and report exactly what it says.",
+    prompt: `Look up each of these on Google Maps:
+${items.map((x, i) => `${i + 1}. ${where(x, plan)}`).join("\n")}
+
+Reply with one line for each and nothing else, like this:
+1 | its name on Google Maps | 4.5 stars | 1234 reviews | Friendly staff and a big breakfast; some rooms feel dated
+
+Give the average stars and the total number of reviews. The last part sums up the reviews in at most 20 words, with a complaint only if reviewers have one. Leave out any you can't find, or where what you find is a different place or in another town. Never guess a number.`,
+    maps: true, maxTokens: 8192, temperature: 0.1,
+  };
+}
+
+const plain = (s) => str(s, 200).normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase();
+const MAPS_URL = /^https:\/\/(maps\.google\.com\/|www\.google\.com\/maps)/;
+
+// readMaps gives each item its Google Maps details, or null. A rating only
+// counts if Maps returned that place's own page with the reply.
+export function readMaps(text, places, items) {
+  const pages = list(places, 60).filter((p) => plain(p?.name) && MAPS_URL.test(p?.url || ""));
+  const out = items.map(() => null);
+  for (const line of str(text, 20000).split("\n")) {
+    const [n, title, stars, count, ...said] = line.split("|").map((x) => x.trim());
+    const i = parseInt(n, 10) - 1, name = plain(title);
+    if (!name || !(i in out) || out[i]) continue;
+    const page = pages.find((p) => plain(p.name) === name) || pages.find((p) => plain(p.name).includes(name) || name.includes(plain(p.name)));
+    if (!page) continue;
+    const rating = Math.round(num(parseFloat(stars)) * 10) / 10, reviews = num(parseInt((count || "").replace(/[,.\s]/g, ""), 10));
+    const rated = rating >= 1 && rating <= 5 && reviews > 0;
+    out[i] = { name: str(page.name, 120), url: page.url, rating: rated ? rating : 0, reviews: rated ? reviews : 0, said: str(said.join(" "), 240) };
+  }
+  return out;
+}
+
+// mapsLink is the place's own page, or a Maps search for it.
+export const mapsLink = (x, plan) => x.map?.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where(x, plan))}`;
 
 // isStale: the plan was made for earlier preferences, or in another currency.
 export const isStale = (place, s) => Boolean(place.plan && place.status !== "been" && ((place.plan.tasteAt || 0) !== (s.taste?.at || 0) || place.plan.currency !== s.currency));

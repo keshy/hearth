@@ -1,7 +1,7 @@
 import { DEFAULTS, addPhoto, forgetPicture, journal, newId, paint, pictureStates, pictureURL } from "./js/store.js";
 import { US_HOLIDAY_NAMES, addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, localToday, season, tripCost, yearOf } from "./js/calendar.js";
 import { budgetOf, money, monthlySaving, rough, totals } from "./js/money.js";
-import { TASTE_LABELS, cleanDays, cleanIdeas, cleanPlan, cleanTaste, daysAsk, ideasAsk, isStale, planAsk, posterPrompt, stageOf, tasteAsk } from "./js/planner.js";
+import { TASTE_LABELS, cleanDays, cleanIdeas, cleanPlan, cleanTaste, daysAsk, ideasAsk, PLAN_VERSION, isStale, mapsAsk, mapsLink, picksAsk, planAsk, posterPrompt, readMaps, readPicks, stageOf, tasteAsk } from "./js/planner.js";
 import { callLLM, jsonIn } from "./js/llm.js";
 
 const $ = (id) => document.getElementById(id);
@@ -61,6 +61,10 @@ function calendar() {
 }
 // Trips are suggested from six weeks out: time to book.
 const horizon = () => ({ from: addDays(today(), 42), to: `${lastYear()}-12-31` });
+
+// This browser tab, the same after a reload.
+const thisTab = sessionStorage.getItem("payanam.tab") || newId();
+sessionStorage.setItem("payanam.tab", thisTab);
 
 let toastTimer;
 function toast(msg, ms = 3800) {
@@ -143,7 +147,7 @@ async function write(id) {
   const job = { stage: "Reading up on it…" };
   state.jobs.set(id, job);
   // Tell the other device this one is on it, so a plan isn't written twice.
-  await change(id, (p) => { p.writing = Date.now(); });
+  await change(id, (p) => { p.writing = Date.now(); p.writer = thisTab; });
   if (!place(id)) { state.jobs.delete(id); return; }
   try {
     const settings = state.settings;
@@ -166,6 +170,7 @@ async function write(id) {
       x.plan = plan;
       delete x.writing;
     });
+    if (p) lookUp(id);
     if (p && !state.posters[id]?.version) paintPoster(p);
     drops.delete(id);
   } catch (e) {
@@ -188,6 +193,48 @@ async function write(id) {
 function retryDropped() {
   if (document.hidden || !navigator.onLine) return; // sync tries again later
   for (const [id, job] of state.jobs) if (job.dropped) { state.jobs.delete(id); planPlace(id); }
+}
+
+// lookUp finds a plan's eats and stays on Google Maps, for links, stars and
+// reviews. Plans from before that was possible get single, findable places
+// first. The plan is already on show, so if this fails it just goes without.
+const looking = new Map(); // place id -> "now" or "failed"
+async function lookUp(id) {
+  const plan = place(id)?.plan;
+  if (!plan || looking.get(id) === "now") return;
+  looking.set(id, "now");
+  draw();
+  const find = async (items) => {
+    const { text, places } = await callLLM(mapsAsk(items, plan));
+    return readMaps(text, places, items);
+  };
+  try {
+    let { eat, stay } = plan;
+    if (plan.v !== PLAN_VERSION) {
+      const { text } = await callLLM(picksAsk({ plan, settings: state.settings }));
+      ({ eat, stay } = readPicks(jsonIn(text)));
+    }
+    // A reply can come without its Maps pages, so ask again for any missing,
+    // until a second or later go turns up nothing new.
+    const items = [...eat, ...stay], found = items.map(() => null);
+    for (let go = 0; go < 3; go++) {
+      const missed = items.map((_, i) => i).filter((i) => !found[i]);
+      if (!missed.length) break;
+      const got = await find(missed.map((i) => items[i]));
+      got.forEach((m, j) => { found[missed[j]] = m; });
+      if (go && found.some(Boolean) && !got.some(Boolean)) break;
+    }
+    if (!found.some(Boolean)) throw new Error("nothing found on Google Maps");
+    const withMap = (list, from) => list.map((x, i) => ({ ...x, map: found[from + i] || x.map || null }));
+    looking.delete(id);
+    await change(id, (x) => {
+      if (x.plan?.at !== plan.at) return; // rewritten meanwhile
+      Object.assign(x.plan, { v: PLAN_VERSION, eat: withMap(eat, 0), stay: withMap(stay, eat.length), looked: Date.now() });
+    });
+  } catch {
+    looking.set(id, "failed");
+    draw();
+  }
 }
 
 async function paintPoster(p) {
@@ -214,7 +261,11 @@ async function watchPosters() {
 // resume picks up plans that were never finished (a closed tab, say).
 function resume() {
   for (const p of state.places) {
-    if ((!p.plan || p.writing) && p.status !== "been" && !state.jobs.has(p.id) && Date.now() - (p.writing || 0) > 4 * 60000) planPlace(p.id);
+    if (p.status === "been" || state.jobs.has(p.id)) continue;
+    // Another device gets four minutes; a plan this page was on before it was
+    // reloaded starts again at once.
+    if (!p.plan || p.writing) { if (p.writer === thisTab || Date.now() - (p.writing || 0) > 4 * 60000) planPlace(p.id); }
+    else if (!p.plan.looked && !looking.has(p.id)) lookUp(p.id);
   }
 }
 
@@ -395,7 +446,7 @@ function placeView(v, id) {
     el("section", { class: "card" }, el("ul", { class: "list picks" }, plan.todo.map((t) => el("li", {}, el("span", { class: "big", text: KIND_EMOJI[t.kind] }),
       el("div", { class: "grow" }, el("b", { text: t.title }), t.must ? el("span", { class: "chip accent", text: "Don't miss" }) : null, el("p", { text: t.what }),
         el("p", { class: "muted small-text", text: [t.forUs, t.time].filter(Boolean).join(" · ") })))))),
-    el("div", { class: "grid2" }, listCard("🍽️ Eat", plan.eat), listCard("🛏️ Stay", plan.stay.map((s) => ({ ...s, extra: s.night ? `about ${money(s.night, plan.currency)} a night` : "" })))),
+    el("div", { class: "grid2" }, spotsCard("🍽️ Eat", plan.eat, plan), spotsCard("🛏️ Stay", plan.stay, plan)), mapsNote(p),
     themeHead("2", "When, and how long"), whenCard(p),
     plan.outline.length ? el("section", { class: "card" }, el("h2", { text: `${plural(plan.days.ideal, "day")}, roughly` }), el("ol", { class: "outline" }, plan.outline.map((o) => el("li", {}, el("span", { class: "chip", text: `Day ${o.days}` }), el("div", {}, el("b", { text: o.title }), el("p", { text: o.what })))))) : null,
     themeHead("3", "Rough budget"), budgetCard(p));
@@ -407,7 +458,29 @@ function placeView(v, id) {
 }
 
 const themeHead = (n, title) => el("h2", { class: "theme" }, el("span", { text: n }), title);
-const listCard = (title, items) => (items.length ? el("section", { class: "card" }, el("h2", { text: title }), el("ul", { class: "plain" }, items.map((i) => el("li", {}, el("b", { text: i.title }), i.extra ? el("span", { class: "muted small-text", text: ` ${i.extra}` }) : null, el("p", { class: "small-text", text: i.what }))))) : null);
+
+// spotsCard lists places to eat or stay, each linked to Google Maps with its
+// stars, and what a stay costs.
+function spotsCard(title, items, plan) {
+  if (!items.length) return null;
+  return el("section", { class: "card" }, el("h2", { text: title }), el("ul", { class: "plain spots" }, items.map((x) => el("li", {},
+    el("a", { class: "spot", href: mapsLink(x, plan), target: "_blank", rel: "noopener noreferrer", "aria-label": `${x.title} on Google Maps` }, el("b", { text: x.title }), el("span", { class: "pin", text: "📍 Map" })),
+    x.area ? el("p", { class: "muted small-text", text: x.area }) : null,
+    x.map?.rating ? el("p", { class: "small-text stars" }, el("span", { class: "star", "aria-hidden": "true", text: "★" }), el("b", { text: ` ${x.map.rating.toFixed(1)}`, "aria-label": `${x.map.rating.toFixed(1)} stars` }), el("span", { class: "muted", text: ` · ${x.map.reviews.toLocaleString()} ${x.map.reviews === 1 ? "review" : "reviews"}` })) : null,
+    plan.looked && !x.map ? el("p", { class: "muted small-text", text: "Not found on Google Maps by this name, so check it's there." }) : null,
+    x.night?.high ? el("p", { class: "small-text" }, el("b", { text: nightly(x.night, plan.currency) }), x.nights ? el("span", { class: "muted", text: ` · about ${money(rough(((x.night.low + x.night.high) / 2) * x.nights), plan.currency)} for ${plural(x.nights, "night")}` }) : null) : null,
+    el("p", { class: "small-text", text: x.what }),
+    x.map?.said ? el("p", { class: "muted small-text", text: `Reviews: ${x.map.said}` }) : null))));
+}
+const nightly = (n, c) => `${n.low === n.high ? money(n.low, c) : `${money(n.low, c)} – ${money(n.high, c)}`} a night`;
+
+function mapsNote(p) {
+  const at = looking.get(p.id), again = (label) => btn(label, () => lookUp(p.id), "quiet small");
+  if (at === "now") return el("p", { class: "muted small-text", role: "status", text: "Finding these on Google Maps…" });
+  if (at === "failed") return el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: "Couldn't get ratings from Google Maps." }), again("Try again"));
+  if (!p.plan.looked) return null;
+  return el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: `Stars and reviews from Google Maps, ${niceDate(localToday(new Date(p.plan.looked)))}. Room prices are estimates for all of you.` }), again("Check again"));
+}
 
 function keen(p, i) {
   const n = p.want?.[i] || 0;

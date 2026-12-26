@@ -25,6 +25,11 @@ body { min-height: 100dvh; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: var(--space); }
 .plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .plain p { margin: 2px 0 0; }
+.spots { gap: 18px; }
+.spot { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; color: inherit; text-decoration: none; }
+.spot:hover b { text-decoration: underline; }
+.pin { flex: none; font-size: 13px; color: var(--accent); }
+.star { color: #e8a33d; }
 .over { color: var(--danger); }
 summary { cursor: pointer; font-weight: 600; font-size: 14px; min-height: 32px; }
 details[open] summary { margin-bottom: 8px; }

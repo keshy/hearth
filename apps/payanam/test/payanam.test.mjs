@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, season, tripCost, typicalBreaks, usHolidays, weekday } from "../site/js/calendar.js";
 import { budgetOf, monthlySaving, totals } from "../site/js/money.js";
-import { cleanDays, cleanPlan, cleanTaste, isStale, planAsk, stageOf } from "../site/js/planner.js";
+import { cleanDays, cleanPlan, cleanTaste, isStale, mapsAsk, mapsLink, picksAsk, planAsk, readMaps, readPicks, stageOf } from "../site/js/planner.js";
 import { jsonIn } from "../site/js/llm.js";
 
 const day = (y, name) => usHolidays(y).find((h) => h.name === name).start;
@@ -171,6 +171,44 @@ test("a plan is checked before it's kept", () => {
   for (const bad of [null, {}, { ...reply, months: [3, 3] }, { ...reply, budget: [] }, { ...reply, days: null }, { ...reply, todo: [] }]) {
     assert.throws(() => cleanPlan(bad, ctx), /incomplete/);
   }
+});
+
+test("a stay has a price range and a number of nights", () => {
+  const stay = (x) => cleanPlan({ ...reply, stay: [{ title: "Hotel", ...x }] }, ctx).stay[0];
+  assert.deepEqual(stay({ night: { low: 150, high: 110 }, nights: 3 }).night, { low: 110, high: 150 });
+  assert.deepEqual(stay({ night: { high: 120 } }).night, { low: 120, high: 120 });
+  // Older replies had one number, which was sometimes the nights.
+  assert.equal(stay({ night: 2 }).night, null);
+  assert.throws(() => readPicks({ eat: [], stay: [] }), /incomplete/);
+});
+
+test("ratings only count with the place's own Google Maps page", () => {
+  const items = [{ title: "Green Point" }, { title: "San Agustin" }, { title: "Quechua" }, { title: "Made Up Inn" }, { title: "New Cafe" }];
+  const url = (n) => `https://maps.google.com/maps?cid=${n}`;
+  const pages = [{ name: "Green Point Restaurant", url: url(1) }, { name: "Hotel San Agustín", url: url(2) }, { name: "Quechua Hotel", url: "https://evil.example/maps" }, { name: "New Cafe", url: url(5) }];
+  const got = readMaps(`Here they are:
+1 | Green Point Restaurant | 4.74 stars | 4,438 reviews | Lovely garden
+2 | Hotel San Agustin | 4.1 stars | 555 reviews |
+3 | Quechua Hotel | 4.3 stars | 149 reviews | Good breakfast
+4 | Made Up Inn | 5 stars | 900 reviews | Superb
+5 | New Cafe | 9 stars | no reviews | -
+9 | Green Point Restaurant | 1 star | 1 review | Not one we asked about`, pages, items);
+  assert.deepEqual(got[0], { name: "Green Point Restaurant", url: url(1), rating: 4.7, reviews: 4438, said: "Lovely garden" });
+  assert.equal(got[1].url, url(2));
+  assert.equal(got[2], null);
+  assert.equal(got[3], null);
+  assert.deepEqual([got[4].url, got[4].rating, got[4].reviews], [url(5), 0, 0]);
+  assert.deepEqual(readMaps(null, null, items), [null, null, null, null, null]);
+});
+
+test("every eat and stay links to Google Maps", () => {
+  const plan = { ...cleanPlan(reply, ctx), name: "Kyoto", country: "Japan" };
+  assert.equal(mapsLink({ title: "Café & Co", area: "Gion, Kyoto" }, plan), "https://www.google.com/maps/search/?api=1&query=Caf%C3%A9%20%26%20Co%2C%20Gion%2C%20Kyoto%2C%20Japan");
+  assert.equal(mapsLink({ title: "x", map: { url: "https://maps.google.com/maps?cid=1" } }, plan), "https://maps.google.com/maps?cid=1");
+  const q = mapsAsk([{ title: "A" }, { title: "B", area: "Gion" }], plan);
+  assert.ok(q.maps && !q.search);
+  assert.match(q.prompt, /1\. A, Kyoto, Japan\n2\. B, Gion, Japan/);
+  assert.match(picksAsk({ plan, settings: { taste: {} } }).system, /for all the nights together/);
 });
 
 test("plans go stale when preferences or currency change", () => {

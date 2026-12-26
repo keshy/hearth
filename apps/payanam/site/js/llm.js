@@ -1,10 +1,11 @@
 // One call to the house's Gemini (/_api/llm), streamed: onText gets the reply
-// so far as it's written. Resolves {text, sources}.
-export async function callLLM({ system, prompt, search = false, fast = false, maxTokens = 8192, temperature = 0.4, onText = () => {} }) {
+// so far as it's written. Resolves {text, sources, places}, places being the
+// Google Maps pages a maps lookup used.
+export async function callLLM({ system, prompt, search = false, maps = false, fast = false, maxTokens = 8192, temperature = 0.4, onText = () => {} }) {
   const res = await fetch("/_api/llm", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ system, prompt, search, fast, maxTokens, temperature, stream: true }),
+    body: JSON.stringify({ system, prompt, search, maps, fast, maxTokens, temperature, stream: true }),
   });
   if (res.status === 429) throw new Error("Too much planning at once. Give it a few minutes.");
   if (!res.ok) {
@@ -20,7 +21,7 @@ export async function callLLM({ system, prompt, search = false, fast = false, ma
     if (typeof msg.text === "string") { text += msg.text; onText(text); }
   }
   if (!end) throw new Error("the answer was cut off");
-  return { text, sources: end.sources || [] };
+  return { text, sources: end.sources || [], places: end.places || [] };
 }
 
 async function* lines(stream) {
