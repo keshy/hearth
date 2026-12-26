@@ -128,7 +128,7 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
   // Playing within yourself (low power) keeps the head still and the bat straight.
   let shotRisk = defensive
     ? 0.35
-    : (1 + 2 * shot.risk * (1 - suit) + (1 - suit)) * (0.5 + 0.5 * clamp(power, 0, 1));
+    : (1 + ExtraRisk * Math.max(0, shot.risk - PlainRisk) + 2 * shot.risk * (1 - suit) + (1 - suit)) * (0.5 + 0.5 * clamp(power, 0, 1));
   // Going aerial means committing early and swinging through the line: far less margin for error,
   // and less still when trying to hit it out of the ground.
   if (!defensive && (shot.lofted || loftIntent)) shotRisk *= LoftRisk + LoftPowerRisk * DetMath.ipow(clamp(power, 0, 1), 2);
@@ -160,6 +160,14 @@ function rollContact(timing, shot, suit, tech, power, ball, falseMult, rng, loft
 const PaceFalse = 1.15;
 const PaceEdge = 1.6;
 
+/** What a slog, ramp or reverse costs over a plain shot, even to the right ball. */
+const ExtraRisk = 2.5;
+const PlainRisk = 0.15;
+
+/** Extra pace (m/s) on a drive lofted off a spinner: there's time to get to the pitch and hit through it. */
+const SpinLoftGain = 2.5;
+const Drives = new Set([ShotType.StraightDrive, ShotType.OffDrive, ShotType.OnDrive, ShotType.CoverDrive]);
+
 const LoftRisk = 0.5;
 const LoftPowerRisk = 1.8;
 /** A perfectly middled loft at full power clears most grounds, with little to spare. */
@@ -187,7 +195,7 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
   direction += rng.nextGaussian() * (1.5 + 5 * (1 - tech));
 
   let elevation = shot.baseElevationDeg;
-  if (!shot.lofted && intent.lofted && ShotCatalog.isLoftable(shot)) elevation = 24 + 8 * (1 - power);
+  if (!shot.lofted && intent.lofted && ShotCatalog.isLoftable(shot)) elevation = 26.5 + 6 * (1 - power);
   if (shot.lofted || intent.lofted) elevation += error < 0 ? -error * 160 : -error * 40;
   else if (!defence) {
     // Ground shots stay down when timed; playing early lifts the ball (the chipped catch).
@@ -198,6 +206,7 @@ function computeExit(result, intent, shot, skills, incomingSpeed, error, tech, b
   let speed = defence
     ? 4 + 0.12 * incomingSpeed
     : batSpeed * 1.1 + 0.2 * incomingSpeed;
+  if (aerial && spinner && Drives.has(shot.type)) speed += SpinLoftGain;
   speed *= aerial ? carry * (1 + 0.05 * rng.nextGaussian()) : timingMult;
 
   switch (result.contact) {

@@ -125,13 +125,13 @@ const ALL = Object.freeze([
   S(T.Pull, "Pull", -115, -45, F.Back, SHORT_ONLY, ANY_LINE, { bat: 32, elev: 5, risk: 0.25 }),
   S(T.Hook, "Hook", -150, -95, F.Back, [L.Bouncer], LEG_LINES, { bat: 31, elev: 22, lofted: true, risk: 0.35 }),
   S(T.Sweep, "Sweep", -115, -60, F.Front, FULL_GOOD, ANY_LINE, { bat: 24, elev: -1, spin: true, risk: 0.25 }),
-  S(T.SlogSweep, "Slog sweep", -80, -30, F.Front, FULL_GOOD, ANY_LINE, { bat: 32, elev: 30, lofted: true, spin: true, risk: 0.3 }),
+  S(T.SlogSweep, "Slog sweep", -80, -30, F.Front, FULL_GOOD, ANY_LINE, { bat: 29.7, elev: 30, lofted: true, spin: true, risk: 0.3 }),
   S(T.ReverseSweep, "Reverse sweep", 80, 135, F.Front, FULL_GOOD, ANY_LINE, { bat: 22, elev: -1, spin: true, risk: 0.35 }),
-  S(T.Paddle, "Paddle sweep", -175, -135, F.Front, FULL_GOOD, LEG_LINES, { bat: 14, elev: 6, risk: 0.3 }),
-  S(T.Ramp, "Ramp", 150, 180, F.Back, GOOD_SHORT, STUMPS_OFF, { bat: 20, elev: 25, lofted: true, risk: 0.45 }),
+  S(T.Paddle, "Paddle sweep", -180, -125, F.Front, FULL_GOOD, LEG_LINES, { bat: 20, elev: -2, risk: 0.25 }),
+  S(T.Ramp, "Ramp", 150, 180, F.Back, GOOD_SHORT, STUMPS_OFF, { bat: 22, elev: 27, lofted: true, risk: 0.3 }),
   S(T.SwitchHit, "Switch hit", 60, 120, F.Front, FULL_GOOD, ANY_LINE, { bat: 28, elev: 25, lofted: true, risk: 0.45 }),
-  S(T.Slog, "Slog", -65, -20, F.Front, FULL_GOOD, ANY_LINE, { bat: 34, elev: 32, lofted: true, risk: 0.35 }),
-  S(T.InsideOut, "Inside-out loft", 25, 70, F.Front, FULL_GOOD, [N.Leg, N.Stumps], { bat: 31, elev: 26, lofted: true, risk: 0.3 }),
+  S(T.Slog, "Slog", -65, -20, F.Front, FULL_GOOD, ANY_LINE, { bat: 31, elev: 32, lofted: true, risk: 0.35 }),
+  S(T.InsideOut, "Inside-out loft", 25, 70, F.Front, FULL_GOOD, [N.Leg, N.Stumps], { bat: 29.5, elev: 26, lofted: true, risk: 0.3 }),
   S(T.Helicopter, "Helicopter", -40, -10, F.Back, FULL, STUMPS_LEG, { bat: 33, elev: 28, lofted: true, risk: 0.35 }),
 ]);
 
@@ -179,6 +179,8 @@ export class ShotCatalog {
       if (s.type === T.ForwardDefence || s.type === T.BackDefence) continue;
       if (s.type === T.SwitchHit || (s.type === T.Ramp && !intent.lofted)) continue;
       if (s.spinOnly && !spinner) continue;
+      // Nothing to hook unless it's quick and climbing.
+      if (s.type === T.Hook && (spinner || (length !== L.Short && length !== L.Bouncer))) continue;
 
       const angleScore = s.coversAngle(intent.directionDeg)
         ? 1
@@ -200,7 +202,7 @@ export class ShotCatalog {
   }
 
   /** Ground shots that can be hit in the air when the player asks for a loft. */
-  static isLoftable(s) { return !s.lofted && s.maxBatSpeed >= 24; }
+  static isLoftable(s) { return !s.lofted && (s.maxBatSpeed >= 24 || s.type === T.Paddle); }
 
   static angleDelta(a, b) {
     let d = (a - b) % 360;

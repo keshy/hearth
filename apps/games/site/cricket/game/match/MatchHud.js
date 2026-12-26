@@ -803,7 +803,7 @@ export class MatchHud {
       : `Aim: auto (${this.settings.controls === ControlPreset.Mouse ? "point at the ground" : "hold arrows / WASD"} to choose)`;
     const f = this.aimField;
     const field = !f ? ""
-      : `   ·   Along the ground: ${f.ground ? `fielder at ${f.ground.region}` : "gap"}   ·   In the air: ${f.air ? `deep fielder at ${f.air.region}` : "clear to the rope"}`;
+      : `   ·   Along the ground: ${f.ground ? (f.ground.keeper ? "straight to the keeper" : `fielder at ${f.ground.region}`) : "gap"}   ·   In the air: ${f.air ? `deep fielder at ${f.air.region}` : "clear to the rope"}`;
     txt(H.aim, `${aim}${field}${touch ? "" : "   ·   H: controls"}`);
     if (!touch) {
       const level = this.batting.effectivePower;

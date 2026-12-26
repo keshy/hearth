@@ -28,7 +28,7 @@ export class BattingInput {
   static PowerNames = ["Soft", "Normal", "Power"];
   /** Bat power for each level: placing it along the ground, normal, going hard. */
   static GroundPower = [0.38, 0.62, 0.92];
-  static LoftedPower = [0.6, 0.8, 1];
+  static LoftedPower = [0.6, 0.9, 1];
   /** Swipe reach (virtual px; fast flicks are extrapolated) that lofts at full power. */
   static FullLoftFlickPx = 280;
 

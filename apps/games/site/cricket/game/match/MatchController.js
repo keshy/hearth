@@ -681,8 +681,13 @@ export class MatchController {
    * run at, and the nearest deep one a lofted shot would carry to. Each is { region, deep } or null.
    */
   _fieldersOnLine(aimDeg) {
-    const spots = this.S?.field?.spots ?? [];
+    const spots = this.s?.field?.spots ?? [];
     let ground = null, air = null, gBest = 1e9, aBest = 1e9;
+    // Straight behind along the ground runs to a keeper standing back; one up at the stumps is soon past.
+    if (this.s?.field && !this.s.field.keeperStandingUp && Math.abs(Mathf.deltaAngle(180, aimDeg)) < 12) {
+      gBest = 0;
+      ground = { region: "Keeper", keeper: true, deep: false };
+    }
     for (const s of spots) {
       if (!s.playerId) continue;
       const off = Math.abs(Mathf.deltaAngle(s.angleDeg, aimDeg));

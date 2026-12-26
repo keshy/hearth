@@ -3,10 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { ShotCommand, ShotIntent } from "../site/cricket/sim/batting/ShotCatalog.js";
+import { ShotCatalog, ShotCommand, ShotIntent } from "../site/cricket/sim/batting/ShotCatalog.js";
 import { DefaultContent } from "../site/cricket/sim/data/DefaultContent.js";
 import { FieldingResult, FieldingSim } from "../site/cricket/sim/fielding/FieldingSim.js";
-import { DismissalType } from "../site/cricket/sim/model/Enums.js";
+import { LengthBand, LineBand } from "../site/cricket/sim/core/Geometry.js";
+import { DismissalType, ShotType } from "../site/cricket/sim/model/Enums.js";
 import { PitchConditions } from "../site/cricket/sim/physics/PitchConditions.js";
 import { MatchSession, MatchSetup, SessionState } from "../site/cricket/sim/play/MatchSession.js";
 import { FormatRules } from "../site/cricket/sim/rules/FormatRules.js";
@@ -120,4 +121,36 @@ test("batting: a straight drive gets past the bowler, on the ground and in the a
   }
   t.diagnostic(JSON.stringify(n));
   assert.ok(n.hit > 150 && n.dots < n.hit * 0.25 && n.fours > n.hit * 0.25, JSON.stringify(n));
+});
+
+test("batting: a hook is only for a short ball from a quick bowler", () => {
+  const pick = (length, spinner, directionDeg = -135) => ShotCatalog.select(new ShotIntent({ command: ShotCommand.Play, directionDeg, lofted: true }), length, LineBand.Leg, spinner).type;
+  assert.equal(pick(LengthBand.Bouncer, false), ShotType.Hook);
+  for (const length of [LengthBand.Full, LengthBand.Good]) assert.notEqual(pick(length, false), ShotType.Hook);
+  for (const length of [LengthBand.Full, LengthBand.Good, LengthBand.Short]) assert.notEqual(pick(length, true), ShotType.Hook);
+});
+
+test("batting: no lofted direction is a certain six, and none in front of the wicket is hopeless", (t) => {
+  const rows = [];
+  for (const spin of [false, true]) for (const aim of [0, 45, -45, -90]) {
+    let balls = 0, sixes = 0, runs = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = session(seed, "eng");
+      s.toss("eng", true);
+      for (let i = 0; i < 120 && s.innings.battingTeamId === "eng"; i++) {
+        if (s.state === SessionState.AwaitingBowler) s.startOver();
+        if (s.state !== SessionState.AwaitingDelivery) break;
+        const p = s.bowl(), slow = p.isSpinner;
+        if (slow !== spin) { s.playShot(ShotIntent.defend(p.timeAtCrease - 0.16)); continue; }
+        // A decent player's timing: up to about 40 ms either side.
+        s.playShot(new ShotIntent({ command: ShotCommand.Play, directionDeg: aim, lofted: true, power: 1, swingTime: p.timeAtCrease - 0.215 + ((i * 7) % 9 - 4) * 0.01 }));
+        const o = s.lastReport.outcome;
+        balls++; runs += o.boundary || o.completedRuns;
+        if (o.boundary === 6) sixes++;
+      }
+    }
+    rows.push(`${spin ? "spin" : "pace"} ${aim}: ${balls} balls, ${(100 * sixes / balls).toFixed(0)}% six, ${(runs / balls).toFixed(2)} a ball`);
+    assert.ok(balls > 60 && sixes / balls < 0.7 && runs / balls > 1.2, rows.at(-1));
+  }
+  t.diagnostic(rows.join(" | "));
 });
