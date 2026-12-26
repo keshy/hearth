@@ -647,11 +647,17 @@ export class MatchController {
     this._aimArrow = new THREE.Group();
     this._aimArrow.name = "AimArrow";
     this.root.add(this._aimArrow);
-    const gold = Mats.unlit(new Color(1, 0.82, 0.15));
-    this._aimMats = { gold, gap: Mats.unlit(new Color(0.3, 1, 0.45)), blocked: Mats.unlit(new Color(1, 0.3, 0.25)) };
-    part("Shaft", "cube", this._aimArrow, v3(0, 0.02, 5.5), v3(0.07, 0.004, 8), gold);
-    part("HeadL", "cube", this._aimArrow, v3(-0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, 35, 0));
-    part("HeadR", "cube", this._aimArrow, v3(0.22, 0.021, 9.25), v3(0.07, 0.004, 0.8), gold, Q.euler(0, -35, 0));
+    // Overlay materials, like the pitch markers: the pitch is depth-biased toward the camera and would hide a plain arrow.
+    this._aimMats = { gap: overlayMat(new Color(0.3, 1, 0.45)), blocked: overlayMat(new Color(1, 0.3, 0.25)) };
+    const edge = overlayMat(new Color(0.04, 0.04, 0.04));
+    this._aimParts = [];
+    for (const [n, at, len, turn] of [["Shaft", v3(0, 0.02, 5.5), 8, 0], ["HeadL", v3(-0.22, 0.021, 9.25), 0.8, 35], ["HeadR", v3(0.22, 0.021, 9.25), 0.8, -35]]) {
+      const q = Q.euler(0, turn, 0);
+      part(`${n}Edge`, "cube", this._aimArrow, at, v3(0.15, 0.002, len + 0.08), edge, q).renderOrder = 18;
+      const fill = part(n, "cube", this._aimArrow, at, v3(0.08, 0.004, len), this._aimMats.gap, q);
+      fill.renderOrder = 19;
+      this._aimParts.push(fill);
+    }
     this._aimArrow.visible = false;
     this.aimField = null;
   }
@@ -668,12 +674,14 @@ export class MatchController {
     this.aimField = aiming && this.batting.aimDeg != null ? this._fieldersOnLine(this.batting.aimDeg) : null;
     if (!show) return;
     const mat = this.aimField.ground ? this._aimMats.blocked : this._aimMats.gap;
-    for (const c of this._aimArrow.children) c.material = mat;
+    for (const c of this._aimParts) c.material = mat;
     const th = this.batting.aimDeg * Mathf.Deg2Rad;
     const dir = v3(-Math.sin(th) * this._batterSign, 0, -Math.cos(th));
     const origin = simPos(-0.1 * this._batterSign, Geometry.strikerPoppingZ - 0.3);
     this._aimArrow.position.copy(origin);
     this._aimArrow.quaternion.copy(Q.lookRotation(dir, V.up));
+    // Seen side-on from a low camera the line is squashed to a hair, so widen it as it turns across the screen.
+    this._aimArrow.scale.x = 1 + 3 * Math.abs(V.dot(dir, BattingInput.camRight()));
   }
 
   /**

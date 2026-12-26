@@ -78,8 +78,8 @@ await sleep(1500);
 await shot("10-bat-preball");
 for (let ball = 0; ball < 4; ball++) {
   await waitFor((s) => s.phase === 2 || s.phase === 3); // PreBall / RunUp
-  // Steer: hold left (off side from the broadcast cam) for a cover drive on alternate balls, up+right for a lofted on-drive.
-  const keys = ball % 2 === 0 ? ["ArrowLeft"] : ["ArrowUp", "ArrowRight"];
+  // Steer: hold left (off side from the broadcast cam) for a cover drive on alternate balls, down+right for a lofted on-drive.
+  const keys = ball % 2 === 0 ? ["ArrowLeft"] : ["ArrowDown", "ArrowRight"];
   for (const k of keys) await page.keyboard.down(k);
   await sleep(ball % 2 === 0 ? 250 : 180);
   for (const k of keys) await page.keyboard.up(k);

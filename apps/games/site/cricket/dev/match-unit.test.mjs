@@ -68,16 +68,18 @@ function ok(cond, msg) {
   // Broadcast camera looks down +Z from behind the bowler.
   const fwd = V.normalized(v3(0, -0.2, 1)), right = v3(1, 0, 0);
   const keys = (o) => ({ up: false, down: false, left: false, right: false, ...o });
-  let d = BattingInput.heldDirection(fwd, right, keys({ up: true }));
-  ok(near(d.z, -1) && near(d.x, 0), "up = past the bowler");
+  let d = BattingInput.heldDirection(fwd, right, keys({ down: true }));
+  ok(near(d.z, -1) && near(d.x, 0), "from behind the bowler, down = past the bowler");
+  ok(near(Math.abs(BattingInput.batterAngle(BattingInput.heldDirection(fwd, right, keys({ up: true })), R)), 180), "and up = behind the batter");
   d = BattingInput.heldDirection(fwd, right, keys({ left: true }));
   ok(near(d.x, -1), "left = screen left (Unity -X) from behind the bowler");
   ok(near(BattingInput.batterAngle(d, R), 90), "left from broadcast cam = off side for RHB");
-  d = BattingInput.heldDirection(fwd, right, keys({ up: true, left: true }));
-  ok(near(BattingInput.batterAngle(d, R), 45), "up+left diagonal = 45");
+  d = BattingInput.heldDirection(fwd, right, keys({ down: true, left: true }));
+  ok(near(BattingInput.batterAngle(d, R), 45), "down+left diagonal = 45");
   // Batter's-eye camera looks down -Z: screen left becomes Unity +X.
   d = BattingInput.heldDirection(v3(0, 0, -1), v3(-1, 0, 0), keys({ left: true }));
   ok(near(d.x, 1) && near(BattingInput.batterAngle(d, R), -90), "batter's-eye left = leg side for RHB");
+  ok(near(BattingInput.batterAngle(BattingInput.heldDirection(v3(0, 0, -1), v3(-1, 0, 0), keys({ up: true })), R), 0), "batter's-eye up = straight");
   // Side-on camera looks along -X.
   d = BattingInput.heldDirection(v3(-1, 0, 0), v3(0, 0, 1), keys({ up: true }));
   ok(near(d.x, -1), "side-on up = camera forward");
@@ -101,13 +103,13 @@ function ok(cond, msg) {
   bi.resetBall();
   ok(bi.aimDeg === null && bi.touchFoot === Footwork.Auto && !bi.touchLoft, "resetBall");
 
-  // Along the pitch, up the screen is always straight past the bowler and down is fine behind the batter,
-  // whichever end the camera is at; left and right follow the screen.
+  // A swipe goes the way it points on screen, whichever end the camera is at.
   const tap = bi.swipeIntent(0.5, R, 5, -5, 1, fwd, right);
   ok(tap.command === ShotCommand.Defend && near(tap.swingTime, 0.5), "short swipe = defend");
   const up = bi.swipeIntent(0.5, R, 0, -300, 1, fwd, right);
-  ok(up.command === ShotCommand.Play && near(up.directionDeg, 0, 1e-3), "swipe up = straight");
-  ok(near(Math.abs(bi.swipeIntent(0.5, R, 0, 300, 1, fwd, right).directionDeg), 180, 1e-3), "swipe down = fine, behind");
+  ok(up.command === ShotCommand.Play && near(Math.abs(up.directionDeg), 180, 1e-3), "from behind the bowler, swipe up = fine, behind");
+  ok(near(bi.swipeIntent(0.5, R, 0, 300, 1, fwd, right).directionDeg, 0, 1e-3), "swipe down = straight");
+  ok(near(bi.swipeIntent(0.5, R, 0, -300, 1, v3(0, 0, -1), v3(-1, 0, 0)).directionDeg, 0, 1e-3), "from behind the batter, swipe up = straight");
   const leftSwipe = bi.swipeIntent(0.5, R, -300, 0, 1, fwd, right);
   ok(near(leftSwipe.directionDeg, 90, 1e-3), "swipe left = off side for RHB");
   ok(near(up.power, Mathf.clamp01(Mathf.inverseLerp(40, 420, 300) * 0.6 + 0.4)), "swipe power");

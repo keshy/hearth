@@ -56,7 +56,7 @@ const patterns = [
   ["left early", ["ArrowLeft"], "early"], ["right early", ["ArrowRight"], "early"],
   ["left with", ["ArrowLeft"], "with"], ["right with", ["ArrowRight"], "with"],
   ["left before", ["ArrowLeft"], "before"], ["right before", ["ArrowRight"], "before"],
-  ["up+left with", ["ArrowUp", "ArrowLeft"], "with"], ["up+right before", ["ArrowUp", "ArrowRight"], "before"],
+  ["down+left with", ["ArrowDown", "ArrowLeft"], "with"], ["down+right before", ["ArrowDown", "ArrowRight"], "before"],
   ["left after", ["ArrowLeft"], "after"], ["right after", ["ArrowRight"], "after"],
 ];
 

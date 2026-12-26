@@ -21,7 +21,7 @@ export const ControlsHelp = {
         ];
       case ControlPreset.Touch:
         return [
-          ["Flick", "Toward the gap; a faster flick hits harder"],
+          ["Flick", "The way the ball should go on screen (down is straight from behind the bowler); faster hits harder"],
           ["Tap", "Block (defend)"],
           ["LOFT", "Toggle: next shot goes in the air"],
           ["FRONT / BACK", "Toggle footwork"],
@@ -29,7 +29,7 @@ export const ControlsHelp = {
         ];
       default:
         return [
-          ["← → ↑ ↓ / WASD", "Steer the gold aim arrow — any angle; ↑← etc. for diagonals"],
+          ["← → ↑ ↓ / WASD", "Point where the ball should go on screen: ↓ is straight from behind the bowler; ↓← etc. for diagonals"],
           ["Space / J", "Play the shot along the ground"],
           ["K", "Loft it in the air"],
           ["L", "Block (defend)"],

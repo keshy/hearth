@@ -51,8 +51,8 @@ export class BattingInput {
   get hint() {
     switch (this.preset) {
       case ControlPreset.Mouse: return "Point to aim · Left click: ground · Right click: lofted · Space: defend · Q/E: front/back foot · 1/2/3: soft/normal/power · Shift: power";
-      case ControlPreset.Touch: return "Swipe where the ball should go (longer = harder) · Tap: defend · Toggle LOFT / FRONT / BACK";
-      default: return "Arrows/WASD steer the aim (diagonals too) · Space/J: ground · K: lofted · L: defend · 1/2/3: soft/normal/power · Shift: power";
+      case ControlPreset.Touch: return "Swipe where the ball should go on screen (longer = harder) · Tap: defend · Toggle LOFT / FRONT / BACK";
+      default: return "Arrows/WASD point where the ball should go on screen (diagonals too) · Space/J: ground · K: lofted · L: defend · 1/2/3: soft/normal/power · Shift: power";
     }
   }
 
@@ -121,8 +121,9 @@ export class BattingInput {
   }
 
   /**
-   * World ground direction from the arrow/WASD keys: up = past the bowler, down = behind, left/right = screen
-   * sides. A key tapped and released between two frames still counts for the frame it went down in.
+   * World ground direction from the arrow/WASD keys, as seen on screen: from behind the bowler, down is a
+   * straight drive (back toward the camera); from behind the batter, up is. A key tapped and released between
+   * two frames still counts for the frame it went down in.
    */
   static heldDirection(camFwd, camRight, keys = null) {
     const on = (a, b) => Input.getKey(a) || Input.getKey(b) || Input.getKeyDown(a) || Input.getKeyDown(b);
@@ -135,9 +136,10 @@ export class BattingInput {
     const fwd = camFwd ? BattingInput.flat(camFwd) : V.forward;
     let upDir, rightDir;
     if (Math.abs(fwd.z) >= Math.abs(fwd.x)) {
-      // Cameras along the pitch: up is always straight past the bowler, left/right follow the screen.
-      upDir = V.back;
-      rightDir = v3(fwd.z >= 0 ? 1 : -1, 0, 0);
+      // Cameras along the pitch: squared up to it, so straight is exactly straight.
+      const away = fwd.z >= 0 ? 1 : -1;
+      upDir = v3(0, 0, away);
+      rightDir = v3(away, 0, 0);
     } else {
       upDir = fwd;
       rightDir = BattingInput.flat(camRight);
