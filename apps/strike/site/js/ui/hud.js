@@ -37,17 +37,20 @@ export class Hud {
     this.world = world;
     this.cfg = cfg;
     this.names = names;
-    this.drawRadarBase();
+    this.radarBase = this.drawBase(4);
+    this.radarScale = 4 / CELL;
+    this.mapBase = null;
+    this.map(false);
     this.feed.innerHTML = "";
     this.chatLog.innerHTML = "";
     $("#side-ct-name", this.root).textContent = names.ct;
     $("#side-t-name", this.root).textContent = names.t;
   }
 
-  drawRadarBase() {
+  // drawBase paints the plan of the map, k pixels to a grid square.
+  drawBase(k, letters = true) {
     const w = this.world;
     const c = document.createElement("canvas");
-    const k = 4;
     c.width = w.w * k;
     c.height = w.h * k;
     const g = c.getContext("2d");
@@ -55,7 +58,7 @@ export class Hud {
       for (let i = 0; i < w.w; i++) {
         const ch = w.grid[j][i];
         g.fillStyle = "#=WwC".includes(ch) ? (ch === "#" ? "rgba(20,24,28,0.9)" : "rgba(60,66,72,0.95)")
-          : "rgbah".includes(ch) && ch !== "h" ? "rgba(120,126,132,0.85)"
+          : "rg".includes(ch) ? "rgba(120,126,132,0.85)"
           : ch >= "1" && ch <= "6" ? `rgba(${150 + (ch - 0) * 12},${150 + (ch - 0) * 12},${150 + (ch - 0) * 12},0.85)`
           : "AaBb".includes(ch) ? "rgba(170,90,80,0.85)"
           : ch === "R" ? "rgba(80,160,90,0.85)"
@@ -71,9 +74,8 @@ export class Hud {
     g.fillStyle = "#ffdd66";
     g.textAlign = "center";
     g.textBaseline = "middle";
-    for (const [s, p] of Object.entries(w.siteCenter)) g.fillText(s, (p[0] / CELL) * k, (p[2] / CELL) * k);
-    this.radarBase = c;
-    this.radarScale = k / CELL;
+    if (letters) for (const [s, p] of Object.entries(w.siteCenter)) g.fillText(s, (p[0] / CELL) * k, (p[2] / CELL) * k);
+    return c;
   }
 
   // ---------- events ----------
@@ -220,6 +222,7 @@ export class Hud {
     this.damage(me, ctx);
     this.flashed();
     this.drawRadar(v, ctx);
+    if (this.mapOpen) this.drawMap(v, ctx);
     $("#spectating", R).style.display = !alive && ctx.spec?.p ? "" : "none";
     if (!alive && ctx.spec?.p) $("#spec-name", R).textContent = ctx.spec.p.n;
     $("#scope", R).style.display = ctx.scoped ? "" : "none";
@@ -285,20 +288,94 @@ export class Hud {
     const place = (full, room, at) => (near && full > room ? Math.min(0, Math.max(room - full, room / 2 - at)) : (room - full) / 2);
     const ox = place(base.width * sc, c.width, (me?.pos[0] || 0) * k * sc), oy = place(base.height * sc, c.height, (me?.pos[2] || 0) * k * sc);
     g.drawImage(base, ox, oy, base.width * sc, base.height * sc);
-    const at = (p) => [ox + p[0] * k * sc, oy + p[2] * k * sc];
+    this.marks(g, (p) => [ox + p[0] * k * sc, oy + p[2] * k * sc], v, ctx);
+  }
+
+  // map opens and closes the whole map.
+  map(open) {
+    this.mapOpen = open;
+    $("#fullmap", this.root).style.display = open ? "" : "none";
+  }
+
+  drawMap(v, ctx) {
+    const w = this.world;
+    const box = $("#fullmap", this.root);
+    const c = $("canvas", box);
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    // As big as fits, leaving room for the line of words under it.
+    const px = Math.max(4, Math.min((innerWidth * 0.94) / w.w, (innerHeight - (innerHeight < 520 ? 52 : 120)) / w.h));
+    const W = Math.round(w.w * px), H = Math.round(w.h * px);
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr) || !this.mapBase) {
+      c.width = Math.round(W * dpr);
+      c.height = Math.round(H * dpr);
+      c.style.width = `${W}px`;
+      c.style.height = `${H}px`;
+      this.mapBase = this.drawBase(Math.ceil(px * dpr), false);
+    }
+    const g = c.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(this.mapBase, 0, 0, c.width, c.height);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const at = (p) => [(p[0] / CELL) * px, (p[2] / CELL) * px];
+    const small = innerHeight < 520;
+    const label = (text, p, color, size) => {
+      const [x, y] = at(p);
+      g.font = `bold ${size}px system-ui`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.lineWidth = 4;
+      g.strokeStyle = "rgba(0,0,0,0.75)";
+      g.strokeText(text, x, y);
+      g.fillStyle = color;
+      g.fillText(text, x, y);
+    };
+    const middle = (spots) => [0, 1, 2].map((i) => spots.reduce((n, p) => n + p[i], 0) / spots.length);
+    if (this.cfg.mode !== "hostage") for (const [s, p] of Object.entries(w.siteCenter)) label(s, p, "#ffdd66", small ? 22 : 34);
+    label(`${this.names.ct} start`, middle(w.spawns.ct), "#9fd0ff", small ? 10 : 14);
+    label(`${this.names.t} start`, middle(w.spawns.t), "#ffd08a", small ? 10 : 14);
+    if (this.cfg.mode !== "bomb") for (const p of this.rescues()) label("Rescue", p, "#a8f0b0", small ? 10 : 14);
+    this.marks(g, at, v, ctx, small ? 1.2 : 1.6);
+  }
+
+  // rescues finds the middle of each separate rescue zone.
+  rescues() {
+    if (this.rescueOf === this.world) return this.rescueSpots;
+    const w = this.world, seen = new Set(), out = [];
+    for (let j = 0; j < w.h; j++) for (let i = 0; i < w.w; i++) {
+      if (w.grid[j][i] !== "R" || seen.has(`${i},${j}`)) continue;
+      const zone = [], todo = [[i, j]];
+      seen.add(`${i},${j}`);
+      while (todo.length) {
+        const [x, y] = todo.pop();
+        zone.push([x, y]);
+        for (const [a, b] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) if (w.grid[b]?.[a] === "R" && !seen.has(`${a},${b}`)) { seen.add(`${a},${b}`); todo.push([a, b]); }
+      }
+      const mid = (n) => (zone.reduce((t, z) => t + z[n], 0) / zone.length + 0.5) * CELL;
+      if (zone.length > 3) out.push([mid(0), 0, mid(1)]);
+    }
+    this.rescueOf = w;
+    return (this.rescueSpots = out);
+  }
+
+  // marks draws everyone you know about: big is how much larger than on the
+  // radar, and past 1 your teammates get their names.
+  marks(g, at, v, ctx, big = 1) {
+    const me = v.self;
     const s = v.snap;
     for (const hst of s.H || []) {
       if (!hst.a || hst.r) continue;
       const [x, y] = at(hst.pos);
       g.fillStyle = "#ffffff";
-      g.fillRect(x - 2.5, y - 2.5, 5, 5);
+      g.fillRect(x - 2.5 * big, y - 2.5 * big, 5 * big, 5 * big);
     }
     if (s.B && s.B.st !== "carried" && (me?.s === "t" || s.B.st === "planted")) {
       const [x, y] = at(s.B.pos);
       g.fillStyle = s.B.st === "planted" ? (Math.floor(performance.now() / 300) % 2 ? "#ff3030" : "#ffaa00") : "#ffaa00";
-      g.fillRect(x - 3, y - 3, 6, 6);
+      g.fillRect(x - 3 * big, y - 3 * big, 6 * big, 6 * big);
     }
-    for (const p of s.P) {
+    // You last, so you're on top of whoever's beside you.
+    for (const p of [...s.P.filter((o) => o.id !== ctx.me), ...s.P.filter((o) => o.id === ctx.me)]) {
       if (!p.a || p.s === "spec") continue;
       const mine = p.id === ctx.me;
       const friend = p.s === me?.s || me?.s === "spec" || !me;
@@ -306,20 +383,29 @@ export class Hud {
       const [x, y] = at(p.pos);
       g.fillStyle = mine ? "#ffffff" : friend ? (p.s === "ct" ? "#5aa9ff" : "#ffb347") : "#ff4040";
       g.beginPath();
-      g.arc(x, y, mine ? 4 : 3.5, 0, Math.PI * 2);
+      g.arc(x, y, (mine ? 4 : 3.5) * big, 0, Math.PI * 2);
       g.fill();
       if (mine || friend) {
         const yaw = mine ? ctx.yaw : p.y;
         g.strokeStyle = g.fillStyle;
-        g.lineWidth = 2;
+        g.lineWidth = 2 * big;
         g.beginPath();
         g.moveTo(x, y);
-        g.lineTo(x - Math.sin(yaw) * 9, y - Math.cos(yaw) * 9);
+        g.lineTo(x - Math.sin(yaw) * 9 * big, y - Math.cos(yaw) * 9 * big);
         g.stroke();
+        if (big > 1) {
+          g.font = `600 ${mine ? 13 : 11}px system-ui`;
+          g.textAlign = "center";
+          g.textBaseline = "top";
+          g.lineWidth = 3;
+          g.strokeStyle = "rgba(0,0,0,0.7)";
+          g.strokeText(mine ? "You" : p.n, x, y + 8);
+          g.fillText(mine ? "You" : p.n, x, y + 8);
+        }
       }
       if (p.id === s.B?.c && friend) {
         g.fillStyle = "#ffaa00";
-        g.fillRect(x + 3, y - 7, 4, 4);
+        g.fillRect(x + 3 * big, y - 7 * big, 4 * big, 4 * big);
       }
     }
   }

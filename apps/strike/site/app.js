@@ -34,6 +34,7 @@ const sound = new Sound();
 const touch = new Touch(input, {
   menu: () => (hud.boardOpen ? hud.board(false) : unlockFor(openPause)),
   scores: () => hud.board(!hud.boardOpen),
+  map: () => hud.map(!hud.mapOpen),
   buy: () => toggleBuy(),
   view: () => (spec.firstPerson = !spec.firstPerson),
 });
@@ -323,6 +324,7 @@ function leaveMatch() {
   sound.ambience(null);
   hud.closeBuy();
   hud.board(false);
+  hud.map(false);
   for (const id of ["#pausemenu", "#teammenu", "#chatbox", "#clicktoplay"]) $(id).style.display = "none";
   input.unlock();
   awake?.release?.();
@@ -630,11 +632,13 @@ input.on("lock", (locked) => {
 });
 
 function unlockFor(fn) {
+  hud.map(false);
   if (input.locked) { ignoreUnlock = true; input.unlock(); }
   fn();
 }
 
 function openPause() {
+  hud.map(false);
   const sens = input.touch ? input.touchSens : input.sens;
   $("#sens").value = sens;
   $("#sens-v").textContent = sens.toFixed(2);
@@ -648,6 +652,7 @@ $("#sens").oninput = (e) => { input.setSens(Number(e.target.value)); $("#sens-v"
 $("#assist").onchange = (e) => input.setAssist(e.target.checked);
 $("#p-team").onclick = () => { $("#pausemenu").style.display = "none"; $("#teammenu").style.display = ""; };
 $("#p-chat").onclick = () => { $("#pausemenu").style.display = "none"; openChat(false); };
+$("#fullmap").onclick = () => hud.map(false);
 $("#buyclose").onclick = () => { hud.closeBuy(); input.lock(); };
 $("#vol").oninput = (e) => sound.setVolume(Number(e.target.value));
 $("#resume").onclick = () => { $("#pausemenu").style.display = "none"; input.lock(); };
@@ -717,7 +722,8 @@ input.on("key", (k) => {
     const n = Number(k.slice(5));
     if (n >= 1 && n <= 5) input.pickSlot(n);
   } else if (k === "KeyQ") input.pickSlot("last");
-  else if (k === "KeyM") unlockFor(() => ($("#teammenu").style.display = ""));
+  else if (k === "KeyM") hud.map(!hud.mapOpen);
+  else if (k === "KeyT") unlockFor(() => ($("#teammenu").style.display = ""));
   else if (k === "KeyY") openChat(false);
   else if (k === "KeyU") openChat(true);
   else if (k === "Space" && !self?.a) spec.firstPerson = !spec.firstPerson;

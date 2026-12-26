@@ -363,3 +363,20 @@ body.touch #topbar .team { min-width: 0; }
 @media (max-width: 560px) { body.touch .maps { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 1000px) { .lobby-body { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .lobby-body .panel { padding: 16px 14px; } .you input { width: 150px; } }
+
+/* ---------- the whole map ---------- */
+#fullmap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; padding: 8px 8px 4px; border-radius: 10px; background: rgba(8,11,14,0.78); border: 1px solid var(--line); text-align: center; }
+#fullmap canvas { display: block; opacity: 0.94; }
+#fullmap p { margin: 4px 0 2px; font-size: 13px; color: #c5cdd4; }
+body.touch #fullmap { pointer-events: auto; touch-action: none; }
+#maphint { position: absolute; left: 206px; top: 20px; font-size: 13px; background: rgba(0,0,0,0.55); }
+#touch #tmap { position: absolute; left: 14px; top: 14px; width: 220px; height: 200px; background: none; border: 0; }
+@media (max-height: 520px) {
+  body.touch #touch #tmap { width: 132px; height: 120px; }
+  body.touch #fullmap { padding: 4px 4px 0; }
+  body.touch #fullmap p { font-size: 11px; margin: 1px 0; }
+}
+#fullmap p i { display: inline-block; width: 9px; height: 9px; margin: 0 3px 0 12px; }
+#fullmap .sq { background: #fff; }
+#fullmap .foe { background: #ff4040; border-radius: 50%; }
+#fullmap .bomb { background: #ffaa00; }

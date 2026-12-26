@@ -114,6 +114,7 @@
             <dt>Fire</dt><dd>Hold to shoot, and drag it to keep aiming. There's one on each side</dd>
             <dt>Gun names</dt><dd>Tap to switch, hold to drop</dd>
             <dt>Buy</dt><dd>Shows up where you start a round</dd>
+            <dt>Small map</dt><dd>Tap it to see the whole map</dd>
           </dl>
         </div>
         <div class="panel keys no-touch">
@@ -123,7 +124,7 @@
             <dt>Space</dt><dd>Jump</dd><dt>Ctrl / C</dt><dd>Crouch</dd><dt>Shift</dt><dd>Walk quietly</dd>
             <dt>R</dt><dd>Reload</dd><dt>, and .</dt><dd>Buy ammo: main gun, pistol</dd><dt>E</dt><dd>Use: defuse, hostage, pick up</dd><dt>G</dt><dd>Drop weapon</dd>
             <dt>1–5 · wheel</dt><dd>Switch weapon</dd><dt>Q</dt><dd>Last weapon</dd><dt>B</dt><dd>Buy menu</dd>
-            <dt>Tab</dt><dd>Scores</dd><dt>M</dt><dd>Choose team</dd><dt>Y / U</dt><dd>Chat · team chat</dd><dt>Esc</dt><dd>Menu</dd>
+            <dt>Tab</dt><dd>Scores</dd><dt>M</dt><dd>Whole map</dd><dt>T</dt><dd>Choose team</dd><dt>Y / U</dt><dd>Chat · team chat</dd><dt>Esc</dt><dd>Menu</dd>
           </dl>
         </div>
       </div>
@@ -136,6 +137,7 @@
   <!-- In-game HUD -->
   <section id="hud">
     <canvas id="radar" width="220" height="200"></canvas>
+    <kbd id="maphint" class="no-touch">M</kbd>
     <div id="topbar">
       <div class="team ct"><span id="side-ct-name"></span><b id="score-ct">0</b><span id="alive-ct" class="alive"></span></div>
       <div class="mid"><div id="clock">0:00</div><div id="round-n"></div></div>
@@ -169,6 +171,11 @@
     <div id="buymenu" style="display:none">
       <header><h2>Buy</h2><span class="cash"></span><span class="hint no-touch">Click to buy · <kbd>B</kbd> or <kbd>Esc</kbd> to close</span><button type="button" id="buyclose" aria-label="Close">✕</button></header>
       <div class="cols"></div>
+    </div>
+
+    <div id="fullmap" style="display:none">
+      <canvas></canvas>
+      <p><i class="sq"></i> hostage <i class="foe"></i> enemy your team can see <i class="bomb"></i> bomb<br><span class="no-touch"><kbd>M</kbd> to close · you can keep moving</span><span class="only-touch">Tap the map to close</span></p>
     </div>
 
     <div id="board" style="display:none">
@@ -205,6 +212,7 @@
     <!-- Thumbs -->
     <div id="touch">
       <div id="tstick"><div id="tknob"></div></div>
+      <button data-do="map" id="tmap" aria-label="Whole map"></button>
       <div id="ttop">
         <button data-do="menu" aria-label="Menu">☰</button>
         <button data-do="scores" aria-label="Scores">🏆</button>
