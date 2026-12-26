@@ -337,8 +337,9 @@ export class Rig {
   }
 
   _buildHeadwear(look) {
-    const neck = this._neck;
-    const P = (name, mesh, pos, mat, rot = null) => this._part(name, mesh, neck, pos, mat, rot);
+    // On a joint of its own, so it can come off.
+    const hat = this._hat = this._joint("Headwear", this._neck, V.zero);
+    const P = (name, mesh, pos, mat, rot = null) => this._part(name, mesh, hat, pos, mat, rot);
     switch (look.head) {
       case Headwear.Helmet: {
         const shell = [look.helmet, GLOSS];
@@ -502,6 +503,9 @@ export class Rig {
   }
 
   get current() { return this._anim; }
+
+  /** Cap or sun hat on or off. A helmet stays on: there is no hair modelled under it. */
+  wearHat(on) { this._hat.scale.setScalar(on || this._look.head === Headwear.Helmet ? 1 : 1e-4); }
 
   /**
    * Places the character (Unity world position) and turns it to face a world direction (ignores Y).

@@ -91,6 +91,7 @@ function setup() {
       rig.play(Anim.Swing, () => plan(t, p), plan, 0);
     };
   } else if (f.bowl) {
+    rig.wearHat(false);
     const m = state.left ? -1 : 1, spin = !!f.spin;
     hit = v3(-0.22 * m, spin ? 1.95 : 2.2, 0.35);
     const plan = planBowl(rig, { release: hit, creaseZ: 0, left: state.left, spin });
@@ -102,6 +103,7 @@ function setup() {
       ball.position.copy(t < 0 ? rig.palm(state.left) : V.add(hit, V.mul(v3(0.01, -0.08, 1), t * (spin ? 22 : 38))));
     };
   } else {
+    rig.wearHat(true);
     rig.place(V.zero, V.back);
     hit = f.take ? v3(-f.take.x, f.take.y, -f.take.z) : f.dive ? v3(-f.dive.x, f.dive.y, -f.dive.z) : V.zero;
     const vel = f.vel ? v3(-f.vel.x, f.vel.y, -f.vel.z) : v3(4, 0, 12);

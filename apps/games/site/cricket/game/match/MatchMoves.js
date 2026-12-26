@@ -56,6 +56,8 @@ export class MatchMoves {
       run: bowlerRun(Geometry.bowlerPoppingZ, this._runUpDur, spin ? 4.2 : medium ? 6.4 : 7.2, spin),
       plan: null, release: Conv.toUnity(release), spin,
     };
+    // Nobody bowls in a hat; whoever bowled last over gets theirs back.
+    for (const r of this._rigs.values()) r.wearHat(r !== rig);
     rig.place(this._bowlerAt(-this._runUpDur), V.forward);
     rig.idle();
   }
