@@ -1,0 +1,12 @@
+title: Swara
+description: Learn music with a guru who listens. It plays a phrase, you sing or play it back, and it makes the next one for you. Every tune is shown as sheet music and as South Indian swaras, for ages 4 to 99.
+kind: static
+icon: /icon.svg
+tags: [family, kids, learning, music]
+# Only site/ is published; test/ holds checks for the theory, the listening and the guru.
+output: site
+# llm for the guru (what to say, what to play next, answers to questions),
+# speech for the guru's voice.
+capabilities: [llm, speech]
+# A lesson asks for a new phrase every ten seconds or so.
+llm_per_10_minutes: 120

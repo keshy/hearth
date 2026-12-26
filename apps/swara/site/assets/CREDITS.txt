@@ -1,0 +1,8 @@
+piano/, violin/, flute/  Single notes from the FluidR3 GM soundfont by Frank Wen,
+                         as MP3s from github.com/gleitz/midi-js-soundfonts.
+                         Creative Commons Attribution 3.0.
+Bravura.woff2            Bravura music font, Steinberg Media Technologies.
+                         SIL Open Font License 1.1 (OFL.txt).
+voice.wav, talk/         Made for this app with the house's Gemini voice
+                         (tools/make-voice.mjs, tools/make-talk.mjs).
+The tanpura is synthesized in js/sound.js.
