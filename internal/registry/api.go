@@ -18,7 +18,7 @@ const (
 // non-private app can be granted; without this section a grant covers all of
 // the app's stored data (and its game rooms, if it has them), described
 // generically. With it, the app can describe and narrow its data, and offer
-// computed answers from its own JavaScript.
+// computed answers and actions from its own JavaScript.
 type API struct {
 	Summary string `yaml:"summary,omitempty" json:"summary,omitempty"`
 	// Data keys (or prefixes ending in *, like story-*) the app offers. Nil
@@ -26,6 +26,8 @@ type API struct {
 	Data    map[string]APIData    `yaml:"data,omitempty" json:"data,omitempty"`
 	Compute map[string]APICompute `yaml:"compute,omitempty" json:"compute,omitempty"`
 	Rooms   *APIRooms             `yaml:"rooms,omitempty" json:"rooms,omitempty"`
+	// Actions are for keys granted read + action.
+	Actions map[string]APIAction `yaml:"actions,omitempty" json:"actions,omitempty"`
 }
 
 type APIData struct {
@@ -49,6 +51,25 @@ type APICompute struct {
 	// passed to the function as its second argument (null when unset), so
 	// the code itself never touches files.
 	Data   string         `yaml:"data,omitempty" json:"data,omitempty"`
+	Schema map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
+}
+
+// APIAction is a function exported by one of the app's published modules that
+// changes the app's own data in one particular way ("add a receipt"). It runs
+// on the server like a computed answer, as fn(body, data, {key}): body is the
+// request's JSON, data the stored values listed in Data by key, and key the
+// name of the API key that asked. It returns {save: {key: value}, answer}.
+// The gateway writes what's in save, only to keys Data covers, and it can't
+// delete anything.
+type APIAction struct {
+	// Does completes "read + action lets it ...", as in "add receipts".
+	Does        string `yaml:"does" json:"does"`
+	Description string `yaml:"description" json:"description"`
+	Module      string `yaml:"module" json:"module"`
+	// Data keys, or prefixes ending in *, that the action reads and may write.
+	Data []string `yaml:"data" json:"data"`
+	// JSON Schemas of the request body and the answer, for the OpenAPI spec.
+	Body   map[string]any `yaml:"body" json:"body"`
 	Schema map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
 }
 
@@ -106,8 +127,8 @@ func (api *API) clean(a *App) error {
 		if c.Description == "" || len(c.Description) > 1000 {
 			return fmt.Errorf("api.compute %s: description is required, 1000 characters or fewer", name)
 		}
-		m := path.Clean(strings.TrimPrefix(c.Module, "/"))
-		if !strings.HasSuffix(m, ".js") || strings.HasPrefix(m, "../") || m == "." {
+		m, ok := cleanModule(c.Module)
+		if !ok {
 			return fmt.Errorf("api.compute %s: module must be a .js file in the published site", name)
 		}
 		c.Module = m
@@ -134,10 +155,68 @@ func (api *API) clean(a *App) error {
 		}
 		api.Compute[name] = c
 	}
+	for name, c := range api.Actions {
+		if !apiNameRE.MatchString(name) {
+			return fmt.Errorf("api.actions %q: name must be a short camelCase word", name)
+		}
+		c.Does, c.Description = strings.TrimSpace(c.Does), strings.TrimSpace(c.Description)
+		if c.Does == "" || len(c.Does) > 80 {
+			return fmt.Errorf("api.actions %s: does is required, 80 characters or fewer", name)
+		}
+		if c.Description == "" || len(c.Description) > 1000 {
+			return fmt.Errorf("api.actions %s: description is required, 1000 characters or fewer", name)
+		}
+		m, ok := cleanModule(c.Module)
+		if !ok {
+			return fmt.Errorf("api.actions %s: module must be a .js file in the published site", name)
+		}
+		c.Module = m
+		if len(c.Data) == 0 {
+			return fmt.Errorf("api.actions %s: data must list the keys it reads and may write", name)
+		}
+		for _, k := range c.Data {
+			if !apiKeyRE.MatchString(k) && !apiPrefixRE.MatchString(k) {
+				return fmt.Errorf("api.actions %s: data %q: use a data key, or a prefix ending in *", name, k)
+			}
+		}
+		if len(c.Body) == 0 {
+			return fmt.Errorf("api.actions %s: body must be the request's JSON Schema", name)
+		}
+		api.Actions[name] = c
+	}
 	if api.Rooms != nil && !a.Has(CapRooms) {
 		return errors.New("api.rooms needs the rooms capability")
 	}
 	return nil
+}
+
+func cleanModule(m string) (string, bool) {
+	m = path.Clean(strings.TrimPrefix(m, "/"))
+	return m, strings.HasSuffix(m, ".js") && !strings.HasPrefix(m, "../")
+}
+
+// Covers reports whether an action may read and write a stored data key.
+func (c APIAction) Covers(key string) bool {
+	for _, k := range c.Data {
+		p, prefix := strings.CutSuffix(k, "*")
+		if key == k || (prefix && strings.HasPrefix(key, p) && len(key) > len(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ActionNames returns the app's own actions in a stable order.
+func (api *API) ActionNames() []string {
+	if api == nil {
+		return nil
+	}
+	names := make([]string, 0, len(api.Actions))
+	for k := range api.Actions {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Entries returns the declared data keys and prefixes in a stable order.

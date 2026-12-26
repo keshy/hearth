@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"appshome/internal/builder"
 	"appshome/internal/caddy"
@@ -55,6 +56,36 @@ func (s *Server) callingApp(w http.ResponseWriter, r *http.Request) (registry.Ap
 
 func (s *Server) dataPath(app, key string) string {
 	return filepath.Join(s.cfg.AppDataDir(), app, key+".json")
+}
+
+// lockData keeps an app's data writes one at a time, so an action that reads,
+// works something out and saves can't interleave with a page saving.
+func (s *Server) lockData(app string) (unlock func()) {
+	v, _ := s.dataMus.LoadOrStore(app, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// putData stores one value, returning the HTTP status to answer with if it
+// can't. The caller holds the app's data lock.
+func (s *Server) putData(app, key string, b []byte) (int, error) {
+	if len(b) > maxValueBytes {
+		return http.StatusRequestEntityTooLarge, errors.New("values are limited to 256 KB")
+	}
+	dir := filepath.Join(s.cfg.AppDataDir(), app)
+	if _, err := os.Stat(s.dataPath(app, key)); errors.Is(err, os.ErrNotExist) {
+		if entries, _ := os.ReadDir(dir); len(entries) >= maxKeysPerApp {
+			return http.StatusInsufficientStorage, errors.New("this app already has the maximum number of keys")
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if err := config.WriteFileAtomic(s.dataPath(app, key), b, 0o644); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusOK, nil
 }
 
 func (s *Server) dataList(w http.ResponseWriter, r *http.Request) {
@@ -119,19 +150,9 @@ func (s *Server) dataPut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "body must be JSON")
 		return
 	}
-	dir := filepath.Join(s.cfg.AppDataDir(), a.Name)
-	if _, err := os.Stat(s.dataPath(a.Name, key)); errors.Is(err, os.ErrNotExist) {
-		if entries, _ := os.ReadDir(dir); len(entries) >= maxKeysPerApp {
-			writeErr(w, http.StatusInsufficientStorage, "this app already has the maximum number of keys")
-			return
-		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := config.WriteFileAtomic(s.dataPath(a.Name, key), b, 0o644); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	defer s.lockData(a.Name)()
+	if code, err := s.putData(a.Name, key, b); err != nil {
+		writeErr(w, code, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"saved": key})
@@ -147,6 +168,7 @@ func (s *Server) dataDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad key")
 		return
 	}
+	defer s.lockData(a.Name)()
 	os.Remove(s.dataPath(a.Name, key))
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": key})
 }

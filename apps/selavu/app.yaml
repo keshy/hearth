@@ -13,3 +13,72 @@ llm_per_10_minutes: 60
 # image_per_day allows receipt photos without the admin password (5 a day
 # per unit), and Selavu never paints, so this is 60 receipts a day.
 image_per_day: 12
+api:
+  summary: The household's spending for the past year, from receipts. Read the receipts, stores and settings, or add a receipt.
+  data:
+    stores:
+      name: stores
+      description: Every store in the books, with its id, address and place on the map. Receipts name a store by storeId.
+      schema: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, chain: {type: string}, address: {type: string}, city: {type: string}, lat: {type: [number, "null"]}, lng: {type: [number, "null"]}}}}
+    settings:
+      name: settings
+      description: The home address (used for distances to stores) and the usual currency.
+    r-*:
+      name: receipts
+      description: One month of receipts, as r-YYYY-MM (like r-2026-12). A very full month continues in r-YYYY-MM-2, r-YYYY-MM-3 and so on. Each receipt has its date, storeId, items with prices paid, tax and total.
+      schema: {type: object, properties: {receipts: {type: array, items: {type: object}}}}
+  actions:
+    addReceipt:
+      does: add receipts
+      module: js/api.js
+      data: [stores, settings, r-*]
+      description: >-
+        Adds one receipt to the household's books. The store is matched by name and address, or added if it's new.
+        A receipt from the same store, day and total as one already there isn't added twice; the answer then has
+        already set to true and the existing receipt. Give the items when they're known, since Selavu tracks each
+        item's price by store. Receipts can't be changed or deleted this way.
+      body:
+        type: object
+        required: [store, date]
+        properties:
+          store:
+            type: object
+            required: [name]
+            properties:
+              name: {type: string, description: "As people call it, like Costco."}
+              chain: {type: string}
+              address: {type: string, description: Street address.}
+              city: {type: string}
+              lat: {type: number}
+              lng: {type: number}
+          date: {type: string, format: date, description: "Day of purchase, YYYY-MM-DD, within the last year."}
+          time: {type: string, description: "HH:MM, 24-hour."}
+          items:
+            type: array
+            maxItems: 300
+            items:
+              type: object
+              required: [item]
+              properties:
+                item: {type: string, description: "Plain product name with its size, like Whole Milk, 1 gal. Use the name already in the books for the same product."}
+                name: {type: string, description: The text as printed on the receipt.}
+                category: &category
+                  type: string
+                  enum: [Produce, Dairy & eggs, Meat & seafood, Bakery, Pantry, Snacks & sweets, Beverages, Frozen, Household, Personal care, Baby & kids, Health & pharmacy, Dining out, Fuel & transport, Clothing, Electronics, Home & garden, Other]
+                qty: {type: number, description: "How many, or the weight. 1 if left out."}
+                unit: {type: string, enum: [each, lb, kg, oz, g, gal, L, ml, dozen, pack]}
+                unit_price: {type: number, description: Price of one unit.}
+                total: {type: number, description: What was paid for the line. Give this or unit_price.}
+          subtotal: {type: number}
+          tax: {type: number}
+          total: {type: number, description: "What was paid in all. Worked out from the items and tax if left out; required without items."}
+          currency: {type: string, description: "Three letters, like USD. The household's own if left out."}
+          category: *category
+          payment: {type: string, description: "Like Visa or Cash."}
+          note: {type: string}
+          again: {type: boolean, description: "True to add it even though the same store, day and total is already there."}
+      schema:
+        type: object
+        properties:
+          already: {type: boolean, description: True if it was in the books and nothing was added.}
+          receipt: {type: object, description: The receipt as stored.}

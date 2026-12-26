@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { byCategory, catalog, insights, months, search, storeSummary, unitPrice } from "../site/js/stats.js";
 import { clean, mismatch, readerSystem } from "../site/js/receipts.js";
 import { cutoff, parts, storeId } from "../site/js/store.js";
+import { addReceipt } from "../site/js/api.js";
 import { context, prompt, render, system } from "../site/js/assistant.js";
 import { jsonIn } from "../site/js/llm.js";
 
@@ -125,4 +126,56 @@ test("the assistant always knows where home is, or that it isn't set", () => {
   const s = system({ ...base, settings: { home: { address: "42 Home Lane", lat: 37.38, lng: -122.08 } } }, "plan a trip");
   assert.match(s, /Home: 42 Home Lane \(37\.3800, -122\.0800\)/);
   assert.match(s, /every trip starts and ends at home/);
+});
+
+// ---------- the API's addReceipt ----------
+
+const NOW = new Date(2026, 11, 25, 9, 30);
+const milk = { store: { name: "SAFEWAY", address: "1 Main St" }, date: "2026-12-24", items: [{ item: "Whole Milk, 1 gal", category: "Dairy & eggs", unit_price: 5.5, qty: 2 }], tax: 0.5 };
+const refused = (body, data = {}) => { try { addReceipt(body, data, {}, NOW); } catch (e) { return e.status; } return 0; };
+
+test("an API key can add a receipt to a store in the books", () => {
+  const before = { receipts: [{ id: "old", date: "2026-12-01", storeId: "costco", total: 3, items: [] }] };
+  const { save, answer } = addReceipt(milk, { stores, settings: { currency: "USD" }, "r-2026-12": before }, { key: "muse" }, NOW);
+  assert.deepEqual(Object.keys(save), ["r-2026-12"]);
+  assert.equal(save["r-2026-12"].receipts.length, 2);
+  assert.equal(save["r-2026-12"].receipts[0].id, "old");
+  const r = answer.receipt;
+  assert.equal(answer.already, false);
+  assert.equal(r.storeId, "safeway");
+  assert.equal(r.items[0].total, 11);
+  assert.equal(r.total, 11.5);
+  assert.equal(r.addedBy, "muse");
+  assert.match(r.id, /^[a-z0-9]{14,}$/);
+});
+
+test("the same receipt isn't added twice unless asked", () => {
+  const first = addReceipt(milk, { stores }, {}, NOW);
+  const data = { stores, ...first.save };
+  const second = addReceipt(milk, data, {}, NOW);
+  assert.deepEqual(second.save, {});
+  assert.equal(second.answer.already, true);
+  assert.equal(second.answer.receipt.id, first.answer.receipt.id);
+  assert.equal(addReceipt({ ...milk, again: true }, data, {}, NOW).save["r-2026-12"].receipts.length, 2);
+});
+
+test("a new store joins the others, in the first books too", () => {
+  const { save, answer } = addReceipt({ store: { name: "Trader Joe's", city: "San Jose" }, date: "2026-12-25", total: 20 }, { stores }, {}, NOW);
+  assert.equal(save.stores.length, 3);
+  assert.equal(save.stores[2].id, answer.receipt.storeId);
+  assert.equal(addReceipt({ store: { name: "X" }, date: "2026-12-25", total: 1 }, {}, {}, NOW).save.stores.length, 1);
+});
+
+test("a full month continues in the next part", () => {
+  const big = { receipts: [{ id: "big", date: "2026-12-02", storeId: "costco", total: 1, items: [], note: "x".repeat(210000) }] };
+  assert.deepEqual(Object.keys(addReceipt(milk, { stores, "r-2026-12": big }, {}, NOW).save), ["r-2026-12-2"]);
+  assert.deepEqual(Object.keys(addReceipt(milk, { stores, "r-2026-12": big, "r-2026-12-2": big }, {}, NOW).save), ["r-2026-12-3"]);
+});
+
+test("bad receipts are refused, not guessed at", () => {
+  for (const bad of [
+    {}, { ...milk, store: { name: " " } }, { ...milk, date: "yesterday" }, { ...milk, date: "2026-02-31" }, { ...milk, date: "2026-12-26" },
+    { ...milk, date: "2025-01-01" }, { ...milk, items: [], tax: 0 }, { ...milk, total: "12" }, { ...milk, total: -4 },
+    { ...milk, items: [{ item: "Milk" }] }, { ...milk, items: "milk" },
+  ]) assert.equal(refused(bad, { stores }), 400, JSON.stringify(bad));
 });

@@ -54,6 +54,7 @@ type Server struct {
 	live        liveStore
 	keys        *apikeys.Store
 	gw          gatewayState
+	dataMus     sync.Map // app name to the *sync.Mutex its data writes hold
 }
 
 func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *Health, b *builder.Builder, reload func() error, logger *log.Logger) (*Server, error) {

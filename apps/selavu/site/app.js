@@ -1,4 +1,4 @@
-import { books, forgetPhoto, monthOf, newId, photoURL, shrink, storeId, uploadPhoto } from "./js/store.js";
+import { books, forgetPhoto, matchStore as storeIn, monthOf, newId, photoURL, sameReceipt, shrink, storeId, uploadPhoto } from "./js/store.js";
 import { CATEGORY_NAMES, byCategory, catalog, categoryEmoji, distanceKm, insights, itemKey, money, months, search, storeSummary } from "./js/stats.js";
 import { clean, geocode, mismatch, placeName, readerSystem } from "./js/receipts.js";
 import { callLLM, jsonIn } from "./js/llm.js";
@@ -232,6 +232,7 @@ function receiptView(id) {
           el("tr", { class: "sum" }, el("td", { colspan: 3, text: "Total" }), el("td", { class: "num", text: fmt(r.total) })))),
       gap ? el("p", { class: "notice warn", text: `The lines and tax come to ${fmt(r.total - gap)}, ${fmt(Math.abs(gap))} ${gap > 0 ? "less" : "more"} than the total. Edit the receipt if a line was missed.` }) : null,
       r.note ? el("p", { class: "muted", text: `📝 ${r.note}` }) : null,
+      r.addedBy ? el("p", { class: "muted", text: `Added by ${r.addedBy}, through the API.` }) : null,
       el("div", { class: "row-end" },
         el("button", { type: "button", class: "danger", onclick: () => removeReceipt(r) }, "Delete"),
         el("button", { type: "button", class: "ghost", onclick: () => editReceipt(r) }, "Edit"))));
@@ -243,9 +244,16 @@ function view(src) {
 }
 $("viewer").addEventListener("click", () => $("viewer").close());
 
+// reload picks up what other devices and API keys have saved. Months and the
+// store list are saved whole, so this runs right before every save.
+async function reload() {
+  state.data = await books.load();
+}
+
 async function removeReceipt(r) {
   if (!confirm(`Delete this receipt from ${storeName(r.storeId)} (${fmt(r.total)})?`)) return;
   try {
+    await reload();
     state.data.receipts = state.data.receipts.filter((x) => x.id !== r.id);
     state.data.monthKeys = await books.saveMonth(monthOf(r.date), state.data.receipts, state.data.monthKeys);
     if (r.image) forgetPhoto(r.image);
@@ -321,13 +329,11 @@ async function read(job) {
 }
 
 function matchStore(s) {
-  const n = itemKey(s.name), a = itemKey(s.address).slice(0, 14);
-  return state.data.stores.find((x) => itemKey(x.name) === n && (!a || !x.address || itemKey(x.address).slice(0, 14) === a))
-    || state.data.stores.find((x) => itemKey(x.name) === n && x.city && itemKey(x.city) === itemKey(s.city) && !s.address);
+  return storeIn(state.data.stores, s);
 }
 
 function findDuplicate(r, sid) {
-  return sid && state.data.receipts.find((x) => x.storeId === sid && x.date === r.date && Math.abs(Number(x.total) - Number(r.total)) < 0.01);
+  return sid && sameReceipt(state.data.receipts, r, sid);
 }
 
 function addView(v) {
@@ -437,11 +443,14 @@ async function save(job, button) {
   button.textContent = "Saving…";
   try {
     const store = await resolveStore(r.store);
+    await job.upload;
+    await reload();
     const old = job.edit && state.data.receipts.find((x) => x.id === job.edit);
     const rec = {
       id: old?.id || newId(), date: r.date, time: r.time, storeId: store.id, storeName: store.name, category: r.category,
       items: r.items, subtotal: Math.round(r.items.reduce((a, l) => a + l.total, 0) * 100) / 100, tax: Number(r.tax) || 0, total: Number(r.total),
       currency: r.currency, payment: r.payment, note: r.note, image: job.photoKey && (old || (await job.upload)) ? job.photoKey : old?.image || "", added: old?.added || Date.now(),
+      ...(old?.addedBy ? { addedBy: old.addedBy } : {}),
     };
     state.data.receipts = [rec, ...state.data.receipts.filter((x) => x.id !== rec.id)].sort((a, b) => b.date.localeCompare(a.date) || b.added - a.added);
     if (old && monthOf(old.date) !== monthOf(rec.date)) state.data.monthKeys = await books.saveMonth(monthOf(old.date), state.data.receipts, state.data.monthKeys);
@@ -469,6 +478,7 @@ async function resolveStore(s) {
   if (!where && s.address) where = await geocode(`${s.name} ${s.city}`);
   if (!where && s.lat != null) where = { lat: s.lat, lng: s.lng };
   const store = { id, name: s.name.trim(), chain: s.chain || "", address: s.address.trim(), city: s.city.trim(), lat: where?.lat ?? existing?.lat ?? null, lng: where?.lng ?? existing?.lng ?? null };
+  await reload();
   state.data.stores = [...state.data.stores.filter((x) => x.id !== id), store];
   await books.saveStores(state.data.stores);
   return store;
@@ -653,8 +663,9 @@ async function editStore(store) {
   if (city == null) return;
   const where = await geocode([address, city].filter(Boolean).join(", ")) || await geocode(`${name} ${city}`);
   const next = { ...store, name: name.trim() || store.name, address: address.trim(), city: city.trim(), lat: where?.lat ?? store.lat, lng: where?.lng ?? store.lng };
-  state.data.stores = state.data.stores.map((x) => (x.id === store.id ? next : x));
   try {
+    await reload();
+    state.data.stores = state.data.stores.map((x) => (x.id === store.id ? next : x));
     await books.saveStores(state.data.stores);
     derive();
     toast(where ? "Store updated and placed on the map." : "Store updated. Couldn't find that address on the map.");

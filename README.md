@@ -327,6 +327,13 @@ api:
       description: The panchangam for a day at home ...
       params:
         date: {description: "A day, YYYY-MM-DD.", pattern: '\d{4}-\d{2}-\d{2}'}
+  actions:
+    addReceipt:               # POST /v1/apps/selavu/actions/addReceipt
+      does: add receipts      # shown on the admin page
+      module: js/api.js       # exports function addReceipt(body, data, {key})
+      data: [stores, settings, r-*]   # the keys it's given, and all it may write
+      description: Adds one receipt to the household's books ...
+      body: {type: object, required: [store, date], properties: {...}}
 ```
 
 A computed answer runs the app's own JavaScript modules on the server
@@ -340,16 +347,23 @@ reading anything itself. Code can refuse with a status, as in
 `throw Object.assign(new Error("no profile x"), { status: 404 })` (400 or 404).
 Naal answers `today` and Astroscience answers `chart` for a saved profile
 (its chart, dasha periods and reading) with the same code their pages run.
-Builder-made apps can't add computed answers.
+Builder-made apps can't add computed answers or actions.
+
+An action runs the same way, with the request's JSON body, the stored values
+its `data` list covers, and the name of the API key. It returns
+`{ save: { key: value }, answer }`; the gateway checks that every key in `save`
+is on the list, writes them, and sends `answer` back. The app's data is locked
+from reading to writing. An action can't delete keys or touch other data.
 
 **Access levels.** A key's grant for an app is one of:
 
 - **read**: look at what the app offers (its data, game rooms and computed
   answers). Nothing changes.
-- **read + action**: also take the app's actions, things done in the house
-  through platform services. Actions never change stored data. Today the one
-  action is playing songs on the home's speakers and TVs (Hearth Connect), for
-  apps with the `connect` capability, such as Naal.
+- **read + action**: also take the app's actions. Two kinds exist: playing
+  songs on the home's speakers and TVs (Hearth Connect), for apps with the
+  `connect` capability, such as Naal; and the app's own, declared under
+  `actions:`, such as adding a receipt to Selavu. Those are the only ways a key
+  can change an app's stored data; there's no general write or delete.
 
 Everything a key can reach is one entry in the gateway's resource table
 (`internal/web/gwops.go`): a platform service with the permission it needs and

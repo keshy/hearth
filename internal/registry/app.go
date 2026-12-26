@@ -275,6 +275,9 @@ func (a *App) Clean() error {
 		if a.Private || a.Kind == KindLink {
 			return errors.New("private and link apps can't offer an api")
 		}
+		if a.Generated && len(a.API.Actions) > 0 {
+			return errors.New("generated apps can't offer actions")
+		}
 		if a.Generated && len(a.API.Compute) > 0 {
 			return errors.New("generated apps can't offer computed answers")
 		}

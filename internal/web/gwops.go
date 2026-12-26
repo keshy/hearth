@@ -5,12 +5,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"appshome/internal/apikeys"
 	"appshome/internal/connect"
+	"appshome/internal/jsmod"
 	"appshome/internal/registry"
 )
 
@@ -21,8 +24,9 @@ import (
 //
 //	read  look, never change anything
 //	act   read, plus the app's actions: things done in the house through
-//	      platform services (play a song on a speaker), never changes to
-//	      stored data
+//	      platform services (play a song on a speaker), and the changes to
+//	      its own data the app declares (add a receipt), never a free hand
+//	      to write or delete stored values
 //
 // Apps don't write authorization code; a request passes authorize (grant,
 // app, resource offered, permission) before any handler runs. Actions are
@@ -102,6 +106,19 @@ func (s *Server) gwResources() []gwResource {
 				{"POST", "/actions/speakers/{device}/{action}", s.gwSpeakerAction},
 			},
 			Spec: specSpeakers,
+		},
+		{
+			Noun: "actions of its own", Scope: apikeys.Act,
+			Offered: func(a registry.App) bool { return len(a.API.ActionNames()) > 0 },
+			Offers: func(a registry.App) string {
+				var does []string
+				for _, n := range a.API.ActionNames() {
+					does = append(does, a.API.Actions[n].Does)
+				}
+				return strings.Join(does, ", ")
+			},
+			Routes: []gwRoute{{"POST", "/actions/{name}", s.gwAppAction}},
+			Spec:   specAppActions,
 		},
 	}
 }
@@ -242,6 +259,102 @@ func (s *Server) gwSpeakerAction(w http.ResponseWriter, r *http.Request, c gwCal
 		writeErr(w, http.StatusBadGateway, err.Error())
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"device": d.Device, "status": st})
+	}
+}
+
+// ---------- an app's own actions ----------
+
+// gwAppAction runs one of the app's declared actions and saves what it asks
+// to, holding the app's data lock from reading to writing. All of it is
+// checked before any of it is written.
+func (s *Server) gwAppAction(w http.ResponseWriter, r *http.Request, call gwCall) {
+	a, name := call.App, r.PathValue("name")
+	c, ok := a.API.Actions[name]
+	if !ok {
+		writeErr(w, http.StatusNotFound, a.Name+" has no action called "+name)
+		return
+	}
+	var body map[string]any
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body == nil {
+		writeErr(w, http.StatusBadRequest, "send a JSON object, up to 64 KB")
+		return
+	}
+	prog, err := jsmod.Load(s.engine.LiveDir(a.Name), c.Module)
+	if err != nil {
+		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+		writeErr(w, http.StatusInternalServerError, a.Name+"'s code couldn't be loaded")
+		return
+	}
+
+	defer s.lockData(a.Name)()
+	data := map[string]json.RawMessage{}
+	entries, _ := os.ReadDir(filepath.Join(s.cfg.AppDataDir(), a.Name))
+	for _, e := range entries {
+		key, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || e.IsDir() || !keyRE.MatchString(key) || !c.Covers(key) {
+			continue
+		}
+		b, err := os.ReadFile(s.dataPath(a.Name, key))
+		if err != nil || !json.Valid(b) {
+			// Working from part of the data could overwrite the rest.
+			s.log.Printf("gateway: %s %s: can't read %s: %v", a.Name, name, key, err)
+			writeErr(w, http.StatusInternalServerError, "couldn't read "+a.Name+"'s data")
+			return
+		}
+		data[key] = b
+	}
+	raw, err := prog.Call(name, []any{body, data, map[string]string{"key": call.Key.Name}}, jsmod.Env{Globals: jsGlobals, Zone: localZoneName(), Timeout: computeTimeout})
+	var jerr *jsmod.Error
+	if errors.As(err, &jerr) {
+		writeErr(w, jerr.Status, jsErrLine(jerr))
+		return
+	}
+	var out struct {
+		Save   map[string]json.RawMessage `json:"save"`
+		Answer any                        `json:"answer"`
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &out)
+	}
+	for key, v := range out.Save {
+		if err == nil && (!keyRE.MatchString(key) || !c.Covers(key) || len(v) > maxValueBytes) {
+			err = errors.New("may not save " + key)
+		}
+	}
+	if err != nil {
+		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+		writeErr(w, http.StatusInternalServerError, a.Name+" couldn't do that: "+jsErrLine(err))
+		return
+	}
+	keys := make([]string, 0, len(out.Save))
+	for key := range out.Save {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if code, err := s.putData(a.Name, key, out.Save[key]); err != nil {
+			s.log.Printf("gateway: %s %s: saving %s: %v", a.Name, name, key, err)
+			writeErr(w, code, "couldn't save: "+err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out.Answer)
+}
+
+func specAppActions(k *specKit) {
+	for _, name := range k.app.API.ActionNames() {
+		c := k.app.API.Actions[name]
+		schema := c.Schema
+		if schema == nil {
+			schema = map[string]any{"type": "object"}
+		}
+		k.add("POST", "/actions/"+name, map[string]any{
+			"operationId": k.id(name),
+			"summary":     firstSentence(c.Description),
+			"description": c.Description,
+			"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": c.Body}}},
+			"responses":   k.responses("Done.", schema),
+		})
 	}
 }
 

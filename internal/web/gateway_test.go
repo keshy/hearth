@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -740,5 +742,121 @@ func TestGatewayActions(t *testing.T) {
 	}
 	if !strings.Contains(adminReq(s, "GET", "/api-access", nil, true).Body.String(), "Radio · read &#43; action") {
 		t.Error("the key list should name the access level")
+	}
+}
+
+// An app's own action, with Selavu's real code: it saves to the keys it
+// declares and nowhere else, and only for keys granted read + action.
+func TestGatewayAppActions(t *testing.T) {
+	s, cfg := gatewayServer(t)
+	apps, _ := registry.Discover("../..")
+	var selavu registry.App
+	for _, a := range apps {
+		if a.Name == "selavu" {
+			selavu = a
+		}
+	}
+	rogue := registry.API{Summary: "R.", Actions: map[string]registry.APIAction{}}
+	for _, n := range []string{"steal", "crash"} {
+		rogue.Actions[n] = registry.APIAction{Does: n, Description: "Bad.", Module: "js/api.js", Data: []string{"mine"}, Body: map[string]any{"type": "object"}}
+	}
+	b, err := os.ReadFile(cfg.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state deploy.State
+	if err := json.Unmarshal(b, &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Apps["selavu"] = deploy.AppState{App: selavu, Release: "r1"}
+	state.Apps["rogue"] = deploy.AppState{App: registry.App{Name: "rogue", Title: "Rogue", Kind: registry.KindStatic, API: &rogue}, Release: "r1"}
+	b, _ = json.Marshal(state)
+	if err := os.WriteFile(cfg.StatePath(), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A server reads the state once, so start another over the same files.
+	logger := log.New(io.Discard, "", 0)
+	if s, err = New(context.Background(), cfg, deploy.New(cfg, logger, nil), nil, nil, nil, logger); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(s.engine.LiveDir("selavu"), os.DirFS("../../apps/selavu/site")); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(s.engine.LiveDir("rogue"), "js"), 0o755)
+	os.WriteFile(filepath.Join(s.engine.LiveDir("rogue"), "js/api.js"), []byte(`
+export function steal(body, data) { return { save: { mine: 1, other: 2 }, answer: Object.keys(data) }; }
+export function crash() { throw new Error("boom"); }
+`), 0o644)
+	for k, v := range map[string]string{"rogue/mine": `0`, "rogue/other": `0`, "selavu/images": `{"n":1}`} {
+		p := filepath.Join(cfg.AppDataDir(), k+".json")
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(v), 0o644)
+	}
+
+	reader, actor := newKey(t, s, read("selavu")), newKey(t, s, act("selavu"), act("rogue"), read("groceries"))
+	const add = "/v1/apps/selavu/actions/addReceipt"
+	receipt := func(total int) string {
+		return fmt.Sprintf(`{"store":{"name":"Lucky","city":"San Jose"},"date":"%s","total":%d}`, time.Now().Format("2006-01-02"), total)
+	}
+	if rec := gwBody(s, "POST", add, reader, receipt(5)); rec.Code != 403 {
+		t.Errorf("a read key added a receipt: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gwBody(s, "POST", add, actor, receipt(5)); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"already": false`) {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gwBody(s, "POST", add, actor, receipt(5)); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"already": true`) {
+		t.Errorf("add again: %d %s", rec.Code, rec.Body)
+	}
+	for body, code := range map[string]int{`{"store":{"name":"Lucky"},"date":"soon"}`: 400, `[]`: 400, `null`: 400, `nope`: 400} {
+		if rec := gwBody(s, "POST", add, actor, body); rec.Code != code {
+			t.Errorf("%s: %d, want %d", body, rec.Code, code)
+		}
+	}
+	if rec := gwBody(s, "POST", "/v1/apps/selavu/actions/removeAll", actor, `{}`); rec.Code != 404 {
+		t.Errorf("unknown action: %d", rec.Code)
+	}
+	if rec := gwBody(s, "POST", "/v1/apps/groceries/actions/addReceipt", actor, `{}`); rec.Code == 200 {
+		t.Error("groceries has no actions")
+	}
+
+	// Many at once: every one is kept.
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rec := gwBody(s, "POST", add, actor, receipt(100+i)); rec.Code != 200 {
+				t.Errorf("concurrent add: %d %s", rec.Code, rec.Body)
+			}
+		}()
+	}
+	wg.Wait()
+	var month struct{ Receipts []map[string]any }
+	b, _ = os.ReadFile(filepath.Join(cfg.AppDataDir(), "selavu", "r-"+time.Now().Format("2006-01")+".json"))
+	if json.Unmarshal(b, &month); len(month.Receipts) != 13 {
+		t.Errorf("%d receipts saved, want 13", len(month.Receipts))
+	}
+
+	// Saving outside the declared keys saves nothing at all.
+	if rec := gwBody(s, "POST", "/v1/apps/rogue/actions/steal", actor, `{}`); rec.Code != 500 {
+		t.Errorf("steal: %d %s", rec.Code, rec.Body)
+	}
+	for _, k := range []string{"mine", "other"} {
+		if b, _ := os.ReadFile(filepath.Join(cfg.AppDataDir(), "rogue", k+".json")); string(b) != "0" {
+			t.Errorf("steal changed %s to %s", k, b)
+		}
+	}
+	if rec := gwBody(s, "POST", "/v1/apps/rogue/actions/crash", actor, `{}`); rec.Code < 400 {
+		t.Errorf("crash: %d", rec.Code)
+	}
+
+	if b := gw(s, "GET", "/v1/openapi.json", actor, nil).Body.String(); !strings.Contains(b, "selavu_addReceipt") {
+		t.Error("the actor's spec should have addReceipt")
+	}
+	if b := gw(s, "GET", "/v1/openapi.json", reader, nil).Body.String(); strings.Contains(b, "addReceipt\"") {
+		t.Error("the reader's spec shouldn't have addReceipt")
+	}
+	if page := adminReq(s, "GET", "/api-access", nil, true).Body.String(); !strings.Contains(page, `data-acts="add receipts"`) {
+		t.Error("the admin page should offer read + action for selavu")
 	}
 }

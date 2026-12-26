@@ -66,7 +66,7 @@ func (s *Server) openAPI(k apikeys.Key) map[string]any {
 			"version": "1",
 			"description": intro + " to apps on a family's home server, granted to the API key \"" + k.Name + "\". " +
 				"Send the key as `Authorization: Bearer <key>`. Up to 60 requests a minute. " +
-				"Actions are the only POST operations; nothing here changes the apps' stored data.\n\n" + strings.Join(lines, "\n"),
+				"Actions are the only POST operations, and the only ones that change anything.\n\n" + strings.Join(lines, "\n"),
 		},
 		"servers":  []any{map[string]any{"url": server}},
 		"security": []any{map[string]any{"apiKey": []string{}}},

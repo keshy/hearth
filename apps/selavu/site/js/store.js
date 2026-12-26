@@ -6,8 +6,10 @@
 //                   parts when a month outgrows a value (256 KB).
 // Receipts older than a year are dropped, with their photos.
 
+import { itemKey } from "./stats.js";
+
 const base = "/_api/data";
-const PART_BYTES = 200 << 10;
+export const PART_BYTES = 200 << 10;
 export const KEEP_DAYS = 366;
 
 async function get(key, fallback) {
@@ -73,6 +75,18 @@ export function storeId(name, address) {
   let h = 0;
   for (const c of a) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return `${slug(name)}-${h.toString(36).slice(0, 5) || "0"}`;
+}
+
+// matchStore finds the store a receipt names among the ones in the books.
+export function matchStore(stores, s) {
+  const n = itemKey(s.name), a = itemKey(s.address).slice(0, 14);
+  return stores.find((x) => itemKey(x.name) === n && (!a || !x.address || itemKey(x.address).slice(0, 14) === a))
+    || stores.find((x) => itemKey(x.name) === n && x.city && itemKey(x.city) === itemKey(s.city) && !s.address);
+}
+
+// sameReceipt finds one already in the books: same store, day and total.
+export function sameReceipt(receipts, r, sid) {
+  return receipts.find((x) => x.storeId === sid && x.date === r.date && Math.abs(Number(x.total) - Number(r.total)) < 0.01);
 }
 
 export const books = {

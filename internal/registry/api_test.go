@@ -162,6 +162,9 @@ func TestRepoManifestsLoad(t *testing.T) {
 	if c, ok := byName["naal"].API.Compute["today"]; !ok || c.Module != "js/api.js" {
 		t.Error("naal should offer today")
 	}
+	if c, ok := byName["selavu"].API.Actions["addReceipt"]; !ok || !c.Covers("r-2026-12") || !c.Covers("stores") || c.Covers("r-") || c.Covers("images") {
+		t.Error("selavu should offer addReceipt over its receipts and stores only")
+	}
 	if c, ok := byName["astroscience"].API.Compute["chart"]; !ok || c.Data != "profiles" || !c.Params["profile"].Required {
 		t.Error("astroscience should offer chart over its profiles")
 	}
@@ -200,5 +203,36 @@ func TestImagePerDay(t *testing.T) {
 		if _, err := loadManifest(t, y); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestActionManifests(t *testing.T) {
+	good := func() APIAction {
+		return APIAction{Does: "add things", Description: "Adds.", Module: "/js/api.js", Data: []string{"items", "r-*"}, Body: map[string]any{"type": "object"}}
+	}
+	check := func(name string, c APIAction) error {
+		return (&API{Summary: "S.", Actions: map[string]APIAction{name: c}}).clean(&App{Name: "x"})
+	}
+	if err := check("add", good()); err != nil {
+		t.Fatal(err)
+	}
+	for what, change := range map[string]func(*APIAction){
+		"no does":        func(c *APIAction) { c.Does = " " },
+		"no description": func(c *APIAction) { c.Description = "" },
+		"outside module": func(c *APIAction) { c.Module = "../../secrets.js" },
+		"not js":         func(c *APIAction) { c.Module = "app.yaml" },
+		"no data":        func(c *APIAction) { c.Data = nil },
+		"every key":      func(c *APIAction) { c.Data = []string{"*"} },
+		"path key":       func(c *APIAction) { c.Data = []string{"../other"} },
+		"no body":        func(c *APIAction) { c.Body = nil },
+	} {
+		c := good()
+		change(&c)
+		if check("add", c) == nil {
+			t.Errorf("%s should be refused", what)
+		}
+	}
+	if check("Add it", good()) == nil {
+		t.Error("a bad name should be refused")
 	}
 }
