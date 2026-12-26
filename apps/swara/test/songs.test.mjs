@@ -37,6 +37,12 @@ test("words come out right in all three scripts", () => {
   assert.equal(line("santatam", 0, "nagari"), "संततं पाहि माम्");
   assert.equal(line("gananatha", 0, "tamil"), "ஸ்ரீ கணநாத ஸிந்தூர வர்ண");
   assert.equal(line("mooshika", 6, "tamil"), "விக்ன விநாயக கஜானன");
+  assert.equal(line("kereya", 0, "tamil"), "கெரெய நீரனு கெரெகெ செல்லி");
+  assert.equal(line("padumanabha", 7, "nagari"), "यज्ञ शिक्षक राम नाम");
+  assert.equal(line("omjai", 0, "nagari"), "ओम जय जगदीश हरे");
+  assert.equal(line("omjai", 4, "nagari"), "क्षण में दूर करे");
+  assert.equal(line("varaveena", 0, "latin"), "Vara veenaa mridu paani");
+  assert.equal(line("varaveena", 0, "nagari"), "वर वीणा मृदु पाणि");
   assert.deepEqual(split("kShmee"), { on: ["k", "Sh", "m"], vowel: "ee", off: [] });
   for (const s of SONGS) for (const l of s.lines) for (const k of ["latin", "nagari", "tamil"]) assert.equal(written(l, k, s).length, l.syl.length);
 });

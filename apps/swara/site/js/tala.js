@@ -7,6 +7,7 @@ export const TALAS = {
   3: { name: "Three beats", drum: "D T N G T N", bells: "o . x . x ." },
   4: { name: "Four beats (Keherwa)", drum: "D T N T k N G N", bells: "o . x . o . x ." },
   6: { name: "Six beats (Rupaka)", drum: "D . N T G . N T N T k T", bells: "o . x . o . x . x . x ." },
+  7: { name: "Seven beats (Triputa)", drum: "D . N T k T G . N T G T N k", bells: "o . x . x . o . x . o . x ." },
 };
 
 const HITS = {
