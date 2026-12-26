@@ -65,15 +65,15 @@ function setup() {
   exit = v3(-Math.sin(th) * sx * Math.cos(el), Math.sin(el), -Math.cos(th) * Math.cos(el));
   const view = Views[state.view];
   const narrow = innerWidth < innerHeight;
-  now.root.position.copy(V.mul(view.apart, narrow ? -0.62 : -1));
-  led.root.position.copy(V.mul(view.apart, narrow ? 0.62 : 1));
+  now.root.position.copy(V.mul(view.apart, narrow ? -0.7 : -1));
+  led.root.position.copy(V.mul(view.apart, narrow ? 0.7 : 1));
   for (const s of [now, led]) {
     s.rig.root.scale.set(sx, 1, 1);
     s.rig.place(V.add(s.root.position, v3(HOME.x * sx, 0, HOME.z)), v3(-sx, 0, 0));
     if (state.left) s.rig.root.scale.set(-1, 1, 1);
   }
   plan = planDrive(led.rig, { contact: V.add(contact, led.root.position), direction: exit, batSpeed: b.bat ?? 23 });
-  Engine.placeCamera(view.from, view.at, narrow ? view.fov * 1.55 : view.fov);
+  Engine.placeCamera(view.from, view.at, narrow ? view.fov * 2.1 : view.fov);
 }
 
 function ballAt(t) {
