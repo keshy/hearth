@@ -1,8 +1,11 @@
-import { DEFAULTS, addPhoto, forgetPicture, journal, newId, paint, pictureStates, pictureURL } from "./js/store.js";
+import { DEFAULTS, addPhoto, checkPrices, forgetPicture, journal, newId, paint, pictureStates, pictureURL, pricesReady } from "./js/store.js";
 import { US_HOLIDAY_NAMES, addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, localToday, season, tripCost, yearOf } from "./js/calendar.js";
 import { budgetOf, money, monthlySaving, rough, totals } from "./js/money.js";
 import { TASTE_LABELS, cleanDays, cleanIdeas, cleanPlan, cleanTaste, daysAsk, ideasAsk, PLAN_VERSION, isStale, mapsAsk, mapsLink, picksAsk, planAsk, posterPrompt, readMaps, readPicks, stageOf, tasteAsk } from "./js/planner.js";
 import { callLLM, jsonIn } from "./js/llm.js";
+import { MAX_TRIP, costOf as costWith, record, watchOf } from "./js/lock.js";
+import { cleanSheet, sheetAsk, sheetStage } from "./js/sheet.js";
+import { lockedView, planNow, tripStrip } from "./js/lockview.js";
 
 const $ = (id) => document.getElementById(id);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -31,6 +34,10 @@ const state = {
   settings: { ...DEFAULTS }, days: [], places: [], loading: true, error: "",
   posters: {},          // place id -> {state, version}
   jobs: new Map(),      // place id -> {stage, error, waiting}: plans being written on this device
+  prices: {},           // place id -> the flight and hotel prices found for it
+  sheets: new Map(),    // place id -> {stage, error}: trip sheets being written on this device
+  checking: new Set(),  // place ids whose prices are being looked up from this page
+  fares: { ready: false, setup: "" },
   ideas: null, draft: null, foundDays: null, busy: "",
   me: Number(localStorage.getItem("payanam.me") || 0),
 };
@@ -40,6 +47,7 @@ const cur = () => state.settings.currency;
 const fmt = (n) => money(n, cur());
 const about = (n) => fmt(rough(n));
 const place = (id) => state.places.find((p) => p.id === id);
+const costOf = (p) => costWith(p, state.prices[p.id]);
 const nameOf = (p) => p.plan?.name || p.ask;
 const person = (i) => state.settings.people[i] || (i ? "Partner" : "Me");
 const want = (p) => (p.want?.[0] || 0) + (p.want?.[1] || 0);
@@ -237,6 +245,102 @@ async function lookUp(id) {
   }
 }
 
+// ---------- locking a trip ----------
+
+// lockPlace turns a plan with dates into a trip sheet, then has its prices
+// looked up. dates sets them first, for a place that has none.
+async function lockPlace(id, dates) {
+  if (state.sheets.has(id) && !state.sheets.get(id).error) return;
+  const job = { stage: sheetStage("") };
+  state.sheets.set(id, job);
+  const p = await change(id, (x) => {
+    if (dates) x.trip = { start: dates.start, end: dates.end };
+    Object.assign(x, { lockAsked: x.lockAsked || Date.now(), locking: Date.now(), locker: thisTab });
+  });
+  const fail = async (why) => {
+    state.sheets.set(id, { error: why });
+    await change(id, (x) => { delete x.lockAsked; delete x.locking; });
+  };
+  if (!p) return void state.sheets.delete(id);
+  if (!p.plan || !p.trip || p.trip.start <= today()) return fail("it needs a plan and dates ahead of us");
+  if (daysBetween(p.trip.start, p.trip.end) >= MAX_TRIP) return fail(`only trips of up to ${MAX_TRIP} days can be locked`);
+  let lock = null;
+  for (let tries = 0; !lock; tries++) {
+    try {
+      const { text } = await callLLM({ ...sheetAsk({ place: p, settings: state.settings, today: today() }), onText: (t) => {
+        const stage = sheetStage(t);
+        if (stage !== job.stage) { job.stage = stage; for (const n of document.querySelectorAll(`[data-sheet="${id}"]`)) n.textContent = stage; }
+      } });
+      lock = cleanSheet(jsonIn(text), { place: p, settings: state.settings, today: today(), by: state.me });
+    } catch (e) {
+      const passing = e.name === "TypeError" || /incomplete|cut off|network|load failed/i.test(e.message);
+      if (!passing || tries >= 2) return fail(e.message);
+      // A locked phone or a Wi-Fi blip: go on when the page is back.
+      while (document.hidden || !navigator.onLine) await new Promise((ok) => setTimeout(ok, 2000));
+    }
+  }
+  let kept = false;
+  const saved = await change(id, (x) => {
+    delete x.lockAsked;
+    delete x.locking;
+    // The dates may have been changed on another device meanwhile.
+    kept = x.trip?.start === lock.start && x.trip?.end === lock.end;
+    if (!kept) return;
+    // What was booked or ticked while this was being written counts too.
+    if (x.lock) lock = cleanSheet({ ...lock, tasks: lock.tasks.filter((t) => !t.own).map((t) => ({ ...t, by: t.due })) }, { place: x, settings: state.settings, today: today(), by: state.me });
+    x.lock = lock;
+  });
+  state.sheets.delete(id);
+  if (saved && kept) { toast(`${nameOf(saved)} is locked in. 🔒`); await watchPrices(id); }
+  draw();
+}
+
+// watchPrices tells the server what to look up for a trip, and has it look now.
+async function watchPrices(id) {
+  const p = place(id);
+  if (!p?.lock) return;
+  try { await journal.watch(id, watchOf(p.lock)); } catch (e) { toast(`Couldn't watch its prices: ${e.message}`, 6000); return; }
+  if (state.fares.ready) await lookAtPrices(id, true);
+}
+
+async function lookAtPrices(id, quiet = false) {
+  if (state.checking.has(id)) return;
+  state.checking.add(id);
+  draw();
+  try {
+    const before = state.prices[id]?.at || 0, got = await checkPrices(id);
+    state.prices[id] = got;
+    if (!quiet && got.at === before) toast("These prices are less than an hour old.");
+  } catch (e) { toast(`Couldn't look up prices: ${e.message}`, 6000); }
+  state.checking.delete(id);
+  draw();
+}
+
+function lockContext(p) {
+  // Changes to a trip that's locked; it may have been unlocked meanwhile.
+  const edit = (fn, prices = false) => change(p.id, (x) => { if (x.lock) fn(x.lock, x); }).then((x) => { if (x?.lock && prices) return watchPrices(p.id); });
+  return {
+    today: today(), report: state.prices[p.id], ready: state.fares, checking: state.checking.has(p.id), sheet: state.sheets.get(p.id), nameOf, toast, sure,
+    lock: () => lockPlace(p.id),
+    check: () => lookAtPrices(p.id),
+    book: (what, booking) => edit((_, x) => record(x, what, booking), true),
+    swap: (stay, name) => edit((l) => { const s = l.stays.find((y) => y.id === stay); if (s) Object.assign(s, { title: name.slice(0, 120), why: "" }); }, true),
+    tick: (task, on) => edit((l) => { const t = l.tasks.find((y) => y.id === task); if (t) t.done = on; }),
+    addTask: (title, due) => edit((l) => { l.tasks = [...l.tasks, { id: `o${newId()}`, title, why: "", due, done: false, own: true }].slice(0, 60); }),
+    dropTask: (task) => edit((l) => { l.tasks = l.tasks.filter((t) => t.id !== task); }),
+    details: (next) => edit((l) => Object.assign(l, next), true),
+    unlock: async () => {
+      const ok = await change(p.id, (x) => { delete x.lock; delete x.lockAsked; if (x.status === "booked") x.status = "wish"; });
+      if (!ok) return;
+      delete state.prices[p.id];
+      state.sheets.delete(p.id);
+      await journal.unwatch(p.id).catch(() => {});
+      draw();
+      toast("Unlocked. Its dates are still on the calendar.");
+    },
+  };
+}
+
 async function paintPoster(p) {
   try {
     await paint(`poster-${p.id}`, posterPrompt(p.plan));
@@ -266,6 +370,8 @@ function resume() {
     // reloaded starts again at once.
     if (!p.plan || p.writing) { if (p.writer === thisTab || Date.now() - (p.writing || 0) > 4 * 60000) planPlace(p.id); }
     else if (!p.plan.looked && !looking.has(p.id)) lookUp(p.id);
+    // Trips locked through the API, or by a page that was closed half way.
+    if (p.lockAsked && p.plan && !p.writing && !state.sheets.has(p.id) && !state.jobs.has(p.id) && (p.locker === thisTab || Date.now() - (p.locking || 0) > 4 * 60000)) lockPlace(p.id);
   }
 }
 
@@ -301,12 +407,12 @@ window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); }
 const kpi = (label, value, sub) => el("div", { class: "kpi" }, el("small", { text: label }), el("b", { text: value }), el("span", { text: sub }));
 
 function savings() {
-  const trips = dated().filter((p) => p.plan?.currency === cur()).map((p) => ({ start: p.trip.start, cost: budgetOf(p.plan).mid, id: p.id }));
+  const trips = dated().filter((p) => p.plan?.currency === cur()).map((p) => ({ start: p.trip.start, cost: costOf(p).mid - costOf(p).paid, id: p.id }));
   return monthlySaving(trips, state.settings.saved, today());
 }
 
 function summary() {
-  const t = totals(state.places, cur()), s = savings();
+  const t = totals(state.places, cur(), costOf), s = savings();
   const next = dated().find((p) => p.trip.end >= today());
   const away = next ? daysBetween(today(), next.trip.start) : 0;
   return el("section", { class: "kpis", "aria-label": "Overview" },
@@ -340,6 +446,8 @@ function wishesView(v) {
   const stale = staleNotice();
   if (stale) page.append(stale);
   if (!state.places.length) return;
+  const locked = dated().filter((p) => p.lock && p.trip.end >= today());
+  if (locked.length) page.append(el("section", { class: "strips", "aria-label": "Trips we've locked in" }, locked.map((p) => tripStrip(p, { today: today(), report: state.prices[p.id], nameOf }))));
   page.append(summary());
   const byWant = [...ahead()].sort((a, b) => want(b) - want(a) || b.added - a.added);
   if (byWant.length) page.append(el("section", { class: "wall", "aria-label": "Wishlist" }, byWant.map(posterCard)));
@@ -367,9 +475,9 @@ function poster(p) {
 function posterCard(p) {
   const job = state.jobs.get(p.id), plan = p.plan;
   const facts = [];
-  if (p.trip) facts.push(`🗓️ ${niceRange(p.trip.start, p.trip.end)}`);
+  if (p.trip) facts.push(`${p.lock ? "🔒" : "🗓️"} ${niceRange(p.trip.start, p.trip.end)}`);
   else if (plan) facts.push(`${bestMonths(plan.months)} · ${plural(plan.days.ideal, "day")}`);
-  if (plan?.currency === cur()) facts.push(about(budgetOf(plan).mid));
+  if (plan?.currency === cur()) facts.push(about(costOf(p).mid));
   return el("a", { class: "wish", href: `#/place/${p.id}` }, poster(p),
     el("div", { class: "wish-text" },
       el("b", { text: `${plan?.flag ? `${plan.flag} ` : ""}${nameOf(p)}` }),
@@ -441,6 +549,12 @@ function placeView(v, id) {
   }
   if (isStale(p, state.settings) && !job) page.append(el("div", { class: "notice nudge" }, el("span", { text: "This plan was written before you changed your preferences." }), btn("Rewrite it", () => { planPlace(id); draw(); }, "small")));
 
+  if (p.lock && p.trip && p.status !== "been") page.append(...lockedView(p, lockContext(p)));
+  else if (p.status === "wish") {
+    const h = horizon();
+    fill(page, planNow(p, { windows: p.trip ? [] : bestWindows(calendar(), { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to), today: today(), sheet: state.sheets.get(id), ready: state.fares.ready, lock: (w) => lockPlace(id, w), custom: () => $("when")?.scrollIntoView({ behavior: "smooth" }) }));
+  }
+
   // The three themes.
   fill(page, themeHead("1", "Things to do"),
     el("section", { class: "card" }, el("ul", { class: "list picks" }, plan.todo.map((t) => el("li", {}, el("span", { class: "big", text: KIND_EMOJI[t.kind] }),
@@ -496,7 +610,7 @@ function costLine(c) {
 
 function whenCard(p) {
   const plan = p.plan, cal = calendar(), h = horizon();
-  const card = el("section", { class: "card stack" },
+  const card = el("section", { class: "card stack", id: "when" },
     el("div", { class: "months", role: "img", "aria-label": plan.months.map((m, i) => `${MONTHS[i]}: ${SEASONS[m]}`).join(", ") }, plan.months.map((m, i) => el("div", { class: `m m${m}`, title: SEASONS[m] }, el("i"), el("span", { text: MONTHS[i] })))),
     el("p", {}, el("b", { text: "Go: " }), plan.best), plan.avoid ? el("p", {}, el("b", { text: "Not then: " }), plan.avoid) : null,
     el("p", {}, el("b", { text: `${plural(plan.days.ideal, "day")} is right` }), plan.days.min !== plan.days.max ? ` (${plan.days.min} at least, ${plan.days.max} if you can). ` : ". ", plan.daysWhy),
@@ -505,7 +619,7 @@ function whenCard(p) {
   if (p.trip) {
     const c = tripCost(cal, p.trip.start, p.trip.end), hit = catches(plan.timed, p.trip.start, p.trip.end), s = hit ? 3 : season(plan.months, p.trip.start, p.trip.end);
     card.append(el("div", { class: `notice ${s >= 1.5 && hit !== false ? "ok" : "warn"} nudge` }, el("span", {}, el("b", { text: `${p.status === "booked" ? "Booked" : "Planned"}: ${niceRange(p.trip.start, p.trip.end)}` }), el("br"), `${SEASONS[Math.round(s)]} time of year${hit === false ? `, but misses ${plan.timed.name}` : hit ? `, in time for ${plan.timed.name}` : ""}, ${costLine(c)}${c.around.length ? `. Uses ${c.around.join(", ")}` : ""}.`),
-      btn("Clear dates", () => change(p.id, (x) => { x.trip = null; x.status = "wish"; }), "ghost small")));
+      p.lock ? null : btn("Clear dates", () => change(p.id, (x) => { x.trip = null; x.status = "wish"; delete x.lockAsked; }), "ghost small")));
   }
   const wins = bestWindows(cal, { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to);
   fill(card, el("h3", { text: p.trip ? "Other times that fit" : "Times that fit your calendar" }),
@@ -575,7 +689,7 @@ function journalCard(p) {
       if (!ok) { save.disabled = false; if (key) forgetPicture(key); }
     } }, box, el("div", { class: "row-end" }, meToggle(), file, label, save)),
     el("ul", { class: "plain notes" }, (p.notes || []).map((n) => el("li", {}, n.photo ? el("img", { src: pictureURL(n.photo), alt: n.text || "Journal photo", loading: "lazy" }) : null, n.text ? el("p", { class: "note-text", text: n.text }) : null,
-      el("div", { class: "row" }, el("small", { class: "muted grow", text: `${person(n.by)}, ${niceDate(localToday(new Date(n.at)))}` }), sure("Remove", "Remove this note?", async () => { if (await change(p.id, (x) => { x.notes = x.notes.filter((y) => y.id !== n.id); }) && n.photo) forgetPicture(n.photo); }))))));
+      el("div", { class: "row" }, el("small", { class: "muted grow", text: `${person(n.by)}, ${niceDate(localToday(new Date(n.at)))}` }), sure("Remove", "Remove this note?", "Yes, remove", async () => { if (await change(p.id, (x) => { x.notes = x.notes.filter((y) => y.id !== n.id); }) && n.photo) forgetPicture(n.photo); }))))));
 }
 
 // meToggle says who is writing on this device.
@@ -586,12 +700,12 @@ function meToggle() {
 function manageCard(p) {
   const set = (status) => () => change(p.id, (x) => { x.status = status; });
   return el("div", { class: "row wrap" },
-    p.status === "wish" && p.trip ? btn("🎟️ It's booked", set("booked"), "ghost small") : null,
-    p.status === "booked" ? btn("Not booked after all", set("wish"), "ghost small") : null,
+    p.status === "wish" && p.trip && !p.lock ? btn("🎟️ It's booked", set("booked"), "ghost small") : null,
+    p.status === "booked" && !p.lock ? btn("Not booked after all", set("wish"), "ghost small") : null,
     p.status !== "been" ? btn("✅ We've been", set("been"), "ghost small") : btn("Back to the wishlist", () => change(p.id, (x) => { x.status = "wish"; x.trip = null; }), "ghost small"),
     p.plan ? btn(/queued|painting/.test(state.posters[p.id]?.state) ? "Painting…" : "🎨 New poster", () => paintPoster(p), "ghost small") : null,
     el("span", { class: "grow" }),
-    sure("Remove place", `Remove ${nameOf(p)} and its journal for good?`, async () => {
+    sure("Remove place", `Remove ${nameOf(p)} and its journal for good?`, "Yes, remove", async () => {
       try {
         await journal.removePlace(p);
         state.places = state.places.filter((x) => x.id !== p.id);
@@ -602,9 +716,9 @@ function manageCard(p) {
 }
 
 // sure is a button that asks once, in place, before doing something final.
-function sure(label, question, action) {
+function sure(label, question, yes, action) {
   const box = el("span", { class: "sure" });
-  const reset = () => box.replaceChildren(btn(label, () => { box.replaceChildren(el("span", { class: "small-text", text: question }), btn("Yes, remove", action, "danger small"), btn("Keep", reset, "quiet small")); box.lastChild.focus(); }, "quiet small"));
+  const reset = () => box.replaceChildren(btn(label, () => { box.replaceChildren(el("span", { class: "small-text", text: question }), btn(yes, action, "danger small"), btn("Keep", reset, "quiet small")); box.lastChild.focus(); }, "quiet small"));
   reset();
   return box;
 }
@@ -617,7 +731,7 @@ const WHY = {
 };
 
 function yearsView(v) {
-  const page = el("div", { class: "page wide" }), s = state.settings, cal = calendar(), t = totals(state.places, cur());
+  const page = el("div", { class: "page wide" }), s = state.settings, cal = calendar(), t = totals(state.places, cur(), costOf);
   v.append(page);
   page.append(el("div", { class: "head" }, el("h1", { text: "The years ahead" }), el("p", { class: "muted", text: "Your trips against public holidays and school breaks, and what each year costs." })), summary());
 
@@ -677,7 +791,7 @@ function yearCard(y, cal, t) {
         here.filter((e) => e.kind === "home").map((e) => el("i", { class: "home", style: span(e.start, e.end), title: `${e.name}, ${niceRange(e.start, e.end)} (home)` })),
         here.filter((e) => e.kind === "holiday").map((e) => el("i", { class: "holiday", style: span(e.start, e.end), title: `${e.name}, ${niceDate(e.start)}` })), now,
         trips.map((p) => el("a", { class: `trip${p.status === "booked" ? " booked" : ""}`, href: `#/place/${p.id}`, style: span(p.trip.start, p.trip.end), title: `${nameOf(p)}, ${niceRange(p.trip.start, p.trip.end)}`, "aria-label": nameOf(p) }, p.plan?.emoji || "🧭")))),
-    starts.length ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(budgetOf(p.plan).mid) : "—" })))) : null);
+    starts.length ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(costOf(p).mid) : "—" })))) : null);
 }
 
 function daysCard(cal) {
@@ -781,6 +895,7 @@ async function start() {
   state.loading = false;
   render();
   if (state.error) return;
+  state.fares = await pricesReady();
   await watchPosters();
   resume();
   draw();
@@ -790,9 +905,9 @@ async function start() {
 async function sync() {
   if (document.hidden || state.loading || state.error) return;
   retryDropped();
-  const before = JSON.stringify([state.settings, state.days, state.places]);
-  try { await refresh(); } catch { return; }
-  if (JSON.stringify([state.settings, state.days, state.places]) !== before) { draw(); watchPosters(); }
+  const all = () => JSON.stringify([state.settings, state.days, state.places, state.prices, state.fares]), before = all();
+  try { await refresh(); state.fares = await pricesReady(); } catch { return; }
+  if (all() !== before) { draw(); watchPosters(); }
   resume();
 }
 document.addEventListener("visibilitychange", sync);

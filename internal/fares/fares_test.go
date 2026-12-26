@@ -250,3 +250,16 @@ func TestSamePlace(t *testing.T) {
 		}
 	}
 }
+
+// Payanam writes the same strings (apps/payanam/site/js/lock.js) to tell
+// whether a price answers the trip as it is now, so they can't change alone.
+func TestQuestions(t *testing.T) {
+	w := trip()
+	if got := w.flightsFor(); got != "SFO,SJC|CUZ|2027-06-12|2027-06-19|2|[13 6 1]|USD" {
+		t.Error(got)
+	}
+	w.Ages, w.Stays[0].Out = []int{}, "2027-06-16"
+	if got := w.stayFor(w.Stays[0]); got != "Casa Andina|Cusco|2027-06-13|2027-06-16|2|[]|USD" {
+		t.Error(got)
+	}
+}

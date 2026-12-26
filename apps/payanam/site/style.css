@@ -105,6 +105,33 @@ details[open] summary { margin-bottom: 8px; }
 .me { width: auto !important; }
 .sure { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+/* ---------- a locked trip ---------- */
+.lock-card { border: 2px solid var(--accent); }
+.lock-card h2 { margin: 0 0 6px; font: 650 22px/1.2 var(--font-display); }
+.lock-card p { margin: 0 0 10px; }
+.lock-card.stack p { margin: 0; }
+.big-btn { font-size: 17px; padding-inline: 20px; }
+.meter { display: block; height: 8px; margin-top: 6px; border-radius: 9px; background: var(--bg-2); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 9px; background: var(--s3); }
+.verdict { margin: 0; }
+.stay + .stay { border-top: 1px solid var(--line); padding-top: 16px; }
+.stay p, .stay .row { margin: 0; }
+.trend { display: flex; align-items: flex-end; gap: 3px; height: 44px; }
+.trend i { flex: 0 1 12px; border-radius: 3px 3px 0 0; background: var(--s0); }
+.trend i.low { background: var(--s3); }
+.tasks li { display: flex; align-items: flex-start; gap: 8px; }
+.task { display: flex; gap: 12px; align-items: flex-start; flex: 1; font-weight: 400; cursor: pointer; }
+.task input { flex: none; width: 20px !important; height: 20px; margin: 2px 0 0; }
+.task.done b { font-weight: 400; color: var(--muted); text-decoration: line-through; }
+.task .why { display: block; }
+.outline.dated li { grid-template-columns: 116px minmax(0, 1fr); }
+.strips { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; }
+.trip-strip { display: flex; align-items: center; gap: 16px; color: var(--fg); text-decoration: none; }
+.trip-strip .grow { display: grid; gap: 2px; min-width: 0; }
+.count { display: grid; justify-items: center; min-width: 52px; }
+.count b { font: 650 30px/1 var(--font-display); color: var(--accent); }
+.count small { color: var(--muted); font-size: 13px; }
+
 /* ---------- years ---------- */
 .form4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
 .form2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
@@ -144,5 +171,5 @@ i.home { background: color-mix(in srgb, var(--danger) 38%, transparent); }
   .place-head .poster { width: min(260px, 80%); margin: 0 auto; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .facts dd { margin-bottom: 10px; }
-  .outline li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .outline li, .outline.dated li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }

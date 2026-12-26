@@ -1,14 +1,112 @@
 title: Payanam
-description: Our travel journal. Add the places we dream of and each gets a plan made for us, with what to do, when to go and what it costs, then fitted into the holidays of the coming years.
+description: Our travel journal. Add the places we dream of and each gets a plan made for us, with what to do, when to go and what it costs, fitted into the holidays of the coming years. Lock a plan and it watches prices and says what to book by when.
 kind: static
 icon: /icon.svg
 tags: [family, travel, planning]
-# Only site/ is published; test/ holds checks for holidays, dates and budgets.
+# Only site/ is published; test/ holds checks for dates, budgets, locked trips and the API.
 output: site
 # llm researches places and reads preferences; image paints each place's
-# poster and keeps journal photos.
-capabilities: [llm, image]
+# poster and keeps journal photos; fares watches prices for locked trips.
+capabilities: [llm, image, fares]
 # Rewriting every plan after preferences change asks one prompt per place.
 llm_per_10_minutes: 60
 # Posters, up to 20 a day (and 100 journal photos).
 image_per_day: 20
+api:
+  summary: >-
+    A family's travel wishlist and journal. Each place has a plan, a rough budget and maybe dates. A locked trip also has
+    flights and stays to book, live prices, a checklist with deadlines and a plan for each day.
+    Start with overview. Nothing here books or pays.
+  data:
+    settings:
+      name: settings
+      description: How the family travels in their own words, home, currency, and yearly limits on trips, leave and budget.
+    days:
+      name: ownDays
+      description: Their own holidays, school breaks and dates they need to be home.
+    p-*:
+      name: places
+      description: One place in full, as p-<id>, with its whole plan (things to do, eats, stays with Google Maps ratings, budget lines), journal notes and trip sheet.
+      schema: {type: object, properties: {id: {type: string}, ask: {type: string}, status: {type: string, enum: [wish, booked, been]}, plan: {type: [object, "null"]}, trip: {type: [object, "null"]}, notes: {type: array}, lock: {type: object}}}
+    fares-*:
+      name: prices
+      description: The latest flight and hotel prices found for a locked trip, as fares-<id>, with the cheapest price on each day they were looked up. Prices are for everyone together.
+  compute:
+    overview:
+      module: js/api.js
+      reads: [settings, days, p-*, fares-*]
+      description: >-
+        Every place at a glance, the next trip first, with dates, cost and, for locked trips, what's booked, what's left to do by when,
+        the cheapest flights and room prices found, and whether to book now. Good for "what do we need to do for our trip?".
+    goodDates:
+      module: js/api.js
+      reads: [settings, days, p-*]
+      description: The best times to go to one place in the coming years, from its season, public holidays, school breaks and dates they need to be home.
+      params:
+        id: {description: "The place's id, from overview.", pattern: '[a-z0-9]{1,40}', required: true}
+  actions:
+    addPlace:
+      does: add places
+      module: js/api.js
+      data: [settings, p-*]
+      description: >-
+        Adds a place to the wishlist, in plain words. Its plan is written the next time Payanam is open on a phone or computer at home,
+        not at once. A wish that's already there isn't added twice; already is then true.
+      body: {type: object, required: [wish], properties: {wish: {type: string, maxLength: 300, description: "Like Kyoto in cherry blossom season."}}}
+    setDates:
+      does: set trip dates
+      module: js/api.js
+      data: [settings, days, p-*, fares-*]
+      description: >-
+        Puts a place on the calendar, or moves it. The answer's fits says how much leave and school it takes and warns about clashes.
+        If the trip was locked, its trip sheet is made again for the new dates the next time Payanam is open. Ask the family before moving a trip with bookings.
+      body:
+        type: object
+        required: [id, start, end]
+        properties: &when
+          id: &id {type: string, description: "The place's id, from overview."}
+          start: {type: string, format: date, description: "The day they leave home, YYYY-MM-DD."}
+          end: {type: string, format: date, description: "The day they're back, YYYY-MM-DD."}
+    changePlan:
+      does: ask for changes to a plan
+      module: js/api.js
+      data: [settings, p-*, fares-*]
+      description: Asks for a change to a place's plan, in plain words. The plan is rewritten the next time Payanam is open on a phone or computer, and earlier versions are kept.
+      body: {type: object, required: [id, change], properties: {id: *id, change: {type: string, maxLength: 600, description: "Like: make it five days and skip the museums."}}}
+    addNote:
+      does: add journal notes
+      module: js/api.js
+      data: [p-*]
+      description: Adds a note to a place's journal.
+      body: {type: object, required: [id, text], properties: {id: *id, text: {type: string, maxLength: 4000}, person: {type: integer, enum: [1, 2], description: "Whose note it is, the first or second person in settings. 1 if left out."}}}
+    lockPlan:
+      does: lock a plan for booking
+      module: js/api.js
+      data: [settings, days, p-*, fares-*]
+      description: >-
+        Locks a place's plan so it can be booked. Give start and end if it has no dates yet. The trip sheet (airports, where to sleep each night,
+        a plan for each day, a checklist with deadlines) is written the next time Payanam is open on a phone or computer, and its prices are watched from then on.
+        It doesn't book anything. already is true if it was locked for those dates; send again to have the sheet written afresh.
+      body: {type: object, required: [id], properties: {<<: *when, again: {type: boolean}}}
+    tickTask:
+      does: tick off checklist items
+      module: js/api.js
+      data: [settings, p-*, fares-*]
+      description: Marks an item on a locked trip's checklist as done, or not done. Flights and stays are marked with recordBooking.
+      body: {type: object, required: [id, task], properties: {id: *id, task: {type: string, description: "The task's id, like t2, from overview."}, done: {type: boolean, description: True if left out.}}}
+    recordBooking:
+      does: record bookings
+      module: js/api.js
+      data: [settings, p-*, watch-*, fares-*]
+      description: >-
+        Records that the family has booked the flights or a stay themselves, and what they paid. Only call this for a booking they've really made;
+        it stops watching that price. Never send booking codes, passport or card numbers, since anyone at home can read them.
+      body:
+        type: object
+        required: [id, what]
+        properties:
+          id: *id
+          what: {type: string, description: "flights, or a stay's id like s1, from overview."}
+          price: {type: number, description: "What was paid for everyone, in the trip's currency. Required unless undoing."}
+          note: {type: string, maxLength: 300, description: "Like the airline, or free cancellation until May 1."}
+          undo: {type: boolean, description: True to take the booking back.}

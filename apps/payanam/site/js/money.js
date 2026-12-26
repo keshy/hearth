@@ -21,13 +21,14 @@ export function budgetOf(plan) {
 }
 
 // totals adds up the wishes still ahead, by year for those with dates.
-// Plans priced in another currency are counted, not added.
-export function totals(places, currency) {
+// Plans priced in another currency are counted, not added. costOf can price a
+// place better than its plan does, once some of it is booked or watched.
+export function totals(places, currency, costOf = (p) => budgetOf(p.plan)) {
   const out = { low: 0, high: 0, mid: 0, dated: 0, undated: 0, years: new Map(), priced: 0, unpriced: 0 };
   for (const p of places) {
     if (p.status === "been") continue;
     if (!p.plan || p.plan.currency !== currency) { out.unpriced++; continue; }
-    const b = budgetOf(p.plan);
+    const b = costOf(p);
     out.priced++;
     out.low += b.low; out.high += b.high; out.mid += b.mid;
     if (p.trip) {

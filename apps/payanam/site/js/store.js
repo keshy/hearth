@@ -4,7 +4,9 @@
 //               leave, trips, yearBudget, saved, us, skip, school}
 //   days       {list: [{id, name, start, end, kind}]} our own holidays, breaks and dates at home
 //   p-<id>     one place: {id, ask, asks, added, by, status, want, plan,
-//               earlier, trip, notes, poster}
+//               earlier, trip, notes, lock} (lock: see js/lock.js)
+//   watch-<id> what the server should look up prices for, once it's locked
+//   fares-<id> the prices it found, written by the server
 // Each place has its own key, and changes are made to a freshly loaded copy,
 // so two people editing different things don't undo each other.
 
@@ -35,18 +37,20 @@ export const DEFAULTS = {
   leave: 15, trips: 2, yearBudget: 0, saved: 0, us: true, skip: [], school: true,
 };
 
-const PLACE = /^p-[a-z0-9]+$/;
+const PLACE = /^p-[a-z0-9]+$/, FARES = /^fares-[a-z0-9]+$/;
 
 export const journal = {
   async load() {
     const res = await fetch(base, { cache: "no-store" });
     if (!res.ok) throw new Error(`couldn't open the journal (${res.status})`);
-    const keys = ((await res.json()).keys || []).filter((k) => PLACE.test(k));
-    const [settings, days, ...places] = await Promise.all([get("settings", {}), get("days", { list: [] }), ...keys.map((k) => get(k, null))]);
+    const all = (await res.json()).keys || [], keys = all.filter((k) => PLACE.test(k));
+    const priced = all.filter((k) => FARES.test(k));
+    const [settings, days, reports, ...places] = await Promise.all([get("settings", {}), get("days", { list: [] }), Promise.all(priced.map((k) => get(k, null))), ...keys.map((k) => get(k, null))]);
     return {
       settings: { ...DEFAULTS, ...settings },
       days: Array.isArray(days?.list) ? days.list : [],
       places: places.filter((p) => p?.id).sort((a, b) => b.added - a.added),
+      prices: Object.fromEntries(priced.map((k, i) => [k.slice(6), reports[i]]).filter(([, r]) => r)),
     };
   },
 
@@ -77,9 +81,15 @@ export const journal = {
     return p;
   },
 
+  async watch(id, watch) { await put(`watch-${id}`, watch); },
+  async unwatch(id) {
+    for (const k of [`watch-${id}`, `fares-${id}`]) await fetch(`${base}/${k}`, { method: "DELETE" });
+  },
+
   async removePlace(p) {
     const res = await fetch(`${base}/p-${p.id}`, { method: "DELETE" });
     if (!res.ok && res.status !== 404) throw new Error(`couldn't remove it (${res.status})`);
+    if (p.lock) await this.unwatch(p.id).catch(() => {});
     const pictures = [`poster-${p.id}`, ...(p.notes || []).map((n) => n.photo).filter(Boolean)];
     await Promise.all(pictures.map(forgetPicture));
   },
@@ -120,4 +130,22 @@ export async function addPhoto(key, file, side = 1800) {
   const blob = await new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("couldn't read that photo"))), "image/jpeg", 0.85));
   const res = await fetch(pictureURL(key), { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `couldn't keep the photo (${res.status})`);
+}
+
+// ---------- live prices ----------
+
+// Whether this house can look prices up: {ready, setup}.
+export async function pricesReady() {
+  try {
+    const res = await fetch("/_api/fares", { cache: "no-store" });
+    if (res.ok) return await res.json();
+  } catch { /* off, as far as we know */ }
+  return { ready: false, setup: "" };
+}
+
+export async function checkPrices(id) {
+  const res = await fetch("/_api/fares/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  const b = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(b.error || `HTTP ${res.status}`);
+  return b;
 }
