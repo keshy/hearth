@@ -1,0 +1,198 @@
+// What we ask Gemini, and checking what comes back. Nothing from the model is
+// used until clean* has checked its shape.
+
+import { isDate } from "./calendar.js";
+
+const str = (v, max = 400) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+// aboutUs is how preferences appear in every prompt: their words first.
+export function aboutUs(s) {
+  const r = s.taste?.read;
+  const out = [`Home (trips start and end here): ${s.home || "not given; say which city you assumed for flights"}`];
+  if (s.taste?.text) out.push(`In their own words: """${s.taste.text.slice(0, 6000)}"""`);
+  else out.push("They haven't described their preferences yet; plan for two adults who like a comfortable mid-range trip.");
+  if (r) for (const [k, label] of Object.entries(TASTE_LABELS)) if (r[k]?.length) out.push(`${label}: ${[].concat(r[k]).join("; ")}`);
+  return out.join("\n");
+}
+
+// ---------- preferences ----------
+
+export const TASTE_LABELS = {
+  travellers: "Who's going", food: "Food", stay: "Where we stay", pace: "Pace",
+  loves: "We love", avoid: "We avoid", budget: "Spending style",
+};
+
+export function tasteAsk(text) {
+  return {
+    system: `You read a couple's description of how their family likes to travel and sort it into headings.
+Reply with JSON only: {"travellers": [], "food": [], "stay": [], "pace": [], "loves": [], "avoid": [], "budget": []}.
+Each is a list of short phrases (at most 8 words each, at most 6 per list) in plain words. Use only what they said or clearly implied; leave a list empty rather than guess.`,
+    prompt: text, fast: true, maxTokens: 2048, temperature: 0.1,
+  };
+}
+
+export function cleanTaste(v) {
+  if (!v) return null;
+  const out = {};
+  for (const k of Object.keys(TASTE_LABELS)) out[k] = [].concat(v[k] ?? []).map((x) => str(x, 90)).filter(Boolean).slice(0, 6);
+  return Object.values(out).some((l) => l.length) ? out : null;
+}
+
+// ---------- a place's plan ----------
+
+// Shown while a plan is being written, as each part of the reply starts.
+export const STAGES = [
+  ["\"todo\"", "Finding things you'd love there…"],
+  ["\"eat\"", "Looking for food you'd like…"],
+  ["\"stay\"", "Choosing where to stay…"],
+  ["\"months\"", "Working out the best season…"],
+  ["\"outline\"", "Sketching the days…"],
+  ["\"budget\"", "Adding up the budget…"],
+];
+export function stageOf(text) {
+  let at = "Reading up on it…";
+  for (const [key, label] of STAGES) if (text.includes(key)) at = label;
+  return at;
+}
+
+export function planAsk({ place, settings, today }) {
+  const system = `You are a well-travelled, honest trip planner for one family. You plan one place on their wishlist so they can decide when to go and what to save.
+
+About the family:
+${aboutUs(settings)}
+
+Today is ${today}. Use Google Search for current prices, opening seasons, events and entry rules.
+
+Rules:
+- Everything must fit this family: their food, stay, pace, ages and interests. Say why each pick suits them. If the place is a poor match for something they said, say so in "watch_out".
+- Never assume their citizenship. If they haven't said which passports they hold, "entry" says what depends on it and what to check.
+- Only real places. If you're not sure something still exists, leave it out.
+- Money is for the WHOLE family for the WHOLE trip at the ideal length, in ${settings.currency}, as whole numbers in today's prices. Give an honest low and high for each line. Flights are from their home.
+- "months" scores January to December for this place, for this family: 3 the best time, 2 good, 1 possible, 0 avoid (dangerous weather, closed, or miserable). If their wish names a season or event (cherry blossom, northern lights), only its months score 3 and the rest score 1 or 0, because dates are chosen from these scores.
+- "timed" is only for a wish that names an event or a short natural season they'd be sad to miss (a festival, an eclipse, cherry blossom): its name, and the days to be there for in each year from ${today.slice(0, 4)} to ${Number(today.slice(0, 4)) + 4}. Look up dates that move from year to year; for a natural season give the usual peak. Leave out a year you can't work out. Otherwise "timed" is null.
+- Plain, warm, specific sentences. No brochure language.
+
+Reply with one JSON object and nothing else, keys in this order:
+{
+ "name": "short name", "country": "", "flag": "flag emoji", "emoji": "one emoji for the place",
+ "tagline": "what this trip is, at most 12 words",
+ "why": "2 sentences on why it suits this family",
+ "poster": "one sentence describing the most iconic scene there, for an illustrator; no people's faces, no text",
+ "todo": [{"title": "", "what": "1-2 sentences", "for_us": "why this family, short", "kind": "nature|culture|food|adventure|beach|city|kids|rest", "time": "e.g. half a day", "must": true}],
+ "eat": [{"title": "dish, market or restaurant", "what": "why it suits their food preferences"}],
+ "stay": [{"title": "area or named place", "what": "why", "night": 0}],
+ "months": [0,0,0,0,0,0,0,0,0,0,0,0],
+ "best": "the best time and why, 1-2 sentences", "avoid": "when not to go and why, 1 sentence",
+ "timed": {"name": "", "dates": [{"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}]},
+ "events": [{"title": "festival or natural event worth timing for", "when": ""}],
+ "days": {"min": 0, "ideal": 0, "max": 0}, "days_why": "1 sentence, including travel days",
+ "outline": [{"days": "1-2", "title": "", "what": "1-2 sentences"}],
+ "budget": [{"item": "Flights|Stay|Food|Getting around|Things to do|Visas and insurance|Extras", "low": 0, "high": 0, "note": "what it assumes"}],
+ "book_ahead": "what to book first and how early",
+ "entry": "visa or entry notes to check, 1 sentence",
+ "watch_out": ["honest cautions"]
+}
+Give 8 to 10 "todo" (best first; "must" is true for the top 3 only), 4 to 6 "eat", 2 to 4 "stay", an "outline" covering the ideal length.`;
+  const asks = place.asks || [];
+  let prompt = `Plan this wish: """${place.ask}"""`;
+  if (place.plan) prompt += `\nIt was planned before as ${place.plan.name}, ${place.plan.country}, ${place.plan.days.ideal} days. Keep it the same place.`;
+  if (asks.length) prompt += `\nThey've also asked for this about the trip, oldest first; the latest wins if they conflict:\n${asks.map((a) => `- ${a}`).join("\n")}`;
+  return { system, prompt, search: true, maxTokens: 16384, temperature: 0.5 };
+}
+
+function cleanTimed(v) {
+  const dates = list(v?.dates, 8).map((d) => ({ start: str(d?.start, 10), end: str(d?.end || d?.start, 10) }))
+    .filter((d) => isDate(d.start) && isDate(d.end) && d.end >= d.start && Date.parse(d.end) - Date.parse(d.start) <= 60 * 86400000)
+    .sort((a, b) => a.start.localeCompare(b.start));
+  const name = str(v?.name, 80);
+  return name && dates.length ? { name, dates } : null;
+}
+
+const KINDS = ["nature", "culture", "food", "adventure", "beach", "city", "kids", "rest"];
+
+export function cleanPlan(v, { currency, tasteAt, now = Date.now(), sources = [] }) {
+  const months = list(v?.months, 12).map((n) => clamp(Math.round(num(n)), 0, 3));
+  const titled = (l, max, extra = () => ({})) => list(l, max).map((x) => ({ title: str(x?.title, 120), what: str(x?.what, 500), ...extra(x) })).filter((x) => x.title);
+  const budget = list(v?.budget, 12).map((l) => {
+    const a = Math.max(0, Math.round(num(l?.low))), b = Math.max(0, Math.round(num(l?.high)));
+    return { item: str(l?.item, 60), low: Math.min(a, b), high: Math.max(a, b), note: str(l?.note, 300) };
+  }).filter((l) => l.item && l.high > 0);
+  let musts = 0;
+  const plan = {
+    name: str(v?.name, 60), country: str(v?.country, 60), flag: str(v?.flag, 16), emoji: str(v?.emoji, 16) || "🧭",
+    tagline: str(v?.tagline, 140), why: str(v?.why, 600), poster: str(v?.poster, 500),
+    todo: titled(v?.todo, 14, (x) => ({ forUs: str(x?.for_us, 300), kind: KINDS.includes(x?.kind) ? x.kind : "culture", time: str(x?.time, 60), must: x?.must === true && ++musts <= 3 })),
+    eat: titled(v?.eat, 10),
+    stay: titled(v?.stay, 6, (x) => ({ night: Math.max(0, Math.round(num(x?.night))) })),
+    months, best: str(v?.best, 400), avoid: str(v?.avoid, 300),
+    timed: cleanTimed(v?.timed),
+    events: list(v?.events, 6).map((e) => ({ title: str(e?.title, 120), when: str(e?.when, 120) })).filter((e) => e.title),
+    daysWhy: str(v?.days_why, 300),
+    outline: list(v?.outline, 30).map((o) => ({ days: str(String(o?.days ?? ""), 20), title: str(o?.title, 120), what: str(o?.what, 500) })).filter((o) => o.title || o.what),
+    budget, currency,
+    bookAhead: str(v?.book_ahead, 400), entry: str(v?.entry, 400), watchOut: list(v?.watch_out, 6).map((x) => str(x, 300)).filter(Boolean),
+    sources: sources.filter((s) => /^https:\/\//.test(s?.url || "")).slice(0, 8).map((s) => ({ title: str(s.title, 120) || "Source", url: s.url })),
+    at: now, tasteAt,
+  };
+  const ideal = clamp(Math.round(num(v?.days?.ideal)), 0, 60);
+  if (!plan.name || months.length !== 12 || !months.some(Boolean) || !ideal || !plan.todo.length || !budget.length) {
+    throw new Error("the plan came back incomplete");
+  }
+  plan.days = { ideal, min: clamp(Math.round(num(v.days.min)) || ideal, 1, ideal), max: Math.max(ideal, clamp(Math.round(num(v.days.max)) || ideal, 1, 60)) };
+  return plan;
+}
+
+// isStale: the plan was made for earlier preferences, or in another currency.
+export const isStale = (place, s) => Boolean(place.plan && place.status !== "been" && ((place.plan.tasteAt || 0) !== (s.taste?.at || 0) || place.plan.currency !== s.currency));
+
+export function posterPrompt(plan) {
+  return `A vintage screen-printed travel poster illustration of ${plan.name}, ${plan.country}. Scene: ${plan.poster || plan.tagline}
+Style: 1930s to 1950s travel poster, bold flat shapes, a limited palette of five or six rich colours that suit the place, strong light and long shadows, a sense of scale, subtle paper grain. The lower quarter is calm and darker, with little detail.
+Absolutely no words, letters, numbers, signs, logos, frames or borders. The picture fills the whole image to its edges.`;
+}
+
+// ---------- ideas ----------
+
+export function ideasAsk({ settings, places, today, hint }) {
+  return {
+    system: `You suggest places for a family's travel wishlist. Today is ${today}.
+
+About the family:
+${aboutUs(settings)}
+
+Reply with JSON only: {"ideas": [{"ask": "place, country", "emoji": "", "why": "at most 18 words on why it suits them", "days": 0}]}.
+Give 6 varied ideas: different regions, lengths and budgets, at least two that are less obvious, and one that works for a long weekend from home.`,
+    prompt: `Already on the list or visited: ${places.map((p) => p.plan?.name || p.ask).join("; ") || "nothing yet"}.${hint ? `\nThey're in the mood for: ${hint}` : ""}`,
+    maxTokens: 4096, temperature: 1, fast: true,
+  };
+}
+export function cleanIdeas(v) {
+  return list(v?.ideas, 8).map((i) => ({ ask: str(i?.ask, 120), emoji: str(i?.emoji, 16) || "🧭", why: str(i?.why, 200), days: clamp(Math.round(num(i?.days)), 0, 60) })).filter((i) => i.ask);
+}
+
+// ---------- our own holidays ----------
+
+export function daysAsk({ text, today, settings }) {
+  return {
+    system: `You turn a family's note about holidays or school breaks into dates. Today is ${today}. They live in or near: ${settings.home || "not given"}.
+If they name a school, district, country or festival instead of giving dates, find the published dates with Google Search for the next two to three years.
+Reply with JSON only: {"days": [{"name": "", "start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "kind": "school, holiday or home"}], "note": "anything you couldn't find or weren't sure of, or empty"}.
+"holiday" is a day off work; "school" is when school is out; "home" is when they need to be home and can't travel (someone visiting, an exam, a deadline). Keep names short, without the school's name. A single day has the same start and end. Never invent dates: leave out what you can't find and say so in "note".`,
+    prompt: text, search: true, maxTokens: 8192, temperature: 0.1,
+  };
+}
+export function cleanDays(v, today) {
+  const seen = new Set();
+  const days = list(v?.days, 60).map((d) => ({ name: str(d?.name, 80), start: str(d?.start, 10), end: str(d?.end || d?.start, 10), kind: ["school", "home"].includes(d?.kind) ? d.kind : "holiday" }))
+    .filter((d) => {
+      const key = `${d.name}|${d.start}|${d.end}`;
+      if (!d.name || !isDate(d.start) || !isDate(d.end) || d.end < d.start || d.end < today || seen.has(key)) return false;
+      if ((Date.parse(d.end) - Date.parse(d.start)) / 86400000 > 120) return false;
+      seen.add(key);
+      return true;
+    }).sort((a, b) => a.start.localeCompare(b.start));
+  return { days, note: str(v?.note, 500) };
+}

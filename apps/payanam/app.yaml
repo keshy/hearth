@@ -1,0 +1,14 @@
+title: Payanam
+description: Our travel journal. Add the places we dream of and each gets a plan made for us, with what to do, when to go and what it costs, then fitted into the holidays of the coming years.
+kind: static
+icon: /icon.svg
+tags: [family, travel, planning]
+# Only site/ is published; test/ holds checks for holidays, dates and budgets.
+output: site
+# llm researches places and reads preferences; image paints each place's
+# poster and keeps journal photos.
+capabilities: [llm, image]
+# Rewriting every plan after preferences change asks one prompt per place.
+llm_per_10_minutes: 60
+# Posters, up to 20 a day (and 100 journal photos).
+image_per_day: 20
