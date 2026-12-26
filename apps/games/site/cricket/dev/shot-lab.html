@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Shot lab: cover drive</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #9cc6e8; overflow: hidden; font: 14px/1.3 system-ui, -apple-system, sans-serif; color: #fff; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    .tag { position: fixed; top: max(12px, env(safe-area-inset-top)); width: 50%; text-align: center; font-weight: 700; font-size: 18px; text-shadow: 0 1px 4px #0009; pointer-events: none; }
+    #before { left: 0; } #after { right: 0; }
+    #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); background: #0b1420d9; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; }
+    #bar .set { display: flex; gap: 4px; }
+    button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: #ffffff1f; color: #fff; font: inherit; cursor: pointer; }
+    button[aria-pressed="true"] { background: #ffc531; color: #14181f; font-weight: 700; }
+    #time { flex: 1 1 200px; max-width: 420px; accent-color: #ffc531; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="tag" id="before">Now</div>
+  <div class="tag" id="after">Led by the ball</div>
+  <div id="bar">
+    <div class="set" id="speed"></div>
+    <input id="time" type="range" min="-0.9" max="0.9" step="0.005" value="0" aria-label="Time around contact">
+    <div class="set" id="ball"></div>
+    <div class="set" id="view"></div>
+    <div class="set" id="hand"></div>
+  </div>
+  <script type="module" src="shot-lab.js"></script>
+</body>
+</html>

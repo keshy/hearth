@@ -157,8 +157,8 @@ function shirtMaterial(look) {
 
 const _inv = new THREE.Matrix4();
 const _m3 = new THREE.Matrix3();
-const toRaw = (v) => v3(v.x, v.y, -v.z);
-function rawPos(o) {
+export const toRaw = (v) => v3(v.x, v.y, -v.z);
+export function rawPos(o) {
   o.updateWorldMatrix(true, false);
   return new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
 }
@@ -172,7 +172,7 @@ function rawVector(o, v) {
 }
 
 /** Rotates a joint so the vector to childRaw points at targetRaw; solved in the parent's space so mirrored and scaled rigs stay exact. */
-function aim(joint, childRaw, targetRaw) {
+export function aim(joint, childRaw, targetRaw) {
   const parent = joint.parent;
   parent.updateWorldMatrix(true, false);
   _inv.copy(parent.matrixWorld).invert();
@@ -965,7 +965,7 @@ const FrontElbowPole = () => V.sub(V.mul(V.back, 0.7), V.mul(V.up, 0.5));
 const BackElbowPole = () => V.add(V.neg(V.up), V.mul(V.forward, 0.3));
 
 /** Two-bone IK onto a three-world target, with a Unity-space pole hint. */
-function solveTwoBone(root, mid, end, target, poleHint) {
+export function solveTwoBone(root, mid, end, target, poleHint) {
   const a = rawPos(root);
   const m = rawPos(mid);
   const upper = m.distanceTo(a), lower = rawPos(end).distanceTo(m);
