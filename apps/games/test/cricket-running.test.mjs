@@ -98,3 +98,26 @@ test("running: computer batters are run out now and then", (t) => {
   t.diagnostic(`${outs} run outs in ${matches} T20s`);
   assert.ok(outs >= 3 && outs <= 35, `${outs} run outs in ${matches} T20s`);
 });
+
+test("batting: a straight drive gets past the bowler, on the ground and in the air", (t) => {
+  const n = { hit: 0, dots: 0, fours: 0 };
+  for (let seed = 1; seed <= 8; seed++) {
+    const s = session(seed, "eng");
+    s.toss("eng", true);
+    for (let i = 0; i < 60 && s.innings.battingTeamId === "eng"; i++) {
+      if (s.state === SessionState.AwaitingBowler) s.startOver();
+      if (s.state !== SessionState.AwaitingDelivery) break;
+      const lofted = i % 4 === 3;
+      s.playShot(new ShotIntent({ command: ShotCommand.Play, directionDeg: 0, lofted, power: 0.92, swingTime: s.bowl().timeAtCrease - 0.22 }));
+      const { shot, outcome } = s.lastReport;
+      if (!shot?.madeContact) continue;
+      assert.equal(shot.shot.name, "Straight drive");
+      if (lofted) continue;
+      n.hit++;
+      if (outcome.boundary === 4) n.fours++;
+      else if (!outcome.runsRun) n.dots++;
+    }
+  }
+  t.diagnostic(JSON.stringify(n));
+  assert.ok(n.hit > 150 && n.dots < n.hit * 0.25 && n.fours > n.hit * 0.25, JSON.stringify(n));
+});

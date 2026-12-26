@@ -132,7 +132,7 @@ const ALL = Object.freeze([
   S(T.SwitchHit, "Switch hit", 60, 120, F.Front, FULL_GOOD, ANY_LINE, { bat: 28, elev: 25, lofted: true, risk: 0.45 }),
   S(T.Slog, "Slog", -65, -20, F.Front, FULL_GOOD, ANY_LINE, { bat: 34, elev: 32, lofted: true, risk: 0.35 }),
   S(T.InsideOut, "Inside-out loft", 25, 70, F.Front, FULL_GOOD, [N.Leg, N.Stumps], { bat: 31, elev: 26, lofted: true, risk: 0.3 }),
-  S(T.Helicopter, "Helicopter", -40, 5, F.Back, FULL, STUMPS_LEG, { bat: 33, elev: 28, lofted: true, risk: 0.35 }),
+  S(T.Helicopter, "Helicopter", -40, -10, F.Back, FULL, STUMPS_LEG, { bat: 33, elev: 28, lofted: true, risk: 0.35 }),
 ]);
 
 const BY_TYPE = (() => {

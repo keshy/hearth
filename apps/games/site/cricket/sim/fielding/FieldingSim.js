@@ -10,13 +10,19 @@ export class FielderState {
     this.position = Vec3.zero;
     this.isKeeper = false;
     this.isBowler = false;
+    /** The bowler's extra time to get balanced after letting the ball go: a fast one is still falling away. */
+    this.recovery = 0;
     assignInit(this, init);
   }
 
   static acceleration = 6;
 
   get runSpeed() { return 6.2 + (2.6 * this.player.fielding.speed) / 100; }
-  get reaction() { return this.isKeeper ? 0.12 : 0.32 - (0.12 * this.player.fielding.groundFielding) / 100; }
+  get reaction() {
+    if (this.isKeeper) return 0.12;
+    const set = 0.32 - (0.12 * this.player.fielding.groundFielding) / 100;
+    return this.isBowler ? set + this.recovery : set;
+  }
   get throwSpeed() { return 22 + (12 * this.player.fielding.throwing) / 100; }
   get catchSkill() { return (this.isKeeper ? this.player.fielding.keeping : this.player.fielding.catching) / 100; }
 

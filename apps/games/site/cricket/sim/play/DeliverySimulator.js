@@ -279,6 +279,7 @@ export class DeliverySimulator {
       new FielderState({
         player: ctx.bowler,
         isBowler: true,
+        recovery: ctx.bowler.isSpinner ? 0.18 : 0.3,
         position: new Vec3(ctx.bowler.bowlingArm === Handedness.Right ? 1.0 : -1.0, 0, Geometry.bowlerPoppingZ + 4.5),
       }),
     ];
