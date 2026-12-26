@@ -97,6 +97,18 @@
   <p class="empty">No apps can be shared yet.</p>
   {{end}}
 
+  <h2 id="fares">Travel prices</h2>
+  <form class="form gw-form panel" method="post" action="/api-access/fares">
+    <p class="help">Payanam watches flight and hotel prices for trips you lock, using Google Flights and Google Hotels through <a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener noreferrer">SerpApi</a>. Its free plan is enough for a few trips. Paste the key from your SerpApi account; it stays on this Mac and is never shown again.</p>
+    {{if .FaresNote}}<div class="notice">{{.FaresNote}}</div>{{end}}
+    <label>SerpApi key
+      <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="{{if .Fares}}Saved. Paste a new one to replace it{{else}}Paste the key{{end}}">
+    </label>
+    <div class="form-actions"><button class="btn">Save</button>
+      {{if .Fares}}<button class="btn ghost" name="remove" value="1">Remove</button>{{end}}
+      <span class="gw-state {{if .Fares}}on{{end}}">{{if .Fares}}On{{else}}Off{{end}}</span></div>
+  </form>
+
   <h2>Recent requests</h2>
   {{if .Activity}}
   <table class="list activity">

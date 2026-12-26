@@ -50,7 +50,10 @@ type APICompute struct {
 	// Data is one of the app's stored data keys, read by the gateway and
 	// passed to the function as its second argument (null when unset), so
 	// the code itself never touches files.
-	Data   string         `yaml:"data,omitempty" json:"data,omitempty"`
+	Data string `yaml:"data,omitempty" json:"data,omitempty"`
+	// Reads is for answers that need more than one: data keys, or prefixes
+	// ending in *, passed as an object by key instead.
+	Reads  []string       `yaml:"reads,omitempty" json:"reads,omitempty"`
 	Schema map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
 }
 
@@ -140,6 +143,19 @@ func (api *API) clean(a *App) error {
 				return fmt.Errorf("api.compute %s: data %s isn't among the data the app offers", name, c.Data)
 			}
 		}
+		if c.Data != "" && len(c.Reads) > 0 {
+			return fmt.Errorf("api.compute %s: use data or reads, not both", name)
+		}
+		for _, k := range c.Reads {
+			if !apiKeyRE.MatchString(k) && !apiPrefixRE.MatchString(k) {
+				return fmt.Errorf("api.compute %s: reads %q: use a data key, or a prefix ending in *", name, k)
+			}
+			// A grant to read must never show more through an answer than
+			// the app offers as data.
+			if _, offered := api.Data[k]; !offered && !api.AllData() {
+				return fmt.Errorf("api.compute %s: reads %s isn't among the data the app offers", name, k)
+			}
+		}
 		for p, prm := range c.Params {
 			if !apiParamRE.MatchString(p) {
 				return fmt.Errorf("api.compute %s: parameter %q must be a short camelCase word", name, p)
@@ -196,8 +212,13 @@ func cleanModule(m string) (string, bool) {
 }
 
 // Covers reports whether an action may read and write a stored data key.
-func (c APIAction) Covers(key string) bool {
-	for _, k := range c.Data {
+func (c APIAction) Covers(key string) bool { return covers(c.Data, key) }
+
+// Covers reports whether an answer is given a stored data key.
+func (c APICompute) Covers(key string) bool { return covers(c.Reads, key) }
+
+func covers(keys []string, key string) bool {
+	for _, k := range keys {
 		p, prefix := strings.CutSuffix(k, "*")
 		if key == k || (prefix && strings.HasPrefix(key, p) && len(key) > len(p)) {
 			return true

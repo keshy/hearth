@@ -359,6 +359,17 @@ func (s *Server) gwCompute(w http.ResponseWriter, r *http.Request, call gwCall) 
 			}
 		}
 	}
+	if len(c.Reads) > 0 {
+		unlock := s.lockData(a.Name)
+		all, err := s.dataFor(a.Name, c.Covers)
+		unlock()
+		if err != nil {
+			s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+			writeErr(w, http.StatusInternalServerError, "couldn't read "+a.Name+"'s data")
+			return
+		}
+		data = all
+	}
 	out, err := prog.Call(name, []any{args, data}, jsmod.Env{Globals: jsGlobals, Zone: localZoneName(), Timeout: computeTimeout})
 	var jerr *jsmod.Error
 	if errors.As(err, &jerr) {

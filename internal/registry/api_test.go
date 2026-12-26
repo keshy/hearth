@@ -123,6 +123,8 @@ func TestAPIManifestRejects(t *testing.T) {
 		"empty data": {"title: X\nkind: static\napi: {summary: s, data: {}}\n", "leave it out"},
 		"no rooms":   {"title: X\nkind: static\napi: {rooms: {description: d}}\n", "rooms capability"},
 		"no module":  {"title: X\nkind: static\napi: {compute: {f: {description: d}}}\n", ".js file"},
+		"reads more": {"title: X\nkind: static\napi: {data: {a: {description: d}}, compute: {f: {module: a.js, description: d, reads: [a, b]}}}\n", "isn't among the data"},
+		"data twice": {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, data: a, reads: [a]}}}\n", "not both"},
 		"escape":     {"title: X\nkind: static\napi: {compute: {f: {module: ../x.js, description: d}}}\n", ".js file"},
 		"no cdesc":   {"title: X\nkind: static\napi: {compute: {f: {module: a.js}}}\n", "description is required"},
 		"bad param":  {"title: X\nkind: static\napi: {compute: {f: {module: a.js, description: d, params: {\"a b\": {description: d}}}}}\n", "camelCase"},

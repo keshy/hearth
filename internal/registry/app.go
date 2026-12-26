@@ -46,6 +46,9 @@ const (
 	// CapSpeech lets an app have text read aloud by the house's
 	// text-to-speech model (/_api/speech).
 	CapSpeech = "speech"
+	// CapFares has the platform watch flight and hotel prices for trips the
+	// app stores (/_api/fares).
+	CapFares = "fares"
 )
 
 // LLMRateDefault and LLMRateMax bound prompts per app per 10 minutes.
@@ -258,7 +261,7 @@ func (a *App) Clean() error {
 		return errors.New("generated apps can't request capabilities")
 	}
 	for _, c := range a.Capabilities {
-		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms && c != CapSpeech {
+		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms && c != CapSpeech && c != CapFares {
 			return fmt.Errorf("unknown capability %q", c)
 		}
 	}

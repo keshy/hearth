@@ -55,6 +55,7 @@ type Server struct {
 	keys        *apikeys.Store
 	gw          gatewayState
 	dataMus     sync.Map // app name to the *sync.Mutex its data writes hold
+	fares       fareDesk
 }
 
 func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *Health, b *builder.Builder, reload func() error, logger *log.Logger) (*Server, error) {
@@ -97,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("POST /feedback/{id}/{action}", s.feedbackChange)
 	admin.HandleFunc("GET /api-access", s.apiAccess)
 	admin.HandleFunc("POST /api-access/settings", s.apiAccessSettings)
+	admin.HandleFunc("POST /api-access/fares", s.apiAccessFares)
 	admin.HandleFunc("POST /api-access/keys", s.apiAccessCreate)
 	admin.HandleFunc("POST /api-access/keys/{id}/revoke", s.apiAccessRevoke)
 	admin.HandleFunc("POST /api-access/keys/{id}/grants", s.apiAccessGrants)
@@ -120,6 +122,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /_api/builder/apps/{name}/errors", s.builderClearErrors)
 	api.HandleFunc("POST /_api/llm", s.llmAsk)
 	api.HandleFunc("POST /_api/speech", s.speechSay)
+	api.HandleFunc("GET /_api/fares", s.faresStatus)
+	api.HandleFunc("POST /_api/fares/check", s.faresCheck)
 	api.HandleFunc("GET /_api/editor", s.editorCheck)
 	api.HandleFunc("GET /_api/image/jobs", s.imageJobs)
 	api.HandleFunc("POST /_api/image/jobs", s.imagePaint)

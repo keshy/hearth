@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -287,21 +288,12 @@ func (s *Server) gwAppAction(w http.ResponseWriter, r *http.Request, call gwCall
 	}
 
 	defer s.lockData(a.Name)()
-	data := map[string]json.RawMessage{}
-	entries, _ := os.ReadDir(filepath.Join(s.cfg.AppDataDir(), a.Name))
-	for _, e := range entries {
-		key, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.IsDir() || !keyRE.MatchString(key) || !c.Covers(key) {
-			continue
-		}
-		b, err := os.ReadFile(s.dataPath(a.Name, key))
-		if err != nil || !json.Valid(b) {
-			// Working from part of the data could overwrite the rest.
-			s.log.Printf("gateway: %s %s: can't read %s: %v", a.Name, name, key, err)
-			writeErr(w, http.StatusInternalServerError, "couldn't read "+a.Name+"'s data")
-			return
-		}
-		data[key] = b
+	data, err := s.dataFor(a.Name, c.Covers)
+	if err != nil {
+		// Working from part of the data could overwrite the rest.
+		s.log.Printf("gateway: %s %s: %v", a.Name, name, err)
+		writeErr(w, http.StatusInternalServerError, "couldn't read "+a.Name+"'s data")
+		return
 	}
 	raw, err := prog.Call(name, []any{body, data, map[string]string{"key": call.Key.Name}}, jsmod.Env{Globals: jsGlobals, Zone: localZoneName(), Timeout: computeTimeout})
 	var jerr *jsmod.Error
@@ -339,6 +331,27 @@ func (s *Server) gwAppAction(w http.ResponseWriter, r *http.Request, call gwCall
 		}
 	}
 	writeJSON(w, http.StatusOK, out.Answer)
+}
+
+// dataFor reads the stored values an app's code is given, by key.
+func (s *Server) dataFor(app string, covers func(string) bool) (map[string]json.RawMessage, error) {
+	data := map[string]json.RawMessage{}
+	entries, _ := os.ReadDir(filepath.Join(s.cfg.AppDataDir(), app))
+	for _, e := range entries {
+		key, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || e.IsDir() || !keyRE.MatchString(key) || !covers(key) {
+			continue
+		}
+		b, err := os.ReadFile(s.dataPath(app, key))
+		if err == nil && !json.Valid(b) {
+			err = errors.New("not JSON")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("can't read %s: %w", key, err)
+		}
+		data[key] = b
+	}
+	return data, nil
 }
 
 func specAppActions(k *specKit) {

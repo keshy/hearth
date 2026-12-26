@@ -196,6 +196,37 @@ the app's prompt rate. Short pieces start playing sooner; `apps/chandramouli`
 reads a reply a sentence or two at a time and falls back to the device's own
 voice if the call fails.
 
+### Watching flight and hotel prices from a static app
+
+An app with `capabilities: [fares]` can have the prices of a trip watched:
+Google Flights and Google Hotels for the exact dates and travellers, through
+[SerpApi](https://serpapi.com). It stores what it wants as `watch-<id>` in its
+own data, and the server stores what it finds as `fares-<id>` next to it
+(`fares.Report` in `internal/fares`), whether or not a page is open:
+
+```js
+await fetch("/_api/data/watch-peru", { method: "PUT", body: JSON.stringify({
+  flights: { from: ["SFO", "SJC"], to: ["CUZ"], out: "2027-06-12", back: "2027-06-19" },   // or null
+  stays: [{ id: "a", name: "Casa Andina", area: "Cusco", in: "2027-06-13", out: "2027-06-19" }],
+  adults: 2, ages: [6, 4], currency: "USD" }) });
+await fetch("/_api/fares");                    // {ready}: whether this host has a key
+await fetch("/_api/fares/check", {             // look now; answers with the report
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: "peru" }) });
+```
+
+Prices are for everyone together. Flights take one search and each stay two.
+Flights are looked up daily within 120 days of leaving and every 3 days before
+that, stays every 3 days within 60 days and weekly before that, and nothing
+more than 330 days out, when airlines haven't started selling. The timer uses at
+most 20 searches a day and leaves the month's last 40 for people pressing the
+button, which can't repeat a question within an hour. A lookup that fails keeps
+the prices it had and says why.
+
+The key is typed in on **admin.apps.home → API access → Travel prices**, tried
+once, and kept in `<data>/fares.json`; no page, app or API key can read it.
+Without one, apps are told prices aren't `ready`. Nothing here books or pays.
+`apps/payanam` uses this once a trip is locked.
+
 ### Painting pictures from a static app
 
 An app with `capabilities: [image]` can have pictures painted by Gemini's
@@ -347,7 +378,9 @@ seconds. `Intl.DateTimeFormat` works for any zone, from Go's time zone
 database. Query parameters must match their patterns, and `required: true`
 ones must be given. `data: <key>` hands the function one of the app's stored
 data entries as its second argument, so it can work on saved data without
-reading anything itself. Code can refuse with a status, as in
+reading anything itself. An answer that needs several gives
+`reads: [settings, story-*]` instead, all of them among the data the app
+offers, and gets an object by key. Code can refuse with a status, as in
 `throw Object.assign(new Error("no profile x"), { status: 404 })` (400 or 404).
 Naal answers `today` and Astroscience answers `chart` for a saved profile
 (its chart, dasha periods and reading) with the same code their pages run.
