@@ -15,6 +15,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const LEVEL = ["", "Easy", "Some practice", "A challenge"];
 const LEADS = [["voice", "Sings"], ["violin", "Violin"], ["flute", "Flute"], ["off", "Silent"]];
 const SCRIPTS = [["latin", "abc"], ["nagari", "अ"], ["tamil", "அ"]];
+const NOTES = [["both", "Both"], ["swaras", "Swaras"], ["sheet", "Sheet"], ["words", "None"]];
 const SPEEDS = [[0.75, "Slow"], [1, "Normal"], [1.2, "Brisk"]];
 
 // Where each syllable of a line falls, in beats.
@@ -27,6 +28,16 @@ function spanOf(line) {
   const s = line.syl.map((y) => { const last = y.at + y.n - 1; return { from: at[y.at], to: at[last] + line.notes[last].d }; });
   spans.set(line, s);
   return s;
+}
+
+// Where each note of a line starts.
+const starts = (line) => line.starts ||= line.notes.map((_, i) => line.notes.slice(0, i).reduce((t, n) => t + n.d, 0));
+
+let pen = null;
+function wideness(text) {
+  pen ||= document.createElement("canvas").getContext("2d");
+  pen.font = `650 17px ${getComputedStyle(document.body).fontFamily}`;
+  return pen.measureText(text).width;
 }
 
 export function library(app) {
@@ -44,8 +55,11 @@ export function startSong(app, id) {
   if (!song) return library(app);
   const { player, sound, ear, talk, main } = app, kid = player.kind === "little";
   const tala = new Tala(sound), raga = song.raga;
-  const set = Object.assign({ script: player.script, lead: "voice", tempo: 1, swaras: !kid, drum: true, staff: false }, player.bhajan);
-  let mode = "along", run = 0, playing = false, at = 0, li = 0, stage = "ready", results = null, lane = null, awake = null, opened = false, note = "";
+  const set = Object.assign({ script: player.script, lead: "voice", tempo: 1, drum: true }, player.bhajan);
+  // Which notes to show; people who had turned the swaras off keep them off.
+  set.notes ||= !(player.bhajan?.swaras ?? !kid) ? "words" : kid ? "swaras" : "both";
+  const sheet = () => set.notes === "both" || set.notes === "sheet";
+  let mode = "along", run = 0, playing = false, at = 0, li = 0, stage = "ready", results = null, marks = null, lane = null, awake = null, opened = false, note = "";
   let bubble = "", mood = "";
 
   const mic = player.input !== "screen";
@@ -57,44 +71,54 @@ export function startSong(app, id) {
   // ---------- drawing ----------
 
   const swara = (n) => `${player.script === "tamil" ? SWARAS[n.s].tamil : SWARAS[n.s].name}${n.a ? (n.a < 0 ? "♭" : "♯") : ""}`;
-  function lineHTML(line, res = null) {
+  function lineHTML(line, res = null, swaras = set.notes === "swaras") {
     const text = written(line, set.script, song);
     let out = "";
     line.syl.forEach((y, i) => {
       if (y.first || i === 0) out += `${i ? "</span>" : ""}<span class="wd">${i === 0 && !y.first ? "<i>‑</i>" : ""}`;
-      const under = set.swaras ? `<small>${line.notes.slice(y.at, y.at + y.n).map((n) => `<i class="${n.o > 0 ? "up" : n.o < 0 ? "dn" : ""}">${swara(n)}</i>`).join(" ")}</small>` : "";
+      const under = swaras ? `<small>${line.notes.slice(y.at, y.at + y.n).map((n) => `<i class="${n.o > 0 ? "up" : n.o < 0 ? "dn" : ""}">${swara(n)}</i>`).join(" ")}</small>` : "";
       out += `<span class="sy ${res ? `r-${res[i]}` : ""}" data-s="${i}"><b>${text[i]}${i === line.syl.length - 1 && !y.last ? "‑" : ""}</b>${under}</span>`;
     });
     return `<span class="bw" lang="${{ latin: "sa-Latn", nagari: "sa", tamil: "ta" }[set.script]}">${out}</span></span>`;
   }
 
+  // The line as sheet music: the staff, the swaras under it if they're
+  // wanted, and the words under those.
+  function scoreHTML(line, res = null) {
+    const text = written(line, set.script, song), inner = main.clientWidth - (mode === "along" ? 34 : 38), scale = inner > 600 ? 1.4 : 1;
+    const words = line.syl.map((y, i) => { const t = text[i] + (y.last ? "" : "‑"); return { text: t, at: y.at, wide: wideness(t), res: res?.[i] }; });
+    return `<span class="score-line">${staff(raga, line.notes, { script: set.notes === "both" ? player.script : "none", bar: song.bar, lead: song.lead, ties: true, words, results: res ? marks : null, letters: mode === "lines", across: Math.min(960, inner) / scale, scale })}</span>`;
+  }
+
   const tabs = (name, list) => `<div class="tabs">${list.map(([k, n]) => `<button type="button" class="tab" data-set="${name}" data-v="${k}" aria-selected="${String(set[name]) === String(k)}">${n}</button>`).join("")}</div>`;
   const tick = (name, text, on = set[name]) => `<label class="tick"><input type="checkbox" data-tick="${name}" ${on ? "checked" : ""}> ${text}</label>`;
-  const options = () => `<details class="card opts" ${opened ? "open" : ""}><summary>Words, voice, speed and pitch</summary><div class="stack">
+  const options = () => `<details class="card opts" ${opened ? "open" : ""}><summary>Words, notes, voice, speed and pitch</summary><div class="stack">
       <div class="set"><b>Words in</b>${tabs("script", SCRIPTS)}</div>
+      <div class="set"><b>Notes</b>${tabs("notes", NOTES)}</div>
+      ${sheet() ? '<p class="hint">The sheet music is written with Sa on C, whichever key you sing in.</p>' : ""}
       <div class="set"><b>The guru</b>${tabs("lead", mode === "along" ? LEADS : LEADS.slice(0, 3))}</div>
       ${set.lead === "off" && mode === "along" ? '<p class="hint">Just the drum and tanpura: you carry the tune.</p>' : ""}
       <div class="set"><b>Speed</b>${tabs("tempo", SPEEDS)}</div>
       <div class="set"><b>Sa is ${keyName(sa())}</b><span class="row"><button type="button" class="ghost" data-sa="-1">Lower</button><button type="button" class="ghost" data-sa="1">Higher</button></span></div>
       <p class="hint">Too high or too low to sing? Move it until the whole song sits comfortably.</p>
-      <div class="ticks">${tick("swaras", "Swaras under the words")}${tick("drum", "Drum and cymbals")}${tick("drone", "Tanpura", player.drone)}${mode === "lines" && !kid ? tick("staff", "Sheet music") : ""}</div></div></details>`;
+      <div class="ticks">${tick("drum", "Drum and cymbals")}${tick("drone", "Tanpura", player.drone)}</div></div></details>`;
   const about = () => (kid ? "" : `<section class="card stack about"><h3>About this song</h3><p>${esc(song.about)}</p><p class="muted">${esc(song.by)}. Raga ${esc(raga.name)}, ${esc(raga.mood)}.</p><p class="hint">Notes checked against ${esc(song.from)}. Families sing these differently; go with yours.</p></section>`);
 
   function frame() {
     const m = `<div class="tabs modes">${[["along", "Sing along"], ["lines", "Line by line"]].map(([k, n]) => `<button type="button" class="tab" data-mode="${k}" aria-selected="${mode === k}">${n}</button>`).join("")}</div>`;
     const top = `<header class="song-top"><a class="up" href="#/bhajans" aria-label="All bhajans">‹</a><div class="grow"><h2>${esc(song.name)}</h2><small class="muted">To ${esc(song.to)}</small></div>${m}</header>`;
     let inside;
-    if (mode === "along") inside = `<section class="card lyrics" id="lyrics">${song.order.map((l, k) => `<button type="button" class="bl" data-k="${k}">${lineHTML(song.lines[l])}<em>${esc(song.lines[l].means)}</em></button>`).join("")}</section>`;
+    if (mode === "along") inside = `<section class="card lyrics ${sheet() ? "scored" : ""}" id="lyrics">${song.order.map((l, k) => `<button type="button" class="bl" data-k="${k}">${lineHTML(song.lines[l])}${sheet() ? scoreHTML(song.lines[l]) : ""}<em>${esc(song.lines[l].means)}</em></button>`).join("")}</section>`;
     else {
       const l = song.lines[li], k = kept();
       inside = `<section class="guru ${mood}" id="guru">${guruFace()}<div class="bubble" role="status" aria-live="polite" id="bubble">${rich(bubble)}</div></section>
         <section class="card one"><div class="score-top"><span class="chip">${li + 1} of ${song.lines.length}</span><span class="dots-row">${song.lines.map((_, i) => `<i class="${(k.lines[i] || 0) >= 0.6 ? "on" : ""} ${i === li ? "at" : ""}"></i>`).join("")}</span></div>
-        <div class="bl now" id="one">${lineHTML(l, results)}<em>${esc(l.means)}</em></div>
-        ${set.staff && !kid ? `<div class="sheet">${staff(raga, l.notes, { script: "none", bar: song.lead ? 0 : song.bar, across: Math.min(900, main.clientWidth - 64), scale: 1.5 })}</div>` : ""}
+        <div class="bl now ${playing && stage !== "review" ? "turn" : ""}" id="one">${sheet() ? scoreHTML(l, results) : lineHTML(l, results)}<em>${esc(l.means)}</em></div>
         ${mic ? `<canvas class="lane" id="lane" role="img" aria-label="The melody as a line, with your voice over it"></canvas>` : ""}</section>`;
     }
     main.innerHTML = `<div class="page song ${mode}">${top}${inside}<div class="do song-do" id="do"></div>${options()}${about()}</div>`;
     lane = null;
+    row = "0";
     if ($("#lane")) { lane = new Lane($("#lane")); const l = song.lines[li]; lane.set(raga, l.notes, pitchLine(raga, l.notes, beat()), { script: player.script }); }
     $(".opts").ontoggle = (e) => { opened = e.target.open; };
     buttons();
@@ -114,25 +138,39 @@ export function startSong(app, id) {
   }
 
   // light shows which line and syllable we're at, t beats into the line.
-  let lit = null;
+  let lit = null, row = "0";
   function light(k, t, jump = false) {
     const box = mode === "along" ? $(`.bl[data-k="${k}"]`) : $("#one");
     if (!box) return;
     if (mode === "along" && (lit !== box || jump)) {
       main.querySelectorAll(".bl.now").forEach((x) => x.classList.remove("now"));
-      if (lit && lit !== box) lit.querySelectorAll(".sy").forEach((x) => x.classList.remove("on", "past"));
+      if (lit && lit !== box) lit.querySelectorAll(".sy, .n").forEach((x) => x.classList.remove("on", "past", "now"));
       box.classList.add("now");
       const list = $("#lyrics");
       list.scrollTo({ top: box.offsetTop - list.offsetTop - list.clientHeight * 0.22, behavior: jump || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       lit = box;
+      row = "0";
     }
     const line = mode === "along" ? song.lines[song.order[k]] : song.lines[li];
     spanOf(line).forEach((s, i) => {
-      const y = box.querySelector(`[data-s="${i}"]`), on = t >= s.from && t < s.to;
-      y.classList.toggle("past", t >= s.to);
-      y.classList.toggle("on", on);
-      if (on) y.style.setProperty("--p", Math.min(1, (t - s.from) / (s.to - s.from)).toFixed(2));
+      const on = t >= s.from && t < s.to;
+      box.querySelectorAll(`[data-s="${i}"]`).forEach((y) => {
+        y.classList.toggle("past", t >= s.to);
+        y.classList.toggle("on", on);
+        if (on) y.style.setProperty("--p", Math.min(1, (t - s.from) / (s.to - s.from)).toFixed(2));
+      });
     });
+    if (sheet()) lightNote(box, t < 0 || t >= line.beats ? -1 : starts(line).findLastIndex((x) => x <= t + 1e-6));
+  }
+
+  function lightNote(box, i) {
+    let g = null;
+    box.querySelectorAll(".staff .n").forEach((x) => { const on = Number(x.dataset.i) === i; x.classList.toggle("now", on); if (on) g ||= x; });
+    if (!g || g.dataset.r === row) return;
+    // On to the next staff of a line that's taller than its box.
+    row = g.dataset.r;
+    const list = mode === "along" ? $("#lyrics") : box.querySelector(".score-line"), at = g.getBoundingClientRect(), page = list.getBoundingClientRect();
+    if (at.bottom > page.bottom - 12 || at.top < page.top) list.scrollBy({ top: at.top - page.top - 12, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   function say(text, how = "") {
@@ -275,7 +313,7 @@ export function startSong(app, id) {
         say(player.input === "voice" ? "Now you sing." : "Now you play.", "listening");
         buttons();
         if (lane) { lane.trace = []; lane.from = null; lane.live = true; }
-        const want = (n) => { const s = line.syl.findIndex((y) => n >= y.at && n < y.at + y.n); main.querySelectorAll("#one .sy").forEach((y, i) => { y.classList.toggle("on", i === s); y.classList.toggle("past", i < s); y.style.setProperty("--p", 1); }); };
+        const want = (n) => { const s = line.syl.findIndex((y) => n >= y.at && n < y.at + y.n); main.querySelectorAll("#one .sy").forEach((y, i) => { y.classList.toggle("on", i === s); y.classList.toggle("past", i < s); y.style.setProperty("--p", 1); }); if (sheet()) lightNote($("#one"), n); };
         want(0);
         const got = await ear.listen({ raga, notes: line.notes, sa: player.input === "voice" ? sa() : 60, beat: beat(), easy: true, keys, onStep: want,
           onFrame: (t, a) => { $("#ring")?.style.setProperty("--on", a === null ? 0 : 1); if (lane) { lane.hear(t, a, keys); lane.draw(); } } });
@@ -291,6 +329,7 @@ export function startSong(app, id) {
         const j = judge(raga, line.notes, got.frames, { easy: true });
         const how = bySyllable(line, j);
         results = how.each;
+        marks = j?.notes || null;
         kept().lines[li] = Math.max(kept().lines[li] || 0, how.score);
         practised();
         stage = "review";

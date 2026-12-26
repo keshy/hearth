@@ -5,6 +5,7 @@ import { SONGS, songById } from "../site/js/songs.js";
 import { split, written, spaced } from "../site/js/script.js";
 import { createWords, unpack } from "../site/js/singer.js";
 import { TALAS } from "../site/js/tala.js";
+import { staff, tied } from "../site/js/draw.js";
 import { semis, write } from "../site/js/theory.js";
 import { judge } from "../site/js/judge.js";
 import { hear } from "./singer.test.mjs";
@@ -58,6 +59,21 @@ test("the guru sings the words in tune and in time", () => {
       assert.ok(peak > 0.2 && peak < 1.6, `${s.id} peak ${peak}`);
       const j = judge(s.raga, l.notes, hear(sound, w.rate, sa), { easy: true });
       assert.ok(j && j.score > 0.72, `${s.id} Sa ${sa} ${l.words}: ${j?.score.toFixed(2)} ${j?.notes.map((n) => n.result[0]).join("")}`);
+    }
+  }
+});
+
+test("the sheet music has every note and syllable, in whole bars", () => {
+  for (const s of SONGS) for (const l of s.lines) {
+    const cut = tied(l.notes, s.bar, s.lead);
+    l.notes.forEach((n, i) => assert.ok(Math.abs(cut.filter((c) => c.i === i).reduce((t, c) => t + c.d, 0) - n.d) < 1e-6, l.words));
+    assert.ok(cut.every((c) => [0.5, 1, 1.5, 2, 3, 4].includes(c.d)), `${s.id}: ${l.words} ${cut.map((c) => c.d)}`);
+    const words = l.syl.map((y) => ({ text: y.text, at: y.at, wide: y.text.length * 10 }));
+    for (const script of ["latin", "none"]) {
+      const svg = staff(s.raga, l.notes, { bar: s.bar, lead: s.lead, ties: true, words, script, letters: true, across: 300 });
+      assert.ok(!/NaN|undefined/.test(svg), l.words);
+      assert.equal(svg.match(/data-s=/g).length, l.syl.length);
+      assert.ok(svg.includes("bar-ln"), l.words);
     }
   }
 });

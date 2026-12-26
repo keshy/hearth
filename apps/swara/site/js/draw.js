@@ -9,9 +9,10 @@ const glyph = (g, x, y, cls = "", size = 40) => `<text class="mus ${cls}" x="${x
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 // bars says after which notes a bar line falls, if the notes fill whole bars.
-function bars(notes, bar) {
+// lead is how many beats come before the first one.
+function bars(notes, bar, lead = 0) {
   const cut = [];
-  let t = 0;
+  let t = lead ? bar - lead : 0;
   for (let i = 0; i < notes.length; i++) {
     const to = t + notes[i].d;
     if (Math.floor(t / bar + 1e-6) !== Math.floor((to - 1e-6) / bar)) return null;
@@ -21,40 +22,69 @@ function bars(notes, bar) {
   return cut;
 }
 
+// tied cuts notes that are held over a bar line, or are too long to write as
+// one, into tied ones. Each keeps the number of the note it came from (i).
+export function tied(notes, bar, lead = 0) {
+  const out = [];
+  let t = lead ? bar - lead : 0;
+  notes.forEach((n, i) => {
+    for (let left = n.d, first = true; left > 1e-6; first = false) {
+      const room = bar - (t % bar), most = Math.min(left, room);
+      const d = [4, 3, 2, 1.5, 1, 0.5].find((x) => x <= most + 1e-6) || most;
+      out.push({ ...n, d, i, held: !first });
+      t += d;
+      left -= d;
+    }
+  });
+  return out;
+}
+
 // staff returns an SVG of a phrase. Each note is a group with data-i, so it
 // can be tapped and coloured. Options: sa (the written key), script (latin,
 // tamil or none), letters (C D E… too), full (R1, G3…), kid (coloured, with
 // animals), hide ("staff" or "swaras" for a guessing turn), results (from
 // the judge), across (how wide the page is), bar (beats in
-// one; 0 for no bar lines).
-export function staff(raga, notes, o = {}) {
+// one; 0 for no bar lines), lead (beats before the first bar line), ties
+// (cut long notes at the bars), words (a song's syllables to write under
+// their notes: {text, at, wide, res}, at being the first note's number).
+export function staff(raga, given, o = {}) {
+  const lead = o.lead || 0, notes = o.ties && o.bar ? tied(given, o.bar, lead) : given.map((n, i) => ({ ...n, i }));
   const sa = o.sa ?? 60, kid = !!o.kid, script = o.script || "latin";
-  const bar = o.bar ?? 4, cut = bar ? bars(notes, bar) : null;
+  const bar = o.bar ?? 4, cut = bar ? bars(notes, bar, lead) : null;
   const key = keySignature(sa);
   const left = kid ? 58 : 48 + key.letters.length * 10 + (cut && !o.plain ? 34 : 10);
-  const width = (n) => (kid ? 58 : 27) + (kid ? 16 : 15) * n.d + (staffNote(raga, n, sa).sign !== null && !kid ? 12 : 0) + (n.g === "slide" ? 8 : 0);
+  // What comes after a note's head: longer when it's held, or when the
+  // syllable under it needs the room.
+  const tail = notes.map((n) => (kid ? 16 : 15) * n.d);
+  o.words?.forEach((w, k) => {
+    const from = notes.findIndex((n) => n.i === w.at), next = o.words[k + 1], to = next ? notes.findIndex((n) => n.i === next.at) : notes.length;
+    let has = 0;
+    for (let i = from; i < to; i++) has += 27 + tail[i];
+    tail[to - 1] += Math.max(0, w.wide + 7 - has);
+  });
+  const width = (i, n = notes[i]) => (kid ? 58 : 27) + tail[i] + (staffNote(raga, n, sa).sign !== null && !kid ? 12 : 0) + (n.g === "slide" ? 8 : 0);
   // Break into lines at a bar (or anywhere) when it's wider than the page.
   const room = Math.max(300, o.across || 640);
   const rows = [[]];
   let w = left;
   notes.forEach((n, i) => {
-    let need = width(n);
+    let need = width(i);
     if (cut && (i === 0 || cut.includes(i - 1))) {
       need = 0;
-      for (let k = i; k < notes.length; k++) { need += width(notes[k]); if (cut.includes(k)) break; }
-      if (need > room - left) need = width(n);
+      for (let k = i; k < notes.length; k++) { need += width(k); if (cut.includes(k)) break; }
+      if (need > room - left) need = width(i);
     }
     if (rows.at(-1).length && w + need > room) { rows.push([]); w = left; }
     rows.at(-1).push(i);
-    w += width(n);
+    w += width(i);
   });
   const steps = notes.map((n) => staffNote(raga, n, sa));
   const high = Math.max(10, ...steps.map((s) => s.step)), low = Math.min(2, ...steps.map((s) => s.step));
   const topPad = 22 + Math.max(0, high - 10) * 5 + (notes.some((n) => n.g === "shake") ? 8 : 0);
   const lowPad = 16 + Math.max(0, 2 - low) * 5;
-  const words = (script === "none" ? 4 : kid ? 60 : 26) + (o.letters ? 14 : 0) + (o.full ? 13 : 0);
+  const names = (script === "none" ? 4 : kid ? 60 : 26) + (o.letters ? 14 : 0) + (o.full ? 13 : 0), words = names + (o.words ? 26 : 0);
   const tall = topPad + 40 + lowPad + words + 6;
-  const widths = rows.map((r) => left + r.reduce((t, i) => t + width(notes[i]), 0) + 14);
+  const widths = rows.map((r) => left + r.reduce((t, i) => t + width(i), 0) + 14);
   const W = Math.max(...widths);
   let out = "";
   rows.forEach((row, r) => {
@@ -73,8 +103,8 @@ export function staff(raga, notes, o = {}) {
     const place = {};
     for (const i of row) {
       const n = notes[i];
-      place[i] = x + width(n) - (kid ? 16 : 15) * n.d - (kid ? 40 : 18);
-      x += width(n);
+      place[i] = x + width(i) - tail[i] - (kid ? 40 : 18);
+      x += width(i);
       if (cut?.includes(i) && !kid) {
         const end = i === notes.length - 1;
         out += `<line class="bar-ln" x1="${x - 3}" x2="${x - 3}" y1="${top}" y2="${bottom}"/>`;
@@ -90,9 +120,9 @@ export function staff(raga, notes, o = {}) {
     }
     for (const i of row) {
       const n = notes[i], s = steps[i], px = place[i], py = y(s.step), hx = px + 6;
-      const res = o.results?.[i];
+      const res = o.results?.[n.i];
       const color = SWARAS[n.s].color;
-      let g = `<rect class="hit" x="${px - 14}" y="${top - topPad + 4}" width="${width(n)}" height="${tall - 6}" rx="8"/>`;
+      let g = `<rect class="hit" x="${px - 14}" y="${top - topPad + 4}" width="${width(i)}" height="${tall - 6}" rx="8"/>`;
       if (o.hide !== "staff") {
         const ledger = (k) => `<line class="ln" x1="${px - (kid ? 10 : 5)}" x2="${px + (kid ? 26 : 17)}" y1="${y(k)}" y2="${y(k)}"/>`;
         for (let k = 0; k >= s.step; k -= 2) g += ledger(k);
@@ -101,7 +131,10 @@ export function staff(raga, notes, o = {}) {
           const long = n.d > 1 ? `<rect x="${px + 8}" y="${py - 5}" width="${16 * n.d + 8}" height="10" rx="5" fill="${color}" opacity=".35"/>` : "";
           g += `${long}<circle class="blob" cx="${px + 8}" cy="${py}" r="11" fill="${color}"/>`;
         } else {
-          if (s.sign !== null) g += glyph(SIGN[s.sign], px - 11, py, "sign");
+          if (n.held) {
+            const from = place[i - 1] === undefined ? px - 20 : place[i - 1] + 7, dip = s.step < 6 ? 8 : -8;
+            g += `<path class="tie" d="M${from} ${py + dip} Q${(from + px + 4) / 2} ${py + dip * 2} ${px + 4} ${py + dip}"/>`;
+          } else if (s.sign !== null) g += glyph(SIGN[s.sign], px - 11, py, "sign");
           g += glyph(n.d >= 4 ? G.whole : n.d >= 2 ? G.half : G.black, px, py, "head");
           if (n.d === 3 || n.d === 1.5) g += glyph(G.dot, px + 15, py - (s.step % 2 ? 0 : 5));
           if (n.d < 4) {
@@ -127,20 +160,22 @@ export function staff(raga, notes, o = {}) {
         if (n.o > 0) g += `<circle class="oct" cx="${px + 8}" cy="${line + 29}" r="2"/>`;
       } else if (script !== "none") {
         const word = script === "tamil" ? SWARAS[n.s].tamil : SWARAS[n.s].name;
-        g += `<text class="sw" x="${hx}" y="${line + 16}">${esc(word)}</text>`;
+        g += n.held ? `<text class="sw hold" x="${hx}" y="${line + 16}">,</text>` : `<text class="sw" x="${hx}" y="${line + 16}">${esc(word)}${n.a ? (n.a < 0 ? "♭" : "♯") : ""}</text>`;
         // Carnatic marks: a dot above or below for the octave, a line above
         // for double speed, a comma for each beat held.
-        if (n.o > 0) g += `<circle class="oct" cx="${hx}" cy="${line - 1}" r="1.7"/>`;
-        if (n.o < 0) g += `<circle class="oct" cx="${hx}" cy="${line + 22}" r="1.7"/>`;
-        if (n.d < 1) g += `<line class="fast" x1="${hx - 11}" x2="${hx + (beam[i] === "a" ? width(n) - 8 : 11)}" y1="${line - 4}" y2="${line - 4}"/>`;
+        if (n.o > 0 && !n.held) g += `<circle class="oct" cx="${hx}" cy="${line - 1}" r="1.7"/>`;
+        if (n.o < 0 && !n.held) g += `<circle class="oct" cx="${hx}" cy="${line + 22}" r="1.7"/>`;
+        if (n.d < 1) g += `<line class="fast" x1="${hx - 11}" x2="${hx + (beam[i] === "a" ? width(i) - 8 : 11)}" y1="${line - 4}" y2="${line - 4}"/>`;
         for (let k = 1; k < n.d; k++) g += `<text class="sw hold" x="${hx + 10 + k * 14}" y="${line + 16}">${k + 1 > n.d ? ";" : ","}</text>`;
         if (o.full) g += `<text class="full" x="${hx}" y="${line + 31}">${sthana(raga, n.s)}</text>`;
       }
-      if (o.letters && o.hide !== "swaras") g += `<text class="west" x="${kid ? px + 8 : hx}" y="${line + words - 2}">${s.name}</text>`;
-      out += `<g class="n ${res ? `r-${res.result}` : ""} ${o.tap ? "tap" : ""}" data-i="${i}">${g}</g>`;
+      if (o.letters && o.hide !== "swaras" && !n.held) g += `<text class="west" x="${kid ? px + 8 : hx}" y="${line + names - 2}">${s.name}</text>`;
+      const w = n.held ? -1 : o.words?.findIndex((x) => x.at === n.i) ?? -1;
+      if (w >= 0) g += `<text class="sy ${o.words[w].res ? `r-${o.words[w].res}` : ""}" data-s="${w}" x="${px - 3}" y="${line + names + 17}">${esc(o.words[w].text)}</text>`;
+      out += `<g class="n ${res ? `r-${res.result}` : ""} ${o.tap ? "tap" : ""}" data-i="${n.i}" data-r="${r}">${g}</g>`;
     }
   });
-  const label = notes.map((n) => SWARAS[n.s].name).join(" ");
+  const label = given.map((n) => SWARAS[n.s].name).join(" ");
   // Drawn up to a comfortable size, and never wider than the page.
   const scale = o.scale || 1.5;
   return `<svg class="staff${kid ? " kid" : ""}" viewBox="0 0 ${W.toFixed(0)} ${(rows.length * tall).toFixed(0)}" style="max-width:${Math.round(W * scale)}px" role="img" aria-label="${o.hide ? "A phrase to work out" : esc(label)}">${out}</svg>`;
