@@ -5,7 +5,7 @@
 import { ragaById, ladder, semis, parse, write, beats, SWARAS, sthana, nearest } from "./theory.js";
 import { stepById, TUNES } from "./path.js";
 
-export const newProgress = () => ({ step: "three", seen: {}, done: {}, marks: {}, level: {}, log: {}, turns: 0, stars: 0, days: [] });
+export const newProgress = () => ({ step: "three", seen: {}, done: {}, marks: {}, level: {}, log: {}, songs: {}, turns: 0, stars: 0, days: [] });
 
 const key = (n) => n.s + (n.o > 0 ? "'" : n.o < 0 ? "." : "");
 const name = (n) => (n.o > 0 ? "high " : n.o < 0 ? "low " : "") + SWARAS[n.s].name;

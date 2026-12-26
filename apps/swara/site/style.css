@@ -130,6 +130,34 @@ main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .msg figure { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); } .msg figcaption { font-weight: 600; } .msg figcaption .muted { font-weight: 400; } .msg .sheet { min-height: 0; place-items: start; } .msg .small { min-height: 36px; min-width: 40px; }
 .ask-form { position: sticky; bottom: 0; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--bg); }
 
+/* ---- bhajans ---- */
+.big-h { font: 600 24px var(--font-display); margin: 0; }
+.songs .done .medal { background: var(--ok-soft); } .steps small.mine { color: var(--accent); }
+.song-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .song-top h2 { font: 600 24px/1.2 var(--font-display); margin: 0; }
+.song-top .up { font-size: 30px; line-height: 1; width: 44px; height: 44px; display: grid; place-items: center; color: var(--muted); text-decoration: none; border-radius: 12px; margin-left: -8px; }
+.lyrics { height: clamp(250px, calc(100dvh - 330px), 620px); overflow-y: auto; overscroll-behavior: contain; padding: 14px 10px 40%; display: block; }
+.bl { display: grid; justify-items: center; gap: 4px; width: 100%; min-height: 0; padding: 12px 6px; background: none; border: 0; color: var(--fg); font-weight: 400; white-space: normal; text-align: center; border-radius: 14px; }
+button.bl { opacity: 0.5; transition: opacity 0.3s; } button.bl:hover { filter: none; } @media (hover: hover) { button.bl:hover { background: var(--bg-2); } } button.bl.now { opacity: 1; }
+.bw { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 0.72em; font: 600 25px/1.25 var(--font-sans); } .bl.now .bw { font-size: 30px; } .little .bl.now .bw { font-size: 34px; }
+.wd { display: inline-flex; } .wd > i { font-style: normal; color: var(--muted); }
+.sy { --p: 0; position: relative; display: grid; justify-items: center; align-content: start; padding: 0 1px 5px; } .sy b { font-weight: inherit; }
+.sy small { font: 500 11.5px/1.3 var(--font-sans); color: var(--muted); padding: 0 1.5px; white-space: nowrap; } .sy small i { font-style: normal; position: relative; }
+.sy small .up::before, .sy small .dn::after { content: "•"; position: absolute; left: 50%; transform: translateX(-50%); font-size: 9px; line-height: 1; } .sy small .up::before { top: -4px; } .sy small .dn::after { bottom: -6px; }
+.sy.past b, .sy.on b { color: var(--accent); } .sy.on::after { content: ""; position: absolute; left: 1px; bottom: -3px; height: 4px; border-radius: 2px; width: calc((100% - 2px) * var(--p)); min-width: 4px; background: var(--accent); }
+.sy.on b { text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent); }
+.sy.r-good b { color: var(--ok); } .sy.r-low b, .sy.r-high b { color: var(--warn); } .sy.r-wrong b { color: var(--danger); } .sy.r-missed b { color: var(--faint); }
+.bl em { color: var(--muted); font-size: 15px; line-height: 1.4; max-width: 44ch; } button.bl:not(.now) em { display: none; }
+.song .do { position: sticky; bottom: 0; z-index: 3; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); background: var(--bg); } .song .do .notice { width: 100%; margin: 0; }
+.opts summary { cursor: pointer; font-weight: 600; min-height: 28px; } .opts[open] summary { margin-bottom: 12px; } .opts .hint { margin: 0; }
+.ticks { display: flex; flex-wrap: wrap; gap: 4px 18px; } .tick { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 500; }
+.about h3 { font: 600 18px var(--font-display); margin: 0; } .about p { margin: 0; }
+.playing .song .about { display: none; }
+@media (max-width: 560px) {
+  .places { gap: 0; padding: 6px 6px 0; } .places a { flex: 1; flex-direction: column; justify-content: center; gap: 0; padding: 4px 2px; font-size: 13px; min-height: 48px; } .places a span { font-size: 19px; line-height: 1.2; }
+  .bw { font-size: 21px; } .bl.now .bw { font-size: 26px; } .little .bl.now .bw { font-size: 28px; } .song-top .modes { width: 100%; } .song-top .modes .tab { flex: 1; } .song-top h2 { font-size: 21px; }
+  .lyrics { height: clamp(230px, calc(100dvh - 340px), 620px); } .playing .lyrics { height: clamp(230px, calc(100dvh - 290px), 620px); }
+}
+
 /* ---- boxes ---- */
 dialog { border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--fg); padding: 20px; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
 dialog::backdrop { background: rgb(20 8 12 / 0.55); }

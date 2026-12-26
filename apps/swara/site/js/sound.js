@@ -2,7 +2,7 @@
 // tanpura behind them. Call wake() from a tap, since browsers need one.
 
 import { pitchLine } from "./line.js";
-import { loadSinger } from "./singer.js";
+import { loadSinger, loadWords } from "./singer.js";
 import { ladder, semis } from "./theory.js";
 
 const NOTES = { piano: "C2 E2 Ab2 C3 E3 Ab3 C4 E4 Ab4 C5 E5 Ab5 C6 E6", violin: "C3 E3 Ab3 C4 E4 Ab4 C5 E5 Ab5 C6", flute: "C3 E3 Ab3 C4 E4 Ab4 C5 E5 Ab5 C6" };
@@ -62,7 +62,7 @@ export class Sound {
   }
 
   async load(kind) {
-    this.sets[kind] ||= (kind === "voice" ? loadSinger() : Promise.all(NOTES[kind].split(" ").map(async (n, i) => {
+    this.sets[kind] ||= (kind === "voice" ? loadSinger() : kind.startsWith("words/") ? loadWords(kind.slice(6)) : Promise.all(NOTES[kind].split(" ").map(async (n, i) => {
       const raw = await fetch(`assets/${kind}/${n}.mp3`).then((r) => r.arrayBuffer());
       const buffer = await new Promise((ok, no) => this.ctx.decodeAudioData(raw, ok, no));
       const d = buffer.getChannelData(0);
@@ -76,23 +76,25 @@ export class Sound {
 
   // play sounds a phrase and says when each note starts (in the context's
   // own time), so the page can point along. stop() cuts it short.
-  async play(raga, notes, { sa = 60, beat = 0.7, sound = "voice", loud = 1 } = {}) {
+  // at is when to begin, if that matters. words is {song, line}: a line of a
+  // bhajan (songs.js), which the voice then sings with its words.
+  async play(raga, notes, { sa = 60, beat = 0.7, sound = "voice", loud = 1, at = 0, words = null } = {}) {
     this.wake();
-    const set = await this.load(sound);
+    const set = await this.load(sound === "voice" && words ? `words/${words.song}` : sound);
     const c = this.ctx, bus = c.createGain();
     bus.gain.value = loud;
     bus.connect(this.dry);
     const nodes = [];
     let start, line;
     if (sound === "voice") {
-      const s = set.sing(raga, notes, sa, beat);
+      const s = set.sing(raga, words ? words.line : notes, sa, beat);
       const b = c.createBuffer(1, s.sound.length, set.rate);
       b.copyToChannel(s.sound, 0);
       const src = c.createBufferSource();
       src.buffer = b;
       src.connect(bus);
       line = s.line;
-      start = c.currentTime + 0.06 + s.lead;
+      start = Math.max(at, c.currentTime + 0.06 + s.lead);
       src.start(start - s.lead);
       nodes.push(src);
     } else {
@@ -100,7 +102,7 @@ export class Sound {
       const list = sound === "piano" ? flat(raga, notes) : notes;
       line = pitchLine(raga, notes, beat);
       const own = pitchLine(raga, list, beat);
-      start = c.currentTime + 0.1;
+      start = Math.max(at, c.currentTime + 0.1);
       list.forEach((n, i) => nodes.push(this.strike(set, sound, sa + semis(raga, n), start + own.starts[i], n.d * beat, bus, sound === "piano" ? null : (t) => sa + own.at(own.starts[i] + t))));
     }
     const me = {

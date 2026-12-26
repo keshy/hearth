@@ -1,21 +1,21 @@
 // Drawing music: the staff, the swaras under it, and the flowing line.
 // Noteheads, clefs and accidentals come from the Bravura font.
 
-import { staffNote, keySignature, SWARAS, sthana, beats } from "./theory.js";
+import { staffNote, keySignature, SWARAS, sthana, beats, semis } from "./theory.js";
 
 const G = { clef: "\uE050", black: "\uE0A4", half: "\uE0A3", whole: "\uE0A2", flagUp: "\uE240", flagDown: "\uE241", flat: "\uE260", natural: "\uE261", sharp: "\uE262", dsharp: "\uE263", dflat: "\uE264", dot: "\uE1E7", time: (n) => String.fromCharCode(0xe080 + n) };
 const SIGN = { "-2": G.dflat, "-1": G.flat, 0: G.natural, 1: G.sharp, 2: G.dsharp };
 const glyph = (g, x, y, cls = "", size = 40) => `<text class="mus ${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size}">${g}</text>`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-// bars says after which notes a bar line falls, if the notes fill bars of four.
-function bars(notes) {
+// bars says after which notes a bar line falls, if the notes fill whole bars.
+function bars(notes, bar) {
   const cut = [];
   let t = 0;
   for (let i = 0; i < notes.length; i++) {
     const to = t + notes[i].d;
-    if (Math.floor(t / 4 + 1e-6) !== Math.floor((to - 1e-6) / 4)) return null;
-    if (Math.abs(to / 4 - Math.round(to / 4)) < 1e-6) cut.push(i);
+    if (Math.floor(t / bar + 1e-6) !== Math.floor((to - 1e-6) / bar)) return null;
+    if (Math.abs(to / bar - Math.round(to / bar)) < 1e-6) cut.push(i);
     t = to;
   }
   return cut;
@@ -25,10 +25,11 @@ function bars(notes) {
 // can be tapped and coloured. Options: sa (the written key), script (latin,
 // tamil or none), letters (C D E… too), full (R1, G3…), kid (coloured, with
 // animals), hide ("staff" or "swaras" for a guessing turn), results (from
-// the judge), across (how wide the page is), blank (staff only).
+// the judge), across (how wide the page is), bar (beats in
+// one; 0 for no bar lines).
 export function staff(raga, notes, o = {}) {
   const sa = o.sa ?? 60, kid = !!o.kid, script = o.script || "latin";
-  const cut = bars(notes);
+  const bar = o.bar ?? 4, cut = bar ? bars(notes, bar) : null;
   const key = keySignature(sa);
   const left = kid ? 58 : 48 + key.letters.length * 10 + (cut && !o.plain ? 34 : 10);
   const width = (n) => (kid ? 58 : 27) + (kid ? 16 : 15) * n.d + (staffNote(raga, n, sa).sign !== null && !kid ? 12 : 0) + (n.g === "slide" ? 8 : 0);
@@ -67,7 +68,7 @@ export function staff(raga, notes, o = {}) {
       const at = key.sign > 0 ? [10, 7, 11, 8, 5, 9, 6][k] : [6, 9, 5, 8, 4, 7, 3][k];
       out += glyph(key.sign > 0 ? G.sharp : G.flat, 38 + k * 10, y(at));
     });
-    if (cut && !kid && !o.plain && r === 0) out += glyph(G.time(4), left - 30, top + 10) + glyph(G.time(4), left - 30, top + 30);
+    if (cut && !kid && !o.plain && r === 0) out += glyph(G.time(bar), left - 30, top + 10) + glyph(G.time(4), left - 30, top + 30);
     let x = left;
     const place = {};
     for (const i of row) {
@@ -155,7 +156,7 @@ export class Lane {
 
   set(raga, notes, line, { kid = false, hide = false, script = "latin" } = {}) {
     Object.assign(this, { raga, notes, line, kid, hide, script, trace: [], from: null, at: null });
-    const all = notes.map((n) => raga.notes[n.s] + 12 * (n.o || 0));
+    const all = notes.map((n) => semis(raga, n));
     this.low = Math.min(0, ...all) - 1.6;
     this.high = Math.max(...all, 4) + 1.6;
     this.draw();
@@ -217,7 +218,7 @@ export class Lane {
     // Fold the learner's octave into the phrase's.
     const mean = this.trace.filter((p) => p[1] !== null);
     const mid = mean.length ? mean.reduce((t, p) => t + p[1], 0) / mean.length : 0;
-    const want = this.notes.reduce((t, n) => t + this.raga.notes[n.s] + 12 * (n.o || 0), 0) / this.notes.length;
+    const want = this.notes.reduce((t, n) => t + semis(this.raga, n), 0) / this.notes.length;
     const fold = this.octave ?? Math.round((mid - want) / 12) * 12;
     for (const [t, at] of this.trace) {
       if (at === null) { pen = false; continue; }

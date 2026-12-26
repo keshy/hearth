@@ -36,7 +36,8 @@ export const ragaById = (id) => RAGAS.find((r) => r.id === id) || RAGAS[0];
 const STHANA = { S: { 0: "S" }, R: { 1: "R1", 2: "R2", 3: "R3" }, G: { 2: "G1", 3: "G2", 4: "G3" }, M: { 5: "M1", 6: "M2" }, P: { 7: "P" }, D: { 8: "D1", 9: "D2", 10: "D3" }, N: { 9: "N1", 10: "N2", 11: "N3" } };
 export const sthana = (r, s) => STHANA[s][r.notes[s]];
 
-export const semis = (r, n) => r.notes[n.s] + 12 * (n.o || 0);
+// A note can step outside its raga: a is -1 for its flat, 1 for its sharp.
+export const semis = (r, n) => r.notes[n.s] + (n.a || 0) + 12 * (n.o || 0);
 export const beats = (notes) => notes.reduce((t, n) => t + n.d, 0);
 
 // ladder is a raga's notes from low to high, in the octaves asked for.
@@ -60,17 +61,18 @@ export function nearest(r, at) {
 export function parse(text) {
   const out = [];
   for (const w of String(text).trim().split(/[\s,|]+/).filter(Boolean)) {
-    const m = w.match(/^(\/?)([SRGMPDN])(['.]?)(~?)(?::(\d+(?:\.\d+)?))?$/);
+    const m = w.match(/^(\/?)([SRGMPDN])([b#]?)(['.]?)(~?)(?::(\d+(?:\.\d+)?))?$/);
     if (!m) return null;
-    const n = { s: m[2], o: m[3] === "'" ? 1 : m[3] === "." ? -1 : 0, d: m[5] ? Number(m[5]) : 1 };
+    const n = { s: m[2], o: m[4] === "'" ? 1 : m[4] === "." ? -1 : 0, d: m[6] ? Number(m[6]) : 1 };
+    if (m[3]) n.a = m[3] === "b" ? -1 : 1;
     if (m[1]) n.g = "slide";
-    if (m[4]) n.g = "shake";
+    if (m[5]) n.g = "shake";
     out.push(n);
   }
   return out;
 }
 
-export const write = (notes) => notes.map((n) => `${n.g === "slide" ? "/" : ""}${n.s}${n.o > 0 ? "'" : n.o < 0 ? "." : ""}${n.g === "shake" ? "~" : ""}${n.d === 1 ? "" : `:${n.d}`}`).join(" ");
+export const write = (notes) => notes.map((n) => `${n.g === "slide" ? "/" : ""}${n.s}${n.a ? (n.a < 0 ? "b" : "#") : ""}${n.o > 0 ? "'" : n.o < 0 ? "." : ""}${n.g === "shake" ? "~" : ""}${n.d === 1 ? "" : `:${n.d}`}`).join(" ");
 
 export const swaraName = (n, script = "latin") => (script === "tamil" ? SWARAS[n.s].tamil : SWARAS[n.s].name);
 

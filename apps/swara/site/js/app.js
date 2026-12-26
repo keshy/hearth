@@ -11,6 +11,7 @@ import { Talk } from "./talk.js";
 import { transcribe } from "./judge.js";
 import { newProgress, ask, answer, reply } from "./guru.js";
 import { startLesson } from "./lesson.js";
+import { library, startSong } from "./bhajans.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main");
@@ -67,7 +68,7 @@ async function choose(player) {
 
 // ---------- places ----------
 
-const PLACES = [["learn", "🎶", "Learn"], ["path", "🗺️", "Path"], ["explore", "🔭", "Explore"], ["ask", "💬", "Ask"]];
+const PLACES = [["learn", "🎶", "Learn"], ["path", "🗺️", "Path"], ["bhajans", "🪔", "Bhajans"], ["explore", "🔭", "Explore"], ["ask", "💬", "Ask"]];
 const go = (to) => { if (location.hash === `#/${to}`) route(); else location.hash = `#/${to}`; };
 app.go = go;
 
@@ -92,11 +93,12 @@ async function route() {
   document.body.classList.toggle("little", p?.kind === "little" && place !== "who");
   if (!p || place === "who" || !place) return who();
   $("#who").innerHTML = `${p.kind === "little" ? "🧒" : "🧑"} <span>${esc(p.name)}</span>`;
-  const mine = p.kind === "little" ? PLACES.slice(0, 2) : PLACES;
+  const mine = p.kind === "little" ? PLACES.slice(0, 3) : PLACES;
   $("#places").innerHTML = mine.map(([k, i, n]) => `<a href="#/${k}" ${place === k ? 'aria-current="page"' : ""}><span aria-hidden="true">${i}</span>${n}</a>`).join("");
   window.scrollTo(0, 0);
-  if (place === "path" || place === "learn") { await refresh(); if (my !== routes) return; }
+  if (["path", "learn", "bhajans"].includes(place)) { await refresh(); if (my !== routes) return; }
   if (place === "path") return path();
+  if (place === "bhajans") return id ? startSong(app, id) : library(app);
   if (place === "explore") return explore();
   if (place === "ask") return asking();
   const step = stepById(id || app.progress.step);
