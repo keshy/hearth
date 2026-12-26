@@ -260,7 +260,9 @@ export function planShot(rig, { contact, out, batSpeed = 21, swing = 0.22, style
 // ---- Running ----------------------------------------------------------------------------------
 
 /** Metres covered by a full cycle (two steps) at a speed. */
-export const strideLength = (v) => Mathf.clamp(1.0 + 0.32 * v, 1.2, 3.5);
+export const strideLength = (v) => Math.max(0.7, v / cadence(v));
+/** Strides (left and right) a second: speed comes from longer strides, so the limbs never whirr. */
+const cadence = (v) => 0.75 + 0.75 * (1 - Math.exp(-v / 3));
 
 /**
  * Running or walking. phase: cycles completed (advance it by distance / strideLength); dir: travel in
@@ -293,22 +295,24 @@ export function gait(phase, v, dir = V.forward, carry = false) {
     return { at, yaw: toes, pitch, air };
   };
   const w2 = 2 * Math.PI, swing = Math.cos(w2 * phase);        // +1: left foot forward
-  const bob = Math.cos(2 * w2 * (phase - duty / 2)) * (0.012 + 0.022 * run);
+  const bob = Math.cos(2 * w2 * (phase - duty / 2)) * (0.012 + 0.03 * run);
   const P = v3(0, 0.885 - 0.035 * run - bob, 0);
   const lean = (2 + 13 * run) * D2R;
   const w = unit(V.add(v3(0, Math.cos(lean), 0), V.mul(dir, Math.sin(lean) * (forward ? 1 : 0.4))));
   const S = V.add(P, V.mul(w, TRUNK));
   const twist = swing * (5 + 7 * run);
   const cYaw = toes * 0.6 - twist;
+  // The opposite arm goes with the leg, once a stride: up in front, down by the hip behind. A hand with
+  // a bat in it stays quieter.
   const hand = (side) => {
-    const s = side * swing * (0.35 + 0.65 * run);              // the opposite arm goes with the leg
-    const high = 0.12 + 0.2 * run;
-    return { at: V.add(S, yawed(v3(side * (0.22 - 0.05 * Math.max(0, s)), -0.52 + high + 0.14 * Math.abs(s) * run + 0.06 * Math.max(0, s), 0.1 + 0.28 * s), cYaw)), elbow: yawed(v3(side * 0.35, -0.25, -1), cYaw) };
+    const s = side * swing * (carry && side > 0 ? 0.45 : 1);
+    const x = side * (0.24 - 0.05 * run - 0.05 * run * s), y = -0.55 + 0.2 * run + (0.02 + 0.13 * run) * s;
+    return { at: V.add(S, yawed(v3(x, y, 0.04 + 0.1 * run + (0.15 + 0.11 * run) * s), cYaw)), elbow: yawed(v3(side * 0.3, -0.25, -1), cYaw) };
   };
   const hands = [hand(-1), hand(1)];
   const s = { P, w, pYaw: toes * 0.8 + twist * 0.6, cYaw, feet: [foot(phase + 0.25 + duty / 2, -1), foot(phase + 0.75 + duty / 2, 1)], brace: null, hands, bat: null, look: null };
   if (carry) {
-    const u = unit(yawed(v3(-0.25, -0.25 + 0.15 * swing, 1), cYaw));
+    const u = unit(yawed(v3(-0.3, -0.5 + 0.06 * swing, 1), cYaw * 0.4));
     s.bat = { hand: hands[1].at, u, face: yawed(v3(1, 0, 0.2), cYaw) };
   }
   return s;

@@ -534,7 +534,7 @@ export class Rig {
     const now = worldPos(this.root);
     const delta = V.sub(now, this._lastPos);
     delta.y = 0;
-    const far = V.magnitude(delta);
+    const gone = V.magnitude(delta), far = gone / dt > 25 ? 0 : gone;   // quicker than that is being put somewhere
     this._speed = Mathf.lerp(this._speed, far / dt, 1 - Math.exp(-12 * dt));
     this._lastPos = now;
     if (far > 1e-4) {

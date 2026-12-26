@@ -78,7 +78,10 @@ export class MatchMoves {
   _animateBowler(t) {
     const b = this._bowl;
     if (!b || this._bowlerReceiving) return;
-    b.rig.root.position.copy(this._bowlerAt(t));
+    // Once they go after the ball themselves, the run-through is over.
+    let chasing = false;
+    for (const m of this._takes.keys()) if (this._rigs.get(m.playerId) === b.rig) chasing = true;
+    if (!chasing) b.rig.root.position.copy(this._bowlerAt(t));
     b.plan ??= planBowl(b.rig, { release: b.release, creaseZ: Geometry.bowlerPoppingZ, left: b.left, spin: b.spin });
     if (t >= b.plan.start && t < b.plan.end) b.rig.play(Anim.Bowl, () => b.plan(t, b.rig.gait()), b.plan, 0.05);
     else if (b.rig.current === Anim.Bowl) b.rig.idle();
@@ -270,7 +273,7 @@ export class MatchMoves {
     const T = m.endTime - m.startTime;
     if (T <= 0.05 || distance < 0.05) return 1;
     const t = Mathf.clamp(tc - m.startTime, 0, T);
-    const a = 6, d = 7;
+    const a = 9, d = 8;
     let c = 1 / (2 * a) + 1 / (2 * d), decel = true;
     let disc = T * T - 4 * c * distance;
     if (disc < 0) { c = 1 / (2 * a); disc = T * T - 4 * c * distance; decel = false; }
@@ -350,7 +353,7 @@ export class MatchMoves {
       if (!f.caught && f.boundary === 0 && fielder) {
         const receiver = f.throwToStrikersEnd ? this._keeperRig() : this._rigOf(this._ballBowler.id);
         if (this._pickup) this._animatePickup(fielder, this._pickup, f, receiver !== fielder);
-        if (receiver != null && receiver !== fielder && tc > 0.35) this._animateReceiver(receiver, fielder, f);
+        if (receiver != null && receiver !== fielder && tc > 0.15) this._animateReceiver(receiver, fielder, f);
       } else if (f.caught && fielder && this._bt > this._contactBt + f.collectTime + (fielder.current === Anim.Dive ? 1.05 : 0.6)) {
         if (fielder.current === Anim.Gather || fielder.current === Anim.Dive) { fielder.recentre(); fielder.celebrate(); }
         this._rigOf(this._ballBowler.id).celebrate();
