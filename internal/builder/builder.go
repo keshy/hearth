@@ -120,8 +120,8 @@ func (b *Builder) Ask(ctx context.Context, system, prompt string, opt Options) (
 	if a, ok := g.(Asker); ok {
 		return a.Ask(ctx, system, prompt, opt)
 	}
-	if len(opt.Media) > 0 || opt.Search {
-		return Reply{}, errors.New("the configured model client can't take pictures, audio or search")
+	if len(opt.Media) > 0 || opt.Search || opt.Maps {
+		return Reply{}, errors.New("the configured model client can't take pictures, audio, search or maps")
 	}
 	text, err := b.CompleteWith(ctx, system, prompt, opt)
 	return Reply{Text: text}, err

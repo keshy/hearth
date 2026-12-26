@@ -158,10 +158,14 @@ MP3, AAC, OGG, FLAC, WebM, MP4), 12 MB together, sent with the prompt.
 `search: true` lets Gemini use Google Search when it helps. With search on
 the reply isn't forced to be JSON, so ask for JSON in the system prompt and
 parse leniently (strip code fences); `apps/chandramouli` does both.
+`maps: true` (instead of `search`) lets it look places up on Google Maps,
+star ratings and review counts included. The reply adds `places: [{name,
+url}]`, the Maps pages it used; `apps/payanam` only shows a rating when the
+place is among them.
 
 `stream: true` sends the reply as it's written, as newline-delimited JSON
 (`application/x-ndjson`): `{"text": piece}` lines, then `{"done": true,
-"sources", "model"}`, or `{"error"}` if the model fails part way. Join the
+"sources", "places", "model"}`, or `{"error"}` if the model fails part way. Join the
 pieces for the full reply. Chandramouli shows his answer filling in this way.
 
 It uses the same Vertex AI setup as the App Builder (below). Limits: prompt

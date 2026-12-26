@@ -33,12 +33,23 @@ type Options struct {
 	// Search lets the model look things up with Google Search. The reply is
 	// then plain text the app asked to be JSON, not enforced JSON.
 	Search bool
+	// Maps lets the model look places up on Google Maps, ratings and reviews
+	// included. As with Search, the reply isn't enforced JSON.
+	Maps bool
 }
 
-// Reply is a completion with the web pages a search drew on.
+// Reply is a completion with the web pages a search drew on, and the places
+// a Maps lookup found.
 type Reply struct {
 	Text    string   `json:"text"`
 	Sources []Source `json:"sources,omitempty"`
+	Places  []Place  `json:"places,omitempty"`
+}
+
+// Place is somewhere on Google Maps.
+type Place struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 type Source struct {
@@ -150,7 +161,10 @@ func (g *gemini) Complete(ctx context.Context, system, prompt string, opt Option
 	return r.Text, err
 }
 
-const maxSources = 6
+const (
+	maxSources = 6
+	maxPlaces  = 40
+)
 
 func (g *gemini) Ask(ctx context.Context, system, prompt string, opt Options) (Reply, error) {
 	model, contents, conf := g.request(system, prompt, opt)
@@ -167,7 +181,7 @@ func (g *gemini) Ask(ctx context.Context, system, prompt string, opt Options) (R
 	if text == "" {
 		return Reply{}, errors.New("the model returned an empty response")
 	}
-	return Reply{Text: text, Sources: addSources(nil, resp)}, nil
+	return Reply{Text: text, Sources: addSources(nil, resp), Places: addPlaces(nil, resp)}, nil
 }
 
 // AskStream is Ask that hands each piece of the reply's text to onText as
@@ -185,6 +199,7 @@ func (g *gemini) AskStream(ctx context.Context, system, prompt string, opt Optio
 func (g *gemini) stream(ctx context.Context, model string, contents []*genai.Content, conf *genai.GenerateContentConfig, onText func(string)) (Reply, bool, error) {
 	var text strings.Builder
 	var srcs []Source
+	var places []Place
 	for resp, err := range g.client.Models.GenerateContentStream(ctx, model, contents, conf) {
 		if err != nil {
 			return Reply{}, text.Len() > 0, err
@@ -196,11 +211,12 @@ func (g *gemini) stream(ctx context.Context, model string, contents []*genai.Con
 			}
 		}
 		srcs = addSources(srcs, resp)
+		places = addPlaces(places, resp)
 	}
 	if text.Len() == 0 {
 		return Reply{}, false, errors.New("the model returned an empty response")
 	}
-	return Reply{Text: text.String(), Sources: srcs}, true, nil
+	return Reply{Text: text.String(), Sources: srcs, Places: places}, true, nil
 }
 
 func (g *gemini) request(system, prompt string, opt Options) (string, []*genai.Content, *genai.GenerateContentConfig) {
@@ -216,9 +232,12 @@ func (g *gemini) request(system, prompt string, opt Options) (string, []*genai.C
 		Temperature:       opt.Temperature,
 		MaxOutputTokens:   opt.MaxTokens,
 	}
-	if opt.Search {
+	switch {
+	case opt.Search:
 		conf.Tools = []*genai.Tool{{GoogleSearch: &genai.GoogleSearch{}}}
-	} else {
+	case opt.Maps:
+		conf.Tools = []*genai.Tool{{GoogleMaps: &genai.GoogleMaps{}}}
+	default:
 		conf.ResponseMIMEType = "application/json"
 	}
 	if opt.Fast {
@@ -252,6 +271,29 @@ func addSources(out []Source, resp *genai.GenerateContentResponse) []Source {
 				}
 			}
 			out = append(out, Source{Title: ch.Web.Title, URL: ch.Web.URI})
+		}
+	}
+	return out
+}
+
+// addPlaces appends the places a response's Maps lookup found to out, each
+// once. Links to single reviews of a place are left out.
+func addPlaces(out []Place, resp *genai.GenerateContentResponse) []Place {
+	for _, c := range resp.Candidates {
+		if c.GroundingMetadata == nil {
+			continue
+		}
+	next:
+		for _, ch := range c.GroundingMetadata.GroundingChunks {
+			if ch.Maps == nil || ch.Maps.URI == "" || strings.Contains(ch.Maps.URI, "/maps/reviews/") || len(out) == maxPlaces {
+				continue
+			}
+			for _, p := range out {
+				if p.URL == ch.Maps.URI {
+					continue next
+				}
+			}
+			out = append(out, Place{Name: strings.TrimSuffix(ch.Maps.Title, " - Google Maps"), URL: ch.Maps.URI})
 		}
 	}
 	return out

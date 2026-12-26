@@ -39,6 +39,9 @@ func (f *fakeModel) Ask(ctx context.Context, system, prompt string, opt builder.
 	if opt.Search {
 		r.Sources = []builder.Source{{Title: "example.org", URL: "https://example.org/moon"}}
 	}
+	if opt.Maps {
+		r.Places = []builder.Place{{Name: "Corner Cafe", URL: "https://maps.google.com/maps?cid=1"}}
+	}
 	return r, nil
 }
 func (f *fakeModel) AskStream(ctx context.Context, system, prompt string, opt builder.Options, onText func(string)) (builder.Reply, error) {
@@ -208,6 +211,22 @@ func TestLLMStream(t *testing.T) {
 	}
 	if len(lines) != 3 || text != `{"ok":true}` || !last.Done || len(last.Sources) != 1 {
 		t.Fatalf("stream body %s", w.Body)
+	}
+}
+
+func TestLLMMaps(t *testing.T) {
+	s, model := llmServer(t)
+	for _, body := range []string{`{"prompt":"cafes","maps":true}`, `{"prompt":"cafes","maps":true,"stream":true}`} {
+		w := ask(s, "tutor", body, nil)
+		if w.Code != http.StatusOK || !model.opts[len(model.opts)-1].Maps {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+		if !strings.Contains(w.Body.String(), "https://maps.google.com/maps?cid=1") {
+			t.Fatalf("%s: no place in %s", body, w.Body)
+		}
+	}
+	if w := ask(s, "tutor", `{"prompt":"x","maps":true,"search":true}`, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("search and maps together: %d", w.Code)
 	}
 }
 

@@ -75,6 +75,7 @@ type llmRequest struct {
 		Data []byte `json:"data"` // base64 in JSON
 	} `json:"media"`
 	Search bool `json:"search"`
+	Maps   bool `json:"maps"`
 	Stream bool `json:"stream"`
 }
 
@@ -109,6 +110,9 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	case req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 1.5):
 		writeErr(w, http.StatusBadRequest, "temperature is 0 to 1.5")
 		return
+	case req.Search && req.Maps:
+		writeErr(w, http.StatusBadRequest, "ask for search or maps, not both")
+		return
 	case len(req.System) > llmMaxSystem:
 		writeErr(w, http.StatusRequestEntityTooLarge, "system instructions are limited to 24 KB")
 		return
@@ -128,7 +132,7 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
-	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast, Media: media, Search: req.Search}
+	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast, Media: media, Search: req.Search, Maps: req.Maps}
 	if req.Stream {
 		s.llmStream(ctx, w, a.Name, req, opt)
 		return
@@ -139,11 +143,11 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "the model call failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"text": reply.Text, "sources": reply.Sources, "model": s.builder.ModelFor(opt)})
+	writeJSON(w, http.StatusOK, map[string]any{"text": reply.Text, "sources": reply.Sources, "places": reply.Places, "model": s.builder.ModelFor(opt)})
 }
 
 // llmStream writes the reply as newline-delimited JSON while the model
-// writes it: {"text": piece} lines, then {"done": true, "sources", "model"},
+// writes it: {"text": piece} lines, then {"done": true, "sources", "places", "model"},
 // or {"error"} if the call fails part way.
 func (s *Server) llmStream(ctx context.Context, w http.ResponseWriter, app string, req llmRequest, opt builder.Options) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -163,7 +167,7 @@ func (s *Server) llmStream(ctx context.Context, w http.ResponseWriter, app strin
 		send(map[string]string{"error": "the model call failed: " + err.Error()})
 		return
 	}
-	send(map[string]any{"done": true, "sources": reply.Sources, "model": s.builder.ModelFor(opt)})
+	send(map[string]any{"done": true, "sources": reply.Sources, "places": reply.Places, "model": s.builder.ModelFor(opt)})
 }
 
 func llmMedia(req llmRequest) ([]builder.Image, string) {
