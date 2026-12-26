@@ -1,6 +1,7 @@
-// The soldiers and the hostages: one rigged, animated model (walk, run,
-// idle), cloned for everyone and dressed in their unit's colours with a vest
-// and helmet or a scarf. Arms are posed with two-bone IK so both hands stay
+// The soldiers: one rigged, animated model (walk, run, idle), cloned for
+// everyone and dressed in their unit's colours with a vest and helmet or a
+// scarf. The hostages: ordinary people in their own clothes, rigged with the
+// soldier's bones so they move the same way. Arms are posed with two-bone IK so both hands stay
 // on whatever gun they're carrying; legs bend the same way to crouch; the
 // dead go limp and crumple where they were shot.
 
@@ -8,7 +9,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { gunModel } from "./guns.js";
-import { bonesOf, twoBone, setWorldQuat, placeHand, curl, GRASP, CURL } from "./bones.js";
+import { bonesOf, aimBone, twoBone, setWorldQuat, placeHand, curl, GRASP, CURL } from "./bones.js";
 import { Ragdoll } from "./ragdoll.js";
 import { WEAPONS } from "../data/weapons.js";
 import { height, PLAYER } from "../sim/world.js";
@@ -22,7 +23,56 @@ export async function loadPeople() {
   return gltf;
 }
 
+// loadCivilians fetches the ordinary people a map needs (see maps.js). Their
+// legs are a different length from the soldier's, so the clips' hips are
+// scaled to keep their feet on the ground.
+const civilians = {};
+export async function loadCivilians(names) {
+  await loadPeople();
+  const hips = (scene) => {
+    let y = 1;
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => { if (o.isBone && o.name.endsWith("Hips")) y = o.position.length(); });
+    return y;
+  };
+  await Promise.all(names.map(async (n) => {
+    if (civilians[n]) return;
+    const { scene } = await new GLTFLoader().loadAsync(`assets/models/people/${n}.glb`);
+    const k = hips(scene) / hips(soldier.scene);
+    const animations = soldier.animations.filter((a) => a.name !== "Idle").map((a) => {
+      const c = a.clone();
+      for (const t of c.tracks) if (t.name.endsWith(".position")) t.values = t.values.map((v) => v * k);
+      return c;
+    });
+    animations.push(standing(scene));
+    civilians[n] = { scene, animations };
+  }));
+}
+
 const V = () => new THREE.Vector3();
+
+// standing is how someone stands with nothing to aim: feet together, arms
+// hanging, breathing. (The soldier's own idle is a rifle stance.)
+function standing(scene) {
+  const model = SkeletonUtils.clone(scene);
+  const B = bonesOf(model);
+  model.updateMatrixWorld(true);
+  for (const [side, x] of [["Left", -1], ["Right", 1]]) {
+    const at = B[`${side}Arm`].getWorldPosition(V());
+    twoBone(B[`${side}Arm`], B[`${side}ForeArm`], B[`${side}Hand`], V().set(at.x + x * 0.07, at.y - 0.5, at.z - 0.05), V().set(at.x + x * 0.3, at.y - 0.3, at.z + 1));
+  }
+  const tracks = [];
+  const breath = [0, 1.8, 3.6];
+  for (const [n, b] of Object.entries(B)) {
+    const q = b.quaternion;
+    // Every bone moves at least a hair: the mixer skips values that haven't
+    // changed, and would leave whatever posing was done on top.
+    const lift = q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), n === "Spine2" ? -0.025 : 0.003));
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${b.name}.quaternion`, breath, [...q.toArray(), ...lift.toArray(), ...q.toArray()]));
+    if (n === "Hips") tracks.push(new THREE.VectorKeyframeTrack(`${b.name}.position`, breath, [0, 1, 2].flatMap(() => b.position.toArray())));
+  }
+  return new THREE.AnimationClip("Idle", breath[2], tracks);
+}
 
 // armsOf makes a pair of arms on their own, cut from the soldier's body, for
 // your own view. Each is a model with bones; look colours the sleeves.
@@ -103,7 +153,8 @@ const HOLD = {
 
 export class Person {
   constructor(look, world) {
-    const g = soldier;
+    const g = (look.hostage && civilians[look.civilian]) || soldier;
+    const own = g !== soldier; // their own clothes, not a uniform
     this.look = look;
     this.world = world;
     this.root = new THREE.Group();
@@ -115,6 +166,7 @@ export class Person {
         o.castShadow = true;
         o.receiveShadow = true;
         o.frustumCulled = false;
+        if (own) return;
         o.material = o.material.clone();
         if (o.material.name.includes("Body")) {
           o.material.color = new THREE.Color(look.uniform).multiplyScalar(1.9);
@@ -211,11 +263,16 @@ export class Person {
   }
 
   // s: { pos, yaw, pitch, duck, vel, onGround, weapon, reloading, alive, free }
-  update(dt, s) {
+  // unseen: nobody can see them, so pose them only now and then.
+  update(dt, s, unseen = false) {
     if (this.dead) return this.limp.update(dt);
     this.vel = s.vel;
     this.root.position.set(s.pos[0], s.pos[1], s.pos[2]);
     this.root.rotation.y = s.yaw;
+    this.owed = (this.owed || 0) + dt;
+    if (unseen && this.owed < 0.15) return;
+    dt = Math.min(0.2, this.owed);
+    this.owed = 0;
     if (!this.look.hostage) this.setWeapon(s.weapon);
     const speed = Math.hypot(s.vel[0], s.vel[2]);
     const wIdle = speed < 0.4 ? 1 : 0;
@@ -238,8 +295,19 @@ export class Person {
     this.model.updateMatrixWorld(true);
     const B = this.bones;
     const toWorld = (x, y, z) => this.root.localToWorld(new THREE.Vector3(x, y, z));
-    // Crouch: keep the feet planted and let the knees bend.
-    if (drop > 0.02) {
+    if (this.look.hostage && !s.free) {
+      // Held: down on both knees, shins flat behind.
+      const thigh = B.LeftUpLeg.getWorldPosition(V()).distanceTo(B.LeftLeg.getWorldPosition(V()));
+      this.model.position.y += thigh + 0.07 - this.root.worldToLocal(B.LeftUpLeg.getWorldPosition(V())).y;
+      this.model.updateMatrixWorld(true);
+      for (const [side, x] of [["Left", -0.11], ["Right", 0.11]]) {
+        const knee = toWorld(x, 0.07, -0.06), foot = toWorld(x * 0.9, 0.09, 0.4);
+        aimBone(B[`${side}UpLeg`], B[`${side}Leg`].getWorldPosition(V()), knee);
+        aimBone(B[`${side}Leg`], B[`${side}Foot`].getWorldPosition(V()), foot);
+        aimBone(B[`${side}Foot`], B[`${side}ToeBase`].getWorldPosition(V()), toWorld(x * 0.9, 0.02, 0.6));
+      }
+    } else if (drop > 0.02) {
+      // Crouch: keep the feet planted and let the knees bend.
       for (const side of ["Left", "Right"]) {
         const foot = B[`${side}Foot`].getWorldPosition(V());
         foot.y += drop * 0.92;
@@ -253,11 +321,15 @@ export class Person {
     if (this.look.hostage) {
       curl(this.bones, "Left", CURL.loose);
       curl(this.bones, "Right", CURL.loose);
-      if (s.free) return; // cut loose: arms swing as they run
-      // Hands bound in front.
-      const at = toWorld(0, 1.05 - drop, -0.25);
-      twoBone(B.RightArm, B.RightForeArm, B.RightHand, at, toWorld(0.6, 0.6, 0.3));
-      twoBone(B.LeftArm, B.LeftForeArm, B.LeftHand, at, toWorld(-0.6, 0.6, 0.3));
+      if (s.free) { // cut loose: arms swing as they run, back straighter than a soldier's
+        if (B.Spine) this.turnWorld(B.Spine, 0.3 * moving);
+        return;
+      }
+      // Hands bound in front, resting low, head bowed a little.
+      const lap = this.root.worldToLocal(B.LeftUpLeg.getWorldPosition(V())).y + 0.13;
+      for (const [side, x] of [["Right", 1], ["Left", -1]])
+        twoBone(B[`${side}Arm`], B[`${side}ForeArm`], B[`${side}Hand`], toWorld(x * 0.05, lap, -0.27), toWorld(x * 0.7, lap + 0.1, 0.4));
+      if (B.Neck) this.turnWorld(B.Neck, -0.2);
       return;
     }
     if (!this.gun) return;

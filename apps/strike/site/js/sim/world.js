@@ -357,50 +357,94 @@ export class World {
   }
 
   // path finds cells from a to b (A*), stepping up at most one stair at a time.
+  // Thirty bots ask all the time, so it keeps its working arrays between
+  // calls: `run` marks which entries belong to this search.
   path(a, b) {
     const [ai, aj] = this.cellOf(a);
     const [bi, bj] = this.cellOf(b);
     if (!this.walkable(bi, bj)) return null;
-    const W = this.w;
-    const key = (i, j) => j * W + i;
-    const goal = key(bi, bj);
-    const g = new Map([[key(ai, aj), 0]]);
-    const from = new Map();
-    const open = [[Math.hypot(bi - ai, bj - aj), ai, aj]];
-    const closed = new Set();
-    while (open.length) {
-      let bestI = 0;
-      for (let k = 1; k < open.length; k++) if (open[k][0] < open[bestI][0]) bestI = k;
-      const [, i, j] = open.splice(bestI, 1)[0];
-      const k = key(i, j);
+    const W = this.w, N = W * this.h;
+    const S = (this.search ||= { run: 0, seen: new Uint32Array(N), done: new Uint32Array(N), cost: new Float32Array(N), from: new Int32Array(N), heap: [], ways: this.ways() });
+    const { seen, done, cost, from, heap, ways } = S;
+    const run = ++S.run;
+    const start = aj * W + ai, goal = bj * W + bi;
+    if (ai < 0 || aj < 0 || ai >= W || aj >= this.h) return null;
+    heap.length = 0;
+    seen[start] = run;
+    cost[start] = 0;
+    from[start] = -1;
+    push(heap, Math.hypot(bi - ai, bj - aj), start);
+    while (heap.length) {
+      const k = pop(heap);
       if (k === goal) {
         const out = [];
-        let c = k;
-        while (c !== undefined) {
-          out.push(this.center(c % W, Math.floor(c / W)));
-          c = from.get(c);
-        }
+        for (let c = k; c !== -1; c = from[c]) out.push(this.center(c % W, Math.floor(c / W)));
         return out.reverse();
       }
-      if (closed.has(k)) continue;
-      closed.add(k);
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-        if (!di && !dj) continue;
-        const ni = i + di, nj = j + dj;
-        if (!this.walkable(ni, nj)) continue;
-        if (di && dj && (!this.walkable(i + di, j) || !this.walkable(i, j + dj))) continue;
-        if (this.floorAt(ni, nj) - this.floorAt(i, j) > 0.45) continue;
-        const nk = key(ni, nj);
-        const cost = g.get(k) + (di && dj ? 1.414 : 1);
-        if (cost < (g.get(nk) ?? Infinity)) {
-          g.set(nk, cost);
-          from.set(nk, k);
-          open.push([cost + Math.hypot(bi - ni, bj - nj), ni, nj]);
-        }
+      if (done[k] === run) continue;
+      done[k] = run;
+      const w = ways[k] || (k === start ? this.waysFrom(ai, aj) : []);
+      for (const nk of w) {
+        const di = (nk % W) - (k % W), dj = Math.floor(nk / W) - Math.floor(k / W);
+        const c = cost[k] + (di && dj ? 1.414 : 1);
+        if (seen[nk] === run && c >= cost[nk]) continue;
+        seen[nk] = run;
+        cost[nk] = c;
+        from[nk] = k;
+        push(heap, c + Math.hypot(bi - (nk % W), bj - Math.floor(nk / W)), nk);
       }
     }
     return null;
   }
+
+  // ways lists, for every cell, the neighbours you can walk to.
+  ways() {
+    const out = [];
+    for (let j = 0; j < this.h; j++) for (let i = 0; i < this.w; i++) out.push(this.walkable(i, j) ? this.waysFrom(i, j) : null);
+    return out;
+  }
+
+  waysFrom(i, j) {
+    const out = [];
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue;
+      const ni = i + di, nj = j + dj;
+      if (!this.walkable(ni, nj)) continue;
+      if (di && dj && (!this.walkable(ni, j) || !this.walkable(i, nj))) continue;
+      if (this.floorAt(ni, nj) - this.floorAt(i, j) > 0.45) continue;
+      out.push(nj * this.w + ni);
+    }
+    return out;
+  }
+}
+
+// A small binary heap of [priority, cell].
+function push(heap, f, k) {
+  let i = heap.push([f, k]) - 1;
+  while (i > 0) {
+    const up = (i - 1) >> 1;
+    if (heap[up][0] <= heap[i][0]) break;
+    [heap[up], heap[i]] = [heap[i], heap[up]];
+    i = up;
+  }
+}
+
+function pop(heap) {
+  const top = heap[0][1];
+  const last = heap.pop();
+  if (heap.length) {
+    heap[0] = last;
+    for (let i = 0; ;) {
+      const l = 2 * i + 1, r = l + 1;
+      let m = i;
+      if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+      if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+      if (m === i) break;
+      [heap[m], heap[i]] = [heap[i], heap[m]];
+      i = m;
+    }
+  }
+  return top;
 }
 
 export function rayBox(o, d, min, max) {

@@ -15,6 +15,12 @@
 //   m  hospital bed         ~  open sea: nobody can go there, bullets can
 // Crates, barrels and beds surrounded by indoor cells get the ceiling too.
 
+//
+// These are the small layouts, for a few a side. The full-size ones are in
+// maps-big.js; mapById(id, "big") puts the two together.
+
+import { BIG } from "./maps-big.js";
+
 export const CELL = 2;
 
 export const THEMES = {
@@ -63,6 +69,7 @@ export const MAPS = [
     name: "Embassy",
     mode: "hostage",
     blurb: "Terrorists hold four hostages in an embassy. Counter-terrorists storm in and lead them out to the rescue zones.",
+    people: ["office_woman", "office_man", "casual_woman", "casual_man"],
     themes: ["night", "day", "dusk"],
     look: { wall: "red_brick_03", ground: "asphalt_02", floor: "concrete_floor_worn_001", inside: "worn_planks", crate: "wood_planks_grey", trim: "beige_wall_001", snowGround: "snow_02" },
     w: 40, h: 32,
@@ -93,6 +100,7 @@ export const MAPS = [
     name: "Harbor",
     mode: "both",
     blurb: "A container port at the water. Plant at the dock or in the warehouse, or rescue the hostages held inside.",
+    people: ["worker_man", "worker_woman", "office_man", "casual_man"],
     themes: ["dusk", "day", "night", "snow"],
     look: { wall: "corrugated_iron_02", ground: "asphalt_02", floor: "concrete_floor_worn_001", inside: "concrete_floor_worn_001", crate: "painted_metal_shutter", trim: "rusty_metal_02", snowGround: "snow_02" },
     w: 44, h: 36,
@@ -122,6 +130,7 @@ export const MAPS = [
     name: "Jungle",
     mode: "both",
     blurb: "A lost temple in the rainforest. Plant at the ruins or in the radio hut, or free the prisoners from the bamboo huts across the stream.",
+    people: ["casual_man", "doctor_woman", "casual_woman", "doctor_man"],
     themes: ["day", "storm", "dusk", "night"],
     look: {
       wall: "mossy_rock", ground: "forrest_ground_01", floor: "forest_ground_04", inside: "worn_planks", crate: "wood_planks_grey", trim: "bamboo_wall", snowGround: "snow_02",
@@ -162,6 +171,7 @@ export const MAPS = [
     name: "Hospital",
     mode: "both",
     blurb: "Close-quarters fighting through wards and corridors. Plant in the generator room or the pharmacy, or get the patients out to the ambulances.",
+    people: ["doctor_woman", "casual_man", "doctor_man", "casual_woman"],
     themes: ["day", "blackout", "night", "snow"],
     look: {
       wall: "white_plaster_02", ground: "asphalt_02", floor: "concrete_floor_worn_001", inside: "floor_tiles_06", crate: "wood_planks_grey", trim: "long_white_tiles", snowGround: "snow_02",
@@ -208,6 +218,7 @@ export const MAPS = [
     name: "Cargo Ship",
     mode: "both",
     blurb: "A hijacked container ship at sea. Land on the helipad, fight through the containers, and stop the bomb or bring the crew back to the lifeboats.",
+    people: ["worker_man", "worker_woman", "casual_man", "office_woman"],
     themes: ["storm", "day", "dusk", "night"],
     sea: true,
     look: {
@@ -245,4 +256,10 @@ export const MAPS = [
   },
 ];
 
-export const mapById = (id) => MAPS.find((m) => m.id === id) || MAPS[0];
+// Rounds are longer on a big map: there's more ground to cover.
+const LONG = { roundTime: 150 };
+
+export function mapById(id, size) {
+  const m = MAPS.find((x) => x.id === id) || MAPS[0];
+  return size === "big" ? { ...m, signs: [], ...BIG[m.id], big: true, rules: LONG } : m;
+}

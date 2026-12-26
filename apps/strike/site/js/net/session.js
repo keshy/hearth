@@ -48,6 +48,19 @@ function mixSnaps(a, b, t) {
   };
 }
 
+// slim drops what nobody else needs to know about the bots, which halves the
+// traffic of a big match.
+const HIDDEN = new Set(["ar", "hm", "df", "sy", "z", "dr", "rc", "us", "ack", "fl", "j"]);
+function slim(s) {
+  return { ...s, P: s.P.map((p) => {
+    if (!p.b) return p;
+    const o = {};
+    for (const k in p) if (!HIDDEN.has(k)) o[k] = p[k];
+    o.sl = { [p.ac]: p.sl[p.ac] };
+    return o;
+  }) };
+}
+
 export class HostSession {
   // cfg: { map, theme, mode, maxRounds, teamSize, bots, skill, friendlyFire,
   // country, unit, faction }; me: { id, name, side }
@@ -56,7 +69,7 @@ export class HostSession {
     this.me = me.id;
     this.live = live;
     this.host = true;
-    this.game = new Game(mapById(cfg.map), { mode: cfg.mode, maxRounds: cfg.maxRounds, friendlyFire: cfg.friendlyFire, rules: cfg.startMoney ? { startMoney: cfg.startMoney } : {}, seed: (Math.random() * 1e9) | 0 });
+    this.game = new Game(mapById(cfg.map, cfg.size), { mode: cfg.mode, maxRounds: cfg.maxRounds, friendlyFire: cfg.friendlyFire, rules: cfg.startMoney ? { startMoney: cfg.startMoney } : {}, seed: (Math.random() * 1e9) | 0 });
     this.world = this.game.world;
     this.bots = new Bots(this.game, cfg.skill);
     this.botN = 0;
@@ -165,7 +178,7 @@ export class HostSession {
     // building the map can't read them, and the server would cut it off.
     if (this.live && ++this.n % SNAP_EVERY === 0) {
       if (this.ready.size) {
-        const json = JSON.stringify({ t: "s", s: this.snap, e: this.pending });
+        const json = JSON.stringify({ t: "s", s: slim(this.snap), e: this.pending });
         for (const id of this.ready) this.live.sendJSON(json, id);
       }
       this.pending = [];
@@ -189,7 +202,7 @@ export class ClientSession {
     this.live = live;
     this.host = false;
     this.game = null;
-    this.world = new Game(mapById(cfg.map), { mode: cfg.mode }).world;
+    this.world = new Game(mapById(cfg.map, cfg.size), { mode: cfg.mode }).world;
     this.snaps = [];
     this.pending = [];
     this.body = null;

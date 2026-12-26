@@ -424,14 +424,14 @@ export class Map3D {
     const sun = new THREE.DirectionalLight(t.sunColor, t.sunPower);
     const dir = new THREE.Vector3(...t.sun).normalize();
     const c = new THREE.Vector3(W / 2, 0, D / 2);
-    sun.position.copy(c).addScaledVector(dir, 80);
+    const half = Math.hypot(W, D) / 2 + 4;
+    sun.position.copy(c).addScaledVector(dir, half + 30);
     sun.target.position.copy(c);
     sun.castShadow = true;
-    const half = Math.hypot(W, D) / 2 + 4;
-    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 200 });
+    Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: half * 2 + 60 });
     sun.shadow.mapSize.set(4096, 4096);
     sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.normalBias = half > 70 ? 0.045 : 0.03;
     scene.add(sun, sun.target);
     const hemi = new THREE.HemisphereLight(t.lamps ? (this.world.map.look.jungle ? "#6f86b4" : "#2a3550") : "#dfe8f5", t.lamps ? (this.world.map.look.jungle ? "#26302c" : "#0a0c10") : "#6b5d48", t.lamps ? (this.world.map.look.jungle || this.world.map.look.bright ? 1.5 : 0.5) : 0.9);
     scene.add(hemi);
@@ -449,7 +449,7 @@ export class Map3D {
       for (let i = 1; i < w.w - 1; i++) {
         const ch = w.grid[j][i];
         if (SOLID.has(ch) || "co~tm,".includes(ch)) continue;
-        if (w.roofs[j][i] === "r") spots.in.push([i, j, hash(i, j)]);
+        if (w.roofs[j][i] === "r") spots.in.push([i, j, ch === "h" ? -1 : hash(i, j)]); // hostages get a light first
         else if (night) {
           for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
             if (w.grid[j + dj]?.[i + di] === "#") { spots.out.push([i, j, hash(i, j), di, dj]); break; }
@@ -467,31 +467,71 @@ export class Map3D {
     const tone = this.theme.lampColor || w.map.look.lamp;
     const glow = new THREE.MeshBasicMaterial({ color: night ? tone || "#ffe2a8" : "#f4f0e6" });
     const fixture = new THREE.MeshStandardMaterial({ color: "#222", metalness: 0.6, roughness: 0.4 });
-    let budget = night || bright ? 14 : 8;
-    for (const [i, j] of pick(spots.in, 7, 40)) {
+    const more = w.map.big ? 2 : 1;
+    this.lamps = []; // everything that glows; only the nearest few light the scene
+    const many = (geo, mat, places) => {
+      if (!places.length) return;
+      const inst = new THREE.InstancedMesh(geo, mat, places.length);
+      places.forEach((m, i) => inst.setMatrixAt(i, m));
+      this.group.add(inst);
+    };
+    const at = (x, y, z, turn = 0) => new THREE.Matrix4().makeRotationY(turn).setPosition(x, y, z);
+    const panels = [], arms = [], heads = [];
+    for (const [i, j] of pick(spots.in, 7, 40 * more)) {
       const x = (i + 0.5) * CELL, z = (j + 0.5) * CELL;
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.05, 0.3), glow);
-      panel.position.set(x, 3.17, z);
-      this.group.add(panel);
-      if (budget-- > 0) this.light(x, 2.9, z, night ? tone || "#ffd9a0" : "#fff3e0", night ? 9 : bright ? 12 : 6, bright ? 15 : 11);
+      panels.push(at(x, 3.17, z));
+      this.lamps.push({ x, y: 2.9, z, color: night ? tone || "#ffd9a0" : "#fff3e0", power: night ? 9 : bright ? 12 : 6, reach: bright ? 15 : 11 });
     }
-    for (const [i, j, , di, dj] of pick(spots.out, 13, 24)) {
+    for (const [i, j, , di, dj] of pick(spots.out, 13, 24 * more)) {
       const x = (i + 0.5 + di * 0.46) * CELL, z = (j + 0.5 + dj * 0.46) * CELL;
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.6), fixture);
-      arm.position.set(x - di * 0.3, 4.2, z - dj * 0.3);
-      arm.rotation.y = Math.atan2(di, dj);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 8), glow);
-      head.position.set(x - di * 0.6, 4.05, z - dj * 0.6);
-      this.group.add(arm, head);
-      if (budget-- > 0) this.light(x - di * 0.6, 3.9, z - dj * 0.6, tone || "#ffcf87", 26, 18);
+      arms.push(at(x - di * 0.3, 4.2, z - dj * 0.3, Math.atan2(di, dj)));
+      heads.push(at(x - di * 0.6, 4.05, z - dj * 0.6));
+      this.lamps.push({ x: x - di * 0.6, y: 3.9, z: z - dj * 0.6, color: tone || "#ffcf87", power: 26, reach: 18 });
+    }
+    many(new THREE.BoxGeometry(0.9, 0.05, 0.3), glow, panels);
+    many(new THREE.BoxGeometry(0.08, 0.08, 0.6), fixture, arms);
+    many(new THREE.SphereGeometry(0.18, 12, 8), glow, heads);
+    // Real lights are costly, so a handful of them follow you from lamp to lamp.
+    this.bulbs = [];
+    for (let n = Math.min(this.lamps.length, night || bright ? 14 : 8); n > 0; n--) {
+      const l = new THREE.PointLight("#ffffff", 0, 11, 1.6);
+      this.group.add(l);
+      this.lights.push(l);
+      this.bulbs.push({ l, lamp: null });
     }
   }
 
-  light(x, y, z, color, intensity, distance) {
-    const l = new THREE.PointLight(color, intensity, distance, 1.6);
-    l.position.set(x, y, z);
-    this.group.add(l);
-    this.lights.push(l);
+  // stepLamps hands the bulbs to the lamps nearest you, fading one out before
+  // it moves on.
+  stepLamps(dt, cam) {
+    if (!this.bulbs.length) return;
+    this.lampT = (this.lampT ?? 0) - dt;
+    // A cut to somewhere else (a new round, another teammate's eyes) doesn't fade.
+    const cut = !this.lit || this.lampEye.distanceTo(cam.position) > 6;
+    (this.lampEye ||= new THREE.Vector3()).copy(cam.position);
+    if (cut || this.lampT <= 0) {
+      this.lampT = 0.25;
+      const e = cam.matrixWorld.elements; // a little ahead of where you look
+      const x = cam.position.x - e[8] * 5, z = cam.position.z - e[10] * 5;
+      this.lit = new Set([...this.lamps].sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)).slice(0, this.bulbs.length));
+      if (cut) [...this.lit].forEach((lamp, i) => this.hang(this.bulbs[i], lamp, lamp.power));
+    }
+    const taken = new Set(this.bulbs.map((b) => b.lamp));
+    const waiting = [...this.lit].filter((lamp) => !taken.has(lamp));
+    for (const b of this.bulbs) {
+      const want = this.lit.has(b.lamp) ? b.lamp.power : 0;
+      const step = dt * 4 * (b.lamp?.power || 10);
+      b.l.intensity += Math.max(-step, Math.min(step, want - b.l.intensity));
+      if (!want && b.l.intensity < 0.01 && waiting.length) this.hang(b, waiting.shift(), 0);
+    }
+  }
+
+  hang(b, lamp, power) {
+    b.lamp = lamp;
+    b.l.position.set(lamp.x, lamp.y, lamp.z);
+    b.l.color.set(lamp.color);
+    b.l.distance = lamp.reach;
+    b.l.intensity = power;
   }
 
   // Bomb site letters painted on the ground, and the rescue zones outlined.
@@ -613,6 +653,7 @@ export class Map3D {
     this.sea?.normalMap.offset.set(this.time * 0.02, this.time * 0.011);
     this.stream?.normalMap.offset.set(this.time * 0.09, this.time * 0.015);
     if (this.radar) this.radar.rotation.y += dt * 2;
+    this.stepLamps(dt, cam);
     if (this.rain) this.stepRain(dt, cam);
     if (!this.snow) return;
     const p = this.snow.geometry.attributes.position;

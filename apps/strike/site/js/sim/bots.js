@@ -12,9 +12,16 @@ export const SKILL = {
   hard: { name: "Hard", reaction: 0.22, turn: 14, error: 1.4, head: 0.5, burst: 6, stopToShoot: 0.9, view: 0.35 },
 };
 
-export const BOT_NAMES = ["Arjun", "Maya", "Leo", "Zara", "Kabir", "Nina", "Omar", "Ivy", "Ravi", "Sofia", "Jonas", "Anika", "Marco", "Tara", "Felix", "Lena", "Dev", "Ines", "Hugo", "Asha"];
+export const BOT_NAMES = [
+  "Arjun", "Maya", "Leo", "Zara", "Kabir", "Nina", "Omar", "Ivy", "Ravi", "Sofia", "Jonas", "Anika", "Marco", "Tara", "Felix", "Lena", "Dev", "Ines", "Hugo", "Asha",
+  "Rohan", "Freya", "Mateo", "Priya", "Oscar", "Noor", "Viktor", "Leila", "Sami", "Greta", "Nikhil", "Clara", "Tomas", "Meera", "Anton", "Yuki", "Bruno", "Isha", "Emil", "Rosa",
+];
 
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+const SIGHT = 85; // meters
+// mark is a number that's a bot's own, to spread them out over a site or
+// round a hostage and to split up the jobs.
+const mark = (id) => [...id].reduce((h, c) => (c >= "0" && c <= "9" ? h * 10 + Number(c) : h), 0);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const yawTo = (from, to) => Math.atan2(-(to[0] - from[0]), -(to[2] - from[2]));
 
@@ -45,8 +52,11 @@ export class Bots {
     for (const p of g.players.values()) {
       if (!p.bot) continue;
       const b = this.brain(p);
-      Object.assign(b, { path: null, goal: null, target: null, lastSeen: null, heard: null, buys: this.shopping(p), bought: 0, wander: null, nade: 0 });
+      Object.assign(b, { path: null, goal: null, target: null, lastSeen: null, heard: null, buys: this.shopping(p), bought: 0, wander: null, nade: 0, via: undefined });
       b.role = sites.length ? sites[i++ % sites.length] : null;
+      // A big team sends a few round to the other site.
+      const split = p.side === "t" && sites.length > 1 && g.team("t").length > 6 && mark(p.id) % 4 === 3;
+      b.push = split ? sites.find((s) => s !== this.plan.tSite) : this.plan.tSite;
     }
   }
 
@@ -108,12 +118,18 @@ export class Bots {
       return cmd;
     }
 
-    this.perceive(p, b);
+    // Looking around is the costly part, so each bot does it 16 times a
+    // second, in turns; its ears are always open.
+    if ((b.n + mark(p.id)) % 4 === 0 || (b.target && !g.players.get(b.target)?.alive)) this.perceive(p, b);
+    this.listen(p, b);
     const fighting = b.target && g.players.get(b.target)?.alive;
 
     // The right weapon in hand.
     const want = this.weaponFor(p, b, fighting);
     if (want && want !== p.active) cmd.slot = `${want}:${b.n}`;
+
+    // During the freeze, one bot a tick, pick a way there.
+    if (b.via === undefined && g.round.phase === "freeze" && (b.n + mark(p.id)) % 64 === 0) b.via = this.wayRound(p, b);
 
     // Where to go.
     if (b.n % 8 === 0 || !b.goal) b.goal = this.objective(p, b);
@@ -159,12 +175,13 @@ export class Bots {
       const chest = [q.pos[0], q.pos[1] + eyeHeight(q.duck) - 0.3, q.pos[2]];
       const head = [q.pos[0], q.pos[1] + eyeHeight(q.duck), q.pos[2]];
       const d = flat(p.pos, q.pos);
-      if (d > 70) continue;
+      if (d > SIGHT) continue;
       const to = [(chest[0] - eye[0]) / d, 0, (chest[2] - eye[2]) / d];
       const inView = to[0] * f[0] + to[2] * f[2] > (b.target === q.id ? -0.2 : this.skill.view);
       if (flashed || !inView) continue;
+      if (best && d >= best.d) continue;
       const visible = (g.world.clear(eye, head) || g.world.clear(eye, chest)) && !g.smoked(eye, chest);
-      if (visible && (!best || d < best.d)) best = { q, d };
+      if (visible) best = { q, d };
     }
     if (best) {
       if (b.target !== best.q.id) {
@@ -176,7 +193,11 @@ export class Bots {
     } else if (b.target) {
       b.target = null;
     }
-    // Gunshots and footsteps give enemies away.
+  }
+
+  // listen: gunshots give enemies away.
+  listen(p, b) {
+    const g = this.g;
     for (const e of g.lastEvents) {
       if (e.t !== "shot" || !e.from) continue;
       const q = g.players.get(e.p);
@@ -191,7 +212,7 @@ export class Bots {
     const g = this.g;
     const q = g.players.get(b.target);
     const s = this.skill;
-    const aimHead = (b.target.charCodeAt(b.target.length - 1) + g.round.n) % 10 < s.head * 10;
+    const aimHead = (mark(b.target) + g.round.n) % 10 < s.head * 10;
     const pt = [q.pos[0] + q.vel[0] * 0.05, q.pos[1] + eyeHeight(q.duck) - (aimHead ? -0.03 : 0.55), q.pos[2] + q.vel[2] * 0.05];
     const eye = g.eye(p);
     const wantYaw = yawTo(eye, pt);
@@ -199,8 +220,8 @@ export class Bots {
     // Wobble the aim by skill, a little less the longer we hold on them.
     const settle = Math.min(1, (g.time - b.reactAt + 0.3) / 0.8);
     const err = (s.error * (1.2 - settle * 0.6) * Math.PI) / 180;
-    const ey = Math.sin(g.time * 3.1 + p.id.length) * err;
-    const ep = Math.cos(g.time * 2.3 + p.id.length) * err * 0.6;
+    const ey = Math.sin(g.time * 3.1 + mark(p.id)) * err;
+    const ep = Math.cos(g.time * 2.3 + mark(p.id)) * err * 0.6;
     const turn = s.turn * (1 / 64);
     b.yaw += Math.max(-turn, Math.min(turn, wrap(wantYaw + ey - b.yaw)));
     b.pitch += Math.max(-turn, Math.min(turn, wantPitch + ep - b.pitch));
@@ -283,11 +304,11 @@ export class Bots {
       if (p.slots[5] && this.plan.tSite) return W.center(...this.siteCell(this.plan.tSite, p));
       // Guards come running when they hear a fight.
       if (b.heard && g.time - b.heard.at < 5) return b.heard.pos;
-      if (g.hasHostages && W.hostageSpots.length && (!g.hasBomb || p.id.charCodeAt(p.id.length - 1) % 2)) {
+      if (g.hasHostages && W.hostageSpots.length && (!g.hasBomb || mark(p.id) % 2)) {
         const h = g.hostages.filter((x) => x.alive && !x.rescued);
-        if (h.length) return this.near(p, h[(p.id.charCodeAt(p.id.length - 1) >> 1) % Math.min(2, h.length)].pos, 5);
+        if (h.length) return this.near(p, h[(mark(p.id) >> 1) % Math.min(2, h.length)].pos, 5);
       }
-      if (this.plan.tSite) return W.center(...this.siteCell(this.plan.tSite, p));
+      if (b.push) return W.center(...this.siteCell(b.push, p));
       return W.spawns.ct[0];
     }
     // Counter-terrorists
@@ -296,7 +317,7 @@ export class Bots {
       const mine = g.hostages.find((h) => h.follow === p.id && h.alive && !h.rescued);
       if (mine) return W.nearestRescue(p.pos);
       const free = g.hostages.filter((h) => h.alive && !h.rescued && !h.follow);
-      const goForIt = !g.hasBomb || p.id.charCodeAt(p.id.length - 1) % 2 === 0;
+      const goForIt = !g.hasBomb || mark(p.id) % 2 === 0;
       if (free.length && goForIt) return free.sort((a, c) => flat(a.pos, p.pos) - flat(c.pos, p.pos))[0].pos;
     }
     if (b.heard && g.time - b.heard.at < 4) return b.heard.pos;
@@ -304,13 +325,35 @@ export class Bots {
     return W.spawns.t[0];
   }
 
+  // wayRound picks somewhere to go by way of, so that a team doesn't all
+  // take the one shortest route: a spot that makes the trip a bit longer, but
+  // not silly. null means straight there.
+  wayRound(p, b) {
+    const g = this.g, W = g.world;
+    if (g.team(p.side).length <= 6 || g.rand() < 0.3) return null; // a small team sticks together
+    const site = p.side === "t" ? b.push : b.role;
+    const h = g.hasHostages && g.hostages.length ? g.hostages[mark(p.id) % g.hostages.length].pos : null;
+    const goal = site && !(h && mark(p.id) % 2) ? W.center(...this.siteCell(site, p)) : h;
+    if (!goal) return null;
+    const len = (a, z) => W.path(a, z)?.length ?? Infinity;
+    const straight = len(p.pos, goal);
+    for (let i = 0; i < 6; i++) {
+      const c = [Math.floor(g.rand() * W.w), Math.floor(g.rand() * W.h)];
+      if (!W.walkable(...c)) continue;
+      const at = W.center(...c);
+      const trip = len(p.pos, at) + len(at, goal);
+      if (trip > straight * 1.1 && trip < straight * 1.5) return at;
+    }
+    return null;
+  }
+
   siteCell(site, p) {
     const cells = this.g.world.sites[site];
-    return cells[(p.id.charCodeAt(p.id.length - 1) * 7) % cells.length];
+    return cells[(mark(p.id) * 7) % cells.length];
   }
 
   near(p, pos, r) {
-    const a = (p.id.charCodeAt(p.id.length - 1) * 2.4) % (Math.PI * 2);
+    const a = (mark(p.id) * 2.4) % (Math.PI * 2);
     const W = this.g.world;
     const spot = [pos[0] + Math.cos(a) * r * 0.6, 0, pos[2] + Math.sin(a) * r * 0.6];
     return W.walkable(...W.cellOf(spot)) ? spot : pos;
@@ -348,8 +391,13 @@ export class Bots {
     const g = this.g;
     const out = { dir: null, stop: false, chase: null };
     if (g.round.phase === "freeze" || p.using) return out;
-    const goal = b.goal;
+    let goal = b.goal;
     if (!goal) return out;
+    if (b.via) {
+      // Forget the scenic route once there's something to run to.
+      if (g.bomb?.state === "planted" || (b.heard && g.time - b.heard.at < 4) || flat(p.pos, b.via) < 3) b.via = null;
+      else goal = b.via;
+    }
     if (flat(p.pos, goal) < 0.8) return out;
     b.repath -= 1 / 64;
     if (!b.path || b.repath <= 0 || (b.pathGoal && flat(b.pathGoal, goal) > 2)) {

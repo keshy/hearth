@@ -18,8 +18,10 @@ const $ = (s) => document.querySelector(s);
 const SETUP = "strike.setup";
 const NAME = "strike.name";
 
-const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, teamSize: 5, skill: "normal", startMoney: 800 };
-let setup = { ...defaults, ...(JSON.parse(localStorage.getItem(SETUP) || "null") || {}) };
+const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, size: "big", teamSize: 10, skill: "normal", startMoney: 800 };
+const saved = JSON.parse(localStorage.getItem(SETUP) || "null") || {};
+if (!saved.size) delete saved.teamSize; // from before there were big maps
+let setup = { ...defaults, ...saved };
 const save = () => localStorage.setItem(SETUP, JSON.stringify(setup));
 
 const view = new View($("#game"));
@@ -54,7 +56,8 @@ function miniMap(canvas, map) {
 function renderLobby() {
   const maps = $("#maps");
   maps.innerHTML = "";
-  for (const m of MAPS) {
+  for (const { id } of MAPS) {
+    const m = mapById(id, setup.size);
     const b = document.createElement("button");
     b.className = `map-card${m.id === setup.map ? " on" : ""}`;
     const c = document.createElement("canvas");
@@ -99,7 +102,8 @@ function renderLobby() {
   chips($("#rounds"), [[10, "Short · 10"], [16, "16"], [24, "Long · 24"]], setup.maxRounds, (v) => { setup.maxRounds = v; save(); renderLobby(); });
   chips($("#ff"), [[false, "Off"], [true, "On"]], setup.friendlyFire, (v) => { setup.friendlyFire = v; save(); renderLobby(); });
   chips($("#bots"), [[true, "On"], [false, "Off"]], setup.bots, (v) => { setup.bots = v; save(); renderLobby(); });
-  chips($("#teamsize"), [1, 2, 3, 4, 5].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
+  chips($("#teamsize"), [1, 2, 3, 5, 8, 10, 12, 16].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
+  chips($("#mapsize"), [["big", "Big"], ["small", "Small · for 5v5 or less"]], setup.size, (v) => { setup.size = v; save(); renderLobby(); });
   chips($("#skill"), [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]], setup.skill, (v) => { setup.skill = v; save(); renderLobby(); });
   chips($("#startmoney"), [[800, "Classic · $800"], [3000, "$3,000"], [6000, "$6,000"], [10000, "$10,000"], [16000, "Max · $16,000"]], setup.startMoney, (v) => { setup.startMoney = v; save(); renderLobby(); });
 }
@@ -341,7 +345,7 @@ function frame(now) {
   if (!running) { worker?.postMessage(0); return; }
   requestAnimationFrame(frame);
   pump();
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (now - lastFrame) / 1000));
   lastFrame = now;
   const v = session.view(acc / TICK);
   if (!v) return;
@@ -394,7 +398,7 @@ function chooseSpectate(v, now) {
   if (!pool.length) pool = v.snap.P.filter((p) => p.a && p.s !== "spec");
   if (!pool.length) {
     const [W, D] = session.world.size;
-    spec.free = { pos: [W / 2, 34, D + 6], yaw: 0, pitch: -0.75 };
+    spec.free = { pos: [W / 2, Math.max(34, D * 0.45), D + 6], yaw: 0, pitch: -0.75 };
     return;
   }
   pool.sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -442,7 +446,7 @@ function spot(v) {
       const f = forward(m.id === me ? input.yaw : m.y, 0);
       const to = [c[0] - eye[0], c[2] - eye[2]];
       const len = Math.hypot(...to);
-      if (len > 70 || (to[0] * f[0] + to[1] * f[2]) / len < 0.45) continue;
+      if (len > 85 || (to[0] * f[0] + to[1] * f[2]) / len < 0.45) continue;
       if (world.clear(eye, c)) { out.add(e.id); break; }
     }
   }

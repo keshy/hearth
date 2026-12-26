@@ -165,8 +165,10 @@ export class Hud {
     clock.classList.toggle("freeze", s.round.ph === "freeze");
     clock.classList.toggle("low", !bomb && s.round.ph === "live" && s.round.tm < 10);
     const aliveCount = (side) => s.P.filter((p) => p.s === side && p.a).length;
-    $("#alive-ct", R).textContent = "●".repeat(aliveCount("ct"));
-    $("#alive-t", R).textContent = "●".repeat(aliveCount("t"));
+    // Dots for a small team; a count for a big one.
+    const dots = (n) => (n > 6 ? `${n} alive` : "●".repeat(n));
+    $("#alive-ct", R).textContent = dots(aliveCount("ct"));
+    $("#alive-t", R).textContent = dots(aliveCount("t"));
     $("#round-n", R).textContent = `Round ${s.round.n} / ${this.cfg.maxRounds}`;
 
     if (me) {
@@ -270,12 +272,16 @@ export class Hud {
     const k = this.radarScale;
     g.clearRect(0, 0, c.width, c.height);
     const base = this.radarBase;
-    const sc = Math.min(c.width / base.width, c.height / base.height);
-    const ox = (c.width - base.width * sc) / 2, oy = (c.height - base.height * sc) / 2;
+    // The whole map, or on a big one the part around you.
+    const me = v.self;
+    const fit = Math.min(c.width / base.width, c.height / base.height);
+    const near = this.world.map.big && me?.a;
+    const sc = near ? fit * 1.7 : fit;
+    const place = (full, room, at) => (near && full > room ? Math.min(0, Math.max(room - full, room / 2 - at)) : (room - full) / 2);
+    const ox = place(base.width * sc, c.width, (me?.pos[0] || 0) * k * sc), oy = place(base.height * sc, c.height, (me?.pos[2] || 0) * k * sc);
     g.drawImage(base, ox, oy, base.width * sc, base.height * sc);
     const at = (p) => [ox + p[0] * k * sc, oy + p[2] * k * sc];
     const s = v.snap;
-    const me = v.self;
     for (const hst of s.H || []) {
       if (!hst.a || hst.r) continue;
       const [x, y] = at(hst.pos);
@@ -363,6 +369,7 @@ export class Hud {
   }
 
   refreshBoard(s, ctx) {
+    $("#board", this.root).classList.toggle("wide", s.P.length > 16);
     for (const side of ["ct", "t"]) {
       const body = $(`#board-${side} tbody`, this.root);
       const rows = s.P.filter((p) => p.s === side).sort((a, b) => b.k - a.k || a.de - b.de);

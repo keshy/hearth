@@ -25,9 +25,10 @@ function duel(mapId = "sandstorm") {
 }
 
 test("every map connects both spawns to every objective", () => {
-  for (const m of MAPS) {
+  for (const m of MAPS.flatMap(({ id }) => [mapById(id), mapById(id, "big")])) {
     const w = new World(m);
-    assert.ok(w.spawns.t.length >= 5 && w.spawns.ct.length >= 5, `${m.id} spawns`);
+    const side = m.big ? 16 : 5;
+    assert.ok(w.spawns.t.length >= side && w.spawns.ct.length >= side, `${m.id} spawns`);
     const T = w.spawns.t[0], CT = w.spawns.ct[0];
     if (m.mode !== "hostage") for (const k of ["A", "B"]) {
       const spot = w.center(...w.sites[k][0]);
@@ -429,4 +430,30 @@ test("network: a client joins, moves with prediction, shoots, and leaves", () =>
   clientLive.close();
   assert.ok(!g.players.has("p2"));
   assert.equal(g.team("t").length, 2);
+});
+
+test("big maps are bigger, and nowhere on them is walled off", () => {
+  for (const { id } of MAPS) {
+    const small = new World(mapById(id)), w = new World(mapById(id, "big"));
+    assert.ok(w.size[0] * w.size[1] > small.size[0] * small.size[1] * 1.8, `${id} size`);
+    const T = w.spawns.t[0];
+    for (let j = 0; j < w.h; j++) for (let i = 0; i < w.w; i++) if (w.walkable(i, j)) assert.ok(w.path(T, w.center(i, j)), `${id}: ${i},${j}`);
+  }
+});
+
+test("sixteen a side: everyone gets their own spot, and the bots play rounds out", () => {
+  const g = new Game(mapById("harbor", "big"), { seed: 5, maxRounds: 4 });
+  for (let i = 1; i <= 32; i++) g.addPlayer(`b${i}`, `Bot ${i}`, i % 2 ? "t" : "ct", true);
+  const bots = new Bots(g, "normal");
+  g.start();
+  const at = [...g.players.values()].map((p) => p.pos);
+  at.forEach((a, i) => at.forEach((b, j) => i < j && assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) > 1.4)));
+  let ended = 0;
+  for (let i = 0; i < 64 * 60 * 15 && g.round.phase !== "gameover"; i++) {
+    bots.update();
+    g.step();
+    ended += g.takeEvents().filter((e) => e.t === "roundEnd").length;
+  }
+  assert.equal(g.round.phase, "gameover");
+  assert.ok(ended >= 3);
 });

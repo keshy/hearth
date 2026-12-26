@@ -61,7 +61,7 @@ export class Game {
     this.map = map;
     this.world = new World(map);
     this.cfg = { mode: map.mode, maxRounds: 16, friendlyFire: false, rules: RULES, seed: 1, ...cfg };
-    this.R = { ...RULES, ...(cfg.rules || {}) };
+    this.R = { ...RULES, ...(map.rules || {}), ...(cfg.rules || {}) };
     this.rand = mulberry(this.cfg.seed);
     this.tick = 0;
     this.time = 0;

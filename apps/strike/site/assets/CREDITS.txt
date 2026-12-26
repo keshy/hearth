@@ -1,3 +1,5 @@
 Textures (tex/) and skies (sky/): Poly Haven, https://polyhaven.com — CC0.
 Soldier model (models/Soldier.glb): from the three.js examples (rigged and animated with Mixamo).
+Hostages (models/people/): Microsoft Rocketbox avatars, Copyright (c) 2020 Microsoft, MIT licence,
+  https://github.com/microsoft/Microsoft-Rocketbox — re-rigged to the soldier's skeleton, textures reduced.
 three.js (vendor/): MIT, see vendor/three.LICENSE.txt.

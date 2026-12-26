@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 import { Map3D } from "./world3d.js";
-import { Person, loadPeople } from "./people.js";
+import { Person, loadPeople, loadCivilians } from "./people.js";
 import { Effects } from "./fx.js";
 import { ViewModel } from "./viewmodel.js";
 import { eyeHeight } from "../sim/world.js";
@@ -45,7 +45,7 @@ export class View {
   // load builds a match's map. looks: { ct: {uniform, gear}, t: {...} }
   async load(world, theme, looks) {
     this.unload();
-    await loadPeople();
+    await Promise.all([loadPeople(), loadCivilians(world.map.people || [])]);
     this.world = world;
     this.looks = looks;
     this.map = new Map3D(this.renderer, this.scene, world, theme);
@@ -61,6 +61,16 @@ export class View {
     this.people.clear();
     this.hostages.clear();
     this.map = null;
+  }
+
+  // inSight: could any of someone standing at pos be on screen, or near
+  // enough to cast a shadow onto it?
+  inSight(pos) {
+    const c = this.camera.position;
+    if (Math.hypot(pos[0] - c.x, pos[2] - c.z) < 18) return true;
+    this.ball ||= new THREE.Sphere(new THREE.Vector3(), 2.2);
+    this.ball.center.set(pos[0], pos[1] + 0.9, pos[2]);
+    return this.frustum.intersectsSphere(this.ball);
   }
 
   person(p) {
@@ -119,16 +129,20 @@ export class View {
     const s = v.snap;
     const self = v.self;
     const seen = new Set();
+    // Where the camera was a frame ago is near enough for this.
+    this.camera.updateMatrixWorld();
+    (this.frustum ||= new THREE.Frustum()).setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     for (const p of s.P) {
       if (p.s === "spec") continue;
       seen.add(p.id);
       const a = this.person(p);
       const firstPerson = p.id === me && self?.a;
       const watched = this.spectating && p.id === spec?.id && spec.firstPerson;
-      a.setVisible(!firstPerson && !watched && (p.a || a.dead));
+      const sight = this.inSight(p.pos);
+      a.setVisible(sight && !firstPerson && !watched && (p.a || a.dead));
       if (!p.a && !a.dead) { a.setVisible(false); continue; }
       const id = activeId(p);
-      a.update(dt, { pos: p.pos, yaw: p.y, pitch: p.pt, duck: p.d, vel: p.v, weapon: id, reloading: p.rl > 0 });
+      a.update(dt, { pos: p.pos, yaw: p.y, pitch: p.pt, duck: p.d, vel: p.v, weapon: id, reloading: p.rl > 0 }, !sight || firstPerson);
     }
     for (const [id, a] of this.people) if (!seen.has(id)) { a.dispose(); this.people.delete(id); }
 
@@ -137,7 +151,8 @@ export class View {
       hseen.add(h.id);
       let a = this.hostages.get(h.id);
       if (!a) {
-        a = new Person({ uniform: "#c9b18a", gear: "#3b2f27", hostage: true }, this.world);
+        const folk = this.world.map.people || [];
+        a = new Person({ uniform: "#c9b18a", gear: "#3b2f27", hostage: true, civilian: folk[this.hostages.size % folk.length] }, this.world);
         this.scene.add(a.root);
         this.hostages.set(h.id, a);
       }

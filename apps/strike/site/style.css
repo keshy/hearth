@@ -195,6 +195,10 @@ body:not(.alive) #bottom-left .stat, body:not(.alive) #bottom-right { opacity: 0
 #buymenu .item .p { color: #8fe08a; }
 
 #board { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 14px; width: min(760px, 92vw); background: rgba(10,13,16,0.9); padding: 16px; border-radius: 10px; }
+/* Big teams go side by side. */
+#board.wide { flex-direction: row; align-items: flex-start; width: min(1240px, 96vw); }
+#board.wide table { font-size: 14px; }
+#board.wide td { padding: 2px 6px; }
 #board table { width: 100%; border-collapse: collapse; font-size: 16px; }
 #board caption { text-align: left; font-weight: 800; font-size: 18px; padding: 4px 6px; display: flex; justify-content: space-between; }
 #board-ct caption { color: var(--ct); }
