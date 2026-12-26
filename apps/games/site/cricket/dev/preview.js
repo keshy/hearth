@@ -13,7 +13,8 @@ import { PitchConditions } from "../sim/physics/PitchConditions.js";
 import { DefaultContent } from "../sim/data/DefaultContent.js";
 import { FieldPresets } from "../sim/fielding/FieldSetting.js";
 import { StadiumBuilder } from "../game/world/StadiumBuilder.js";
-import { Rig, ShotAnim, UmpireSignal, Anim } from "../game/characters/Rig.js";
+import { Rig, UmpireSignal, Anim } from "../game/characters/Rig.js";
+import { bowlerRun, planBowl, planShot } from "../game/characters/Moves.js";
 import { Kit, Headwear, Competition } from "../game/characters/Kit.js";
 
 const q = new URLSearchParams(location.search);
@@ -85,63 +86,35 @@ if (camMode === "lineup" || camMode === "face") {
     pose(r);
   });
 }
-if (camMode === "swing") {
-  const seq = [-1, -0.4, 0, 0.5, 1, 1.35, 1.8];
-  const shots = [["straight", V.back, false], ["cover", V.normalized(V.add(V.back, V.mul(V.left, 1.2))), false], ["pull", V.normalized(v3(1, 0.25, -0.3)), true]];
-  const s = parseInt(q.get("shot") ?? "0", 10);
-  const origin = Sim(40, 30);
-  seq.forEach((p, i) => {
-    const r = make(`Seq${i}`, Kit.forPlayer(P(bat, 2), bat, false, Headwear.Helmet, true, false));
-    const pos = V.add(origin, v3(0, 0, i * 1.9));
-    r.place(pos, V.left);
-    r.swing(new ShotAnim({
-      progress: p, front: s < 2, lofted: shots[s][2], horizontal: s === 2, driven: true,
-      contact: V.add(pos, v3(-0.32, 0.4, -0.75)), direction: shots[s][1],
-    }));
-  });
-}
-
 // Ball, so the scale reads.
 import { THREE } from "../game/core/Unity.js";
 import { Mats } from "../game/world/Mats.js";
 import { MeshUtil, PrimitiveType } from "../game/world/MeshUtil.js";
 const ball = MeshUtil.part("Ball", PrimitiveType.Sphere, view.root, V.zero, V.mul(V.one, 0.072), Mats.lit(new Color(0.97, 0.97, 0.95), 0.7));
 
-// One delivery every 4.6 s: run-up, bowling action, ball to the bat, swing, follow-through.
-const LOOP = 4.6, RUN = 1.6, BOWL = 0.9, RELEASE = RUN + 0.62 * BOWL, FLIGHT = 0.5, CONTACT = RELEASE + FLIGHT, SWING = 0.3;
-const release = Sim(0.6, Geometry.bowlerPoppingZ - 0.15);
-const start = V.add(release, v3(0, 0, -13));
-const contactPt = V.add(Sim(0, Geometry.strikerPoppingZ - 0.55), v3(0, 0.4, 0));
+// One delivery every 4.6 s: run-up, bowling action, ball to the bat, shot, follow-through.
+const LOOP = 4.6, RUN = 1.6, RELEASE = RUN, FLIGHT = 0.5, CONTACT = RELEASE + FLIGHT;
+const release = Sim(0.22, Geometry.bowlerPoppingZ + 0.35);
+release.y = 2.2;
+const contactPt = V.add(Sim(0.25, Geometry.strikerPoppingZ - 0.55), v3(0, 0.4, 0));
 const exitDir = V.normalized(v3(-0.55, 0.05, -1));
-const shotDir = V.normalized(V.add(V.back, V.mul(V.left, 0.7)));
+const run = bowlerRun(Geometry.bowlerPoppingZ, RUN, 7.2, false);
+const at = (t) => v3(Sim(0.47, 0).x, 0, run(t));
+bowler.place(at(-RUN), V.forward);
+const action = planBowl(bowler, { release, creaseZ: Geometry.bowlerPoppingZ });
+const shot = planShot(striker, { contact: contactPt, out: exitDir, style: { foot: "front", bat: "straight" } });
 
 function animate(t) {
-  if (t < RUN) {
-    bowler.root.position.copy(V.lerp(start, release, t / RUN));
-    bowler.idle();
-  } else if (t < RUN + BOWL) {
-    const bt = (t - RUN) / BOWL;
-    bowler.bowl(bt, false);
-    bowler.root.position.copy(V.add(release, V.mul(V.forward, Math.max(0, t - RELEASE) * 3)));
-  } else {
-    if (bowler.current === Anim.Bowl) bowler.idle();
-    const ft = Math.min(1, (t - RUN - BOWL) / 1.1);
-    bowler.root.position.copy(V.add(release, V.add(V.mul(V.forward, 1 + 2.2 * (1 - (1 - ft) * (1 - ft))), V.mul(V.right, 1.6 * ft * ft))));
-  }
-  if (t < 0.1) bowler.place(bowler.root.position.clone(), V.forward);
-
-  const pickUp = Math.min(1, Math.max(0, (t - (CONTACT - 0.62)) / 0.3));
-  const progress = (t - (CONTACT - SWING)) / SWING;
-  if (t > CONTACT - 0.62 - 0.01) {
-    const blend = Math.min(1, Math.max(0, progress / 0.35));
-    striker.swing(new ShotAnim({
-      progress: progress >= 0 ? Math.min(progress, 1.8) : pickUp - 1, aimDeg: 35, front: true, driven: true,
-      contact: contactPt, direction: V.slerp(V.back, shotDir, blend),
-    }));
-  } else striker.stance();
+  const b = t - RELEASE;
+  if (t < 0.05) bowler.place(at(-RUN), V.forward);
+  bowler.root.position.copy(at(b));
+  if (b >= action.start && b < action.end) bowler.play(Anim.Bowl, () => action(b, bowler.gait()), action);
+  else bowler.idle();
+  if (t > CONTACT - 0.72 && t < CONTACT + 1.4) striker.play(Anim.Swing, () => shot(t - CONTACT, ball.position), shot);
+  else striker.stance();
 
   // Ball: hand → bounce → bat → away.
-  if (t < RELEASE) ball.position.copy(V.add(release, v3(0, 2.2, 0)));
+  if (t < RELEASE) ball.position.copy(bowler.palm());
   else if (t < CONTACT) {
     const k = (t - RELEASE) / FLIGHT, bounceK = 0.72;
     const p = V.lerp(V.add(release, v3(-0.3, 2.2, 0.6)), contactPt, k);
@@ -159,10 +132,9 @@ const cams = {
   side: [v3(36, 5, 1), v3(0, 1, 1), 34],
   top: [v3(0, 68 * 2.3, 6), v3(0, 0, 6.5), 52],
   closebat: [V.add(Sim(-6, Geometry.strikerPoppingZ - 1.5), v3(0, 1.4, 0)), V.add(strikerHome, v3(0, 0.9, 0)), 30],
-  closebowl: [V.add(Sim(-5, Geometry.bowlerPoppingZ - 2), v3(0, 1.3, 0)), V.add(release, v3(0, 1.1, 0)), 32],
+  closebowl: [V.add(Sim(-5, Geometry.bowlerPoppingZ - 2), v3(0, 1.3, 0)), v3(release.x, 1.1, release.z), 32],
   lineup: [V.add(Sim(-40, 30), v3(3.3, 1.3, q.get("back") === "1" ? 7.5 : -7.5)), V.add(Sim(-40, 30), v3(3.3, 0.95, 0)), 34],
   face: [V.add(Sim(-40, 30), v3(0, 1.62, -1.4)), V.add(Sim(-40, 30), v3(0, 1.6, 0)), 30],
-  swing: [V.add(Sim(40, 30), v3(-10, 1.3, 5.7)), V.add(Sim(40, 30), v3(0, 0.95, 5.7)), 42],
 };
 const cam = cams[camMode] ?? cams.broadcast;
 let orbit = 0;

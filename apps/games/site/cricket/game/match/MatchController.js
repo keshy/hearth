@@ -1,4 +1,4 @@
-import { THREE, Mathf, V, v3, Q, Color, Random, transformDirection, worldPos } from "../core/Unity.js";
+import { THREE, Mathf, V, v3, Q, Color, Random } from "../core/Unity.js";
 import { Engine, Time } from "../core/Engine.js";
 import { Input, TouchPhase } from "../core/Input.js";
 import { Conv } from "../core/Conv.js";
@@ -8,7 +8,7 @@ import { makeEnum } from "../../sim/core/Enum.js";
 import { Vec3 } from "../../sim/core/Vec3.js";
 import { Geometry, LengthBand, LineBand } from "../../sim/core/Geometry.js";
 import {
-  Handedness, BowlerType, MatchFormat, ShotType, Footwork, TimingGrade, ContactQuality, DismissalType, ExtraType, BowlingSide,
+  Handedness, MatchFormat, ShotType, TimingGrade, ContactQuality, DismissalType, ExtraType,
 } from "../../sim/model/Enums.js";
 import { MatchSetup, MatchSession, SessionState } from "../../sim/play/MatchSession.js";
 import { PitchConditions } from "../../sim/physics/PitchConditions.js";
@@ -17,12 +17,12 @@ import { CommentaryEngine } from "../../sim/commentary/CommentaryEngine.js";
 import { CommentaryBank } from "../../sim/commentary/CommentaryBank.js";
 import { MatchPreview } from "../../sim/commentary/MatchPreview.js";
 import { ShotIntent, ShotCommand } from "../../sim/batting/ShotCatalog.js";
-import { BowlingIntent, DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
+import { DeliveryPlanner } from "../../sim/bowling/DeliveryPlanner.js";
 import { MatchEventKind } from "../../sim/events/MatchEvents.js";
 import { PitchEnd } from "../../sim/rules/UmpireCrew.js";
 import { StadiumBuilder, ROPE_RADIUS } from "../world/StadiumBuilder.js";
 import { Mats } from "../world/Mats.js";
-import { Rig, Anim, UmpireSignal, ShotAnim } from "../characters/Rig.js";
+import { Rig, UmpireSignal } from "../characters/Rig.js";
 import { Kit, Headwear } from "../characters/Kit.js";
 import { BallTrack } from "./BallTrack.js";
 import { BallTrail } from "./BallTrail.js";
@@ -36,6 +36,7 @@ import { MatchHud, typeName } from "./MatchHud.js";
 import { MatchOnline } from "./MatchOnline.js";
 import { MatchRunning } from "./MatchRunning.js";
 import { MatchReplay } from "./MatchReplay.js";
+import { MatchMoves } from "./MatchMoves.js";
 
 export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote", "Preview", "Replay");
 
@@ -65,10 +66,6 @@ function atZ(inc, z) {
 /** MatchSession.XI(teamId) (camelCased as xi, or kept as XI). */
 function xiOf(s, teamId) {
   return (s.xi ?? s.XI ?? s.xI).call(s, teamId);
-}
-
-function shotAnim(init) {
-  return Object.assign(new ShotAnim(), init);
 }
 
 const rpos = (rig) => rig.root.position.clone();
@@ -131,21 +128,17 @@ export class MatchController {
     this._phaseTime = 0;
     this._runUpT = 0;
     this._runUpDur = 0;
-    this._runUpLen = 0;
     this._bt = 0;
     this._endBt = 0;
     this._bounced = false;
     this._contactPlayed = false;
     this._stumpsBroken = false;
     this._caughtAttached = false;
-    this._ballHolder = null;
     this._swingTime = -1;
     this._userIntent = null;
     /** The player's running calls while the runs are open, else null. */
     this._runCalls = null;
     this._sendShot = null;
-    this._bowlerStart = v3();
-    this._bowlerRelease = v3();
     this._bowlerBodyX = 0;
     this._contactBt = Number.MAX_VALUE;
     this._throwArriveBt = 0;
@@ -177,6 +170,8 @@ export class MatchController {
     this._initHud();
     this._initOnline();
     this._initReplay();
+    this._bowl = null;
+    this._resetMoves();
   }
 
   get finished() { return this.s?.state === SessionState.Finished; }
@@ -341,6 +336,7 @@ export class MatchController {
       for (const r of this._rigs.values()) r.update(dt);
       this._umpA?.update(dt);
       this._umpB?.update(dt);
+      this._holdBall();
       this._recordFrame();
     }
     if (this._ball) {
@@ -481,7 +477,6 @@ export class MatchController {
     this._track = null;
     this._bt = 0;
     this._bounced = this._contactPlayed = this._stumpsBroken = this._caughtAttached = false;
-    this._ballHolder = null;
     this._swingTime = -1;
     this._userIntent = null;
     this._runCalls = null;
@@ -497,6 +492,7 @@ export class MatchController {
     this._boundaryNote = "";
     this._boundaryMarkAt = null;
     this._boundaryMark.visible = false;
+    this._resetMoves();
     this._resetOnlineBall();
     this.batting.preset = this.settings.controls;
     this.sledgeQueued = false;
@@ -530,20 +526,8 @@ export class MatchController {
     const farEnd = S.umpires.bowlingEnd(over) === PitchEnd.Far;
     this._stadium.venue.quaternion.copy(Q.euler(0, farEnd ? 180 : 0, 0));
 
+    this._planBowler();
     const bowler = S.bowler;
-    const spinner = bowler.isSpinner;
-    const side = this._remoteBowl?.side ?? this._pendingBowl?.side ?? (this.userControlsBowling ? this.bowling.side : BowlingSide.OverTheWicket);
-    const release = DeliveryPlanner.releasePoint(new BowlingIntent({ side }), bowler.bowlingArm, spinner);
-    const armSign = bowler.bowlingArm === Handedness.Right ? 1 : -1;
-    this._bowlerBodyX = release.x + 0.25 * armSign;
-    this._runUpLen = spinner ? 5.5 : bowler.bowling.type === BowlerType.Medium ? 10 : 13;
-    this._runUpDur = spinner ? 1.0 : bowler.bowling.type === BowlerType.Medium ? 1.35 : 1.6;
-    this._bowlerRelease = simPos(this._bowlerBodyX, release.z - 0.15);
-    this._bowlerStart = simPos(this._bowlerBodyX + 0.15 * Mathf.sign(this._bowlerBodyX), release.z - 0.15 - this._runUpLen);
-
-    const bRig = this._rigOf(bowler.id);
-    bRig.place(this._bowlerStart, V.forward);
-    bRig.idle();
 
     const striker = this._rigOf(S.striker.id);
     striker.root.scale.set(this._strikerHand === Handedness.Left ? -1 : 1, 1, 1);
@@ -615,6 +599,7 @@ export class MatchController {
       : keeper && S.field != null && S.field.keeperStandingUp ? Headwear.Helmet
         : test && (p.appearance.hair % 3 === 0) ? Headwear.SunHat : Headwear.Cap;
     const look = Kit.forPlayer(p, team, test, head, batting, keeper);
+    look.mirrored = batting && p.battingHand === Handedness.Left;
     rig = Rig.create(p.shortName, look, this.root);
     this._rigs.set(playerId, rig);
     return rig;
@@ -835,6 +820,7 @@ export class MatchController {
       const go = this.bowling.pollSetup(this._strikerHand);
       this._marker.position.copy(Conv.toUnity(new Vec3(this.bowling.targetX, 0, this.bowling.targetZ)));
       this._updateMovePreview();
+      this._replanBowler();
       if (go) this.startRunUp();
       return;
     }
@@ -852,11 +838,8 @@ export class MatchController {
   _stepRunUp(dt) {
     const S = this.s;
     this._runUpT += dt;
-    const bowler = this._rigOf(S.bowler.id);
     const k = Mathf.clamp01(this._runUpT / this._runUpDur);
-    setRpos(bowler, V.lerp(this._bowlerStart, this._bowlerRelease, k));
-    const bowlStart = this._runUpDur - 0.56;
-    if (this._runUpT >= bowlStart) bowler.bowl((this._runUpT - bowlStart) / 0.9, S.bowler.bowlingArm === Handedness.Left);
+    this._animateBowler(Math.min(0, this._runUpT - this._runUpDur));
 
     if (this.userControlsBowling) {
       this.bowling.pollRunUp(k);
@@ -1008,7 +991,7 @@ export class MatchController {
             pk.selfReturn = true;
           } else {
             // Into the gloves of whoever is over the stumps, not at bare stumps.
-            const target = V.add(this._receiverStand(f.throwToStrikersEnd), V.mul(V.up, 0.85));
+            const target = this._throwTarget(f.throwToStrikersEnd, collect);
             const dist = V.distance(collect, target);
             track.add(throwStart, V.add(collect, V.mul(V.up, 1.2)));
             track.addArc(V.add(collect, V.mul(V.up, 1.2)), target, throwStart, arrive, Mathf.clamp(dist * 0.05, 0.3, 6));
@@ -1038,6 +1021,7 @@ export class MatchController {
     }
 
     this._track = track;
+    this._planKeeperTake();
     this._extendForRunning();
   }
 
@@ -1105,16 +1089,12 @@ export class MatchController {
     const before = this._ball.position.clone();
     const pk = this._pickup;
     const holder = pk ? this._rigs.get(this._report?.fielding?.fielderId ?? "") : null;
-    let held = false;
-    if (this._caughtAttached && this._ballHolder != null && this._ballHolder.rightHand != null) {
-      this._ball.position.copy(worldPos(this._ballHolder.rightHand));
-      held = true;
-    } else if (pk && holder?.rightHand && this._bt >= pk.collectBt && this._bt < pk.releaseBt && !pk.move?.dive) {
-      // In the fielder's hand from the pickup until the throw leaves it.
-      const hand = worldPos(holder.rightHand);
-      pk.hand = hand;
-      this._ball.position.copy(V.lerp(this._track.at(pk.collectBt), hand, Mathf.clamp01((this._bt - pk.collectBt) / 0.08)));
-      held = true;
+    // Whoever has the ball carries it: _holdBall puts it in their fingers once they have been posed.
+    const catcher = this._caughtAttached ? this._rigs.get(this._report.fielding.fielderId) : null;
+    this._heldBy = catcher ?? (pk && this._bt >= pk.collectBt && this._bt < pk.releaseBt ? holder : null);
+    const held = this._heldBy != null;
+    if (held) {
+      this._ball.position.copy(this._heldBy.palm());
     } else if (pk && pk.hand && this._bt >= pk.releaseBt && this._bt < pk.arriveBt) {
       // The throw starts from the hand, not the planned point, and converges on the arc.
       pk.offset ??= V.sub(pk.hand, this._track.at(pk.releaseBt));
@@ -1157,12 +1137,9 @@ export class MatchController {
     }
 
     const fr = this._report.fielding;
-    const catcher = fr ? this._rigs.get(fr.fielderId ?? "") : null;
-    if (fr != null && fr.caught && !this._caughtAttached && this._bt >= this._contactBt + fr.collectTime && catcher) {
+    if (fr != null && fr.caught && !this._caughtAttached && this._bt >= this._contactBt + fr.collectTime && this._rigs.has(fr.fielderId ?? "")) {
       this._caughtAttached = true;
-      this._ballHolder = catcher;
       this.audio.glove();
-      catcher.celebrate();
     }
   }
 
@@ -1170,86 +1147,6 @@ export class MatchController {
     this._stumpsBroken = true;
     set.break(dir);
     this.audio.stumps();
-  }
-
-  _animateDelivery() {
-    // Bowler follow-through.
-    const bowler = this._rigOf(this._ballBowler.id);
-    const ft = Mathf.clamp01(this._bt / 1.1);
-    const bowlT = 0.62 + this._bt / 0.9;
-    if (bowlT <= 1) bowler.bowl(bowlT, this._ballBowler.bowlingArm === Handedness.Left);
-    else if (bowler.current === Anim.Bowl) bowler.idle();
-    const veer = v3(-Mathf.sign(this._bowlerBodyX), 0, 0);
-    if (!this._bowlerReceiving) setRpos(bowler, V.add(V.add(this._bowlerRelease, V.mul(V.forward, 3.2 * (1 - (1 - ft) * (1 - ft)))), V.mul(veer, 1.6 * ft * ft)));
-
-    // Striker.
-    const striker = this._rigOf(this._ballStriker.id);
-    // Batting: pick-up as the ball is delivered, then a swing whose bat path runs through the contact point
-    // along the direction the ball leaves the bat.
-    const inc = this._incoming;
-    const pickUp = Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.62)) / 0.3);
-    const genericContact = V.add(simPos(0, Geometry.strikerPoppingZ - 0.55), V.mul(V.up, 0.4));
-    const running = this._runningNow;
-    if (!running && this._report != null && this._swingTime >= 0) {
-      const intent = this._report.intent;
-      const shot = this._report.shot;
-      const spec = shot.shot;
-      const dur = Math.max(spec.swingDuration, 0.05);
-      const swingStart = shot.madeContact ? this._contactBt - dur : this._swingTime;
-      const progress = (this._bt - swingStart) / dur;
-      const defensive = intent.command === ShotCommand.Defend || spec.type === ShotType.ForwardDefence || spec.type === ShotType.BackDefence;
-      if (progress >= 0 && !this._whooshed) {
-        this._whooshed = true;
-        if (!shot.madeContact) this.audio.whoosh();
-      }
-      const blend = Mathf.smoothStep(0, 1, Mathf.clamp01(progress / 0.35));
-      striker.swing(shotAnim({
-        progress: progress >= 0 ? Math.min(progress, 1.8) : pickUp - 1,
-        aimDeg: defensive ? 0 : this._swingAimDeg(),
-        lofted: spec.lofted || intent.lofted,
-        horizontal: MatchController.isHorizontal(spec.type),
-        defensive,
-        front: (intent.footwork === Footwork.Auto ? spec.foot : intent.footwork) !== Footwork.Back,
-        driven: true,
-        contact: V.lerp(genericContact, Conv.toUnity(shot.contactPoint), blend),
-        direction: V.slerp(V.back, this._batTravelDirection(), blend),
-      }));
-      const foot = intent.footwork === Footwork.Auto ? spec.foot : intent.footwork;
-      const step = foot === Footwork.Advance ? 1.6 : foot === Footwork.Front ? 0.35 : -0.25;
-      const stepK = Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.55)) / 0.35);
-      const basePos = simPos(-0.32 * this._batterSign, Geometry.strikerPoppingZ + 0.3);
-      setRpos(striker, V.add(basePos, V.mul(V.back, step * stepK)));
-    } else if (!running && this._report != null && this._bt > inc.timeAtCrease - 0.3) {
-      striker.swing(shotAnim({ leave: true, progress: Mathf.clamp01((this._bt - (inc.timeAtCrease - 0.3)) / 0.25) }));
-    } else if (!running && pickUp > 0 && this._report == null) {
-      striker.swing(shotAnim({ progress: pickUp - 1, front: true, driven: true, contact: genericContact, direction: V.back }));
-    }
-
-    // Keeper rises once the ball has gone past or been hit.
-    const keeper = this._keeperRig();
-    if (keeper != null && this._bt > inc.timeAtCrease + 0.35 && keeper.current === Anim.Keep) keeper.ready();
-  }
-
-  /** The batter-frame angle the bat is swung along: where the ball goes off the middle, else the aimed shot. */
-  _swingAimDeg() {
-    const shot = this._report.shot;
-    if (shot.contact === ContactQuality.Middle || shot.contact === ContactQuality.BottomEdge) return shot.directionDeg;
-    return Mathf.clamp(this._report.intent.directionDeg, shot.shot.minDeg - 10, shot.shot.maxDeg + 10);
-  }
-
-  /** World direction of the bat through the ball, inclined for lofted shots. */
-  _batTravelDirection() {
-    const shot = this._report.shot;
-    const th = this._swingAimDeg() * Mathf.Deg2Rad;
-    const flat = v3(-Math.sin(th) * this._batterSign, 0, -Math.cos(th));
-    let el = shot.contact === ContactQuality.Middle ? Mathf.clamp(shot.elevationDeg, -8, 40) : shot.shot.baseElevationDeg;
-    el *= Mathf.Deg2Rad;
-    return V.normalized(V.add(V.mul(flat, Math.cos(el)), V.mul(V.up, Math.sin(el))));
-  }
-
-  static isHorizontal(t) {
-    return t === ShotType.SquareCut || t === ShotType.LateCut || t === ShotType.UpperCut || t === ShotType.Pull || t === ShotType.Hook ||
-      t === ShotType.Sweep || t === ShotType.SlogSweep || t === ShotType.ReverseSweep || t === ShotType.Paddle || t === ShotType.Ramp;
   }
 
   /**
@@ -1291,169 +1188,6 @@ export class MatchController {
     this._boundaryMark.visible = false;
     this._boundaryMarkAt = land;
     this._boundaryMark.userData.color(f.boundary === 6);
-  }
-
-  /** The collecting fielder's own run to the ball (the last move the sim gave them). */
-  _fielderMove(f) {
-    let mv = null;
-    for (const m of f.moves) if (m.playerId === f.fielderId) mv = m;
-    return mv;
-  }
-
-  /**
-   * Adds the ball's path up to the pickup and works out how the fielder takes it. A clean take
-   * follows the sim to the collect time; a fumble (the sim's extra delay) spills the ball off the
-   * hands and the fielder chases it down. Returns the pickup plan used by the animation.
-   */
-  _planPickup(track, f) {
-    const mv = this._fielderMove(f);
-    const reach = mv ? mv.endTime : f.collectTime;
-    const fumble = mv != null && !mv.dive && f.collectTime - reach > 0.4;
-    const flat = (v) => { const l = Math.hypot(v.x, v.z); return l > 1e-3 ? v3(v.x / l, 0, v.z / l) : null; };
-    let approach = null;
-    if (mv) approach = flat(V.sub(Conv.toUnity(mv.to), Conv.toUnity(mv.from)));
-    let reachBall, reachVel;
-    if (fumble) {
-      track.addSim(f.ballPath, this._contactBt, this._contactBt + reach);
-      reachBall = track.last.clone();
-      reachVel = track.velocityAt(track.end - 0.03);
-      const dir = flat(reachVel) ?? approach ?? v3(0, 0, 1);
-      const across = v3(-dir.z, 0, dir.x);
-      const pace = Math.hypot(reachVel.x, reachVel.z);
-      // Off the hands or the shin: most of the pace gone, popping up and away to one side.
-      const spill = V.add(V.add(V.mul(dir, Math.min(pace * 0.16, 3)), V.mul(across, Random.range(-1.6, 1.6))), V.mul(V.up, f.dropped ? 0.8 : 1.5));
-      track.addBallistic(reachBall, spill, track.end, Math.max(0.25, f.collectTime - reach));
-    } else {
-      track.addSim(f.ballPath, this._contactBt, this._contactBt + f.collectTime);
-    }
-    const collectBt = this._contactBt + f.collectTime;
-    const ballAt = track.at(collectBt);
-    reachBall ??= ballAt;
-    reachVel ??= track.velocityAt(collectBt - 0.03);
-    // Stand just beyond the ball along its line so it runs into the hands; short of a dead ball.
-    const standFor = (ball, vel, runDir) => {
-      const along = Math.hypot(vel.x, vel.z) > 1.2 ? flat(vel) : runDir ? V.neg(runDir) : null;
-      const p = along ? V.add(ball, V.mul(along, 0.55)) : ball.clone();
-      p.y = 0;
-      return p;
-    };
-    const stand = mv && !mv.dive ? standFor(reachBall, reachVel, approach) : null;
-    const chaseStand = fumble ? standFor(ballAt, v3(0, 0, 0), flat(V.sub(ballAt, stand))) : null;
-    this._pickup = {
-      move: mv, stand, chaseStand, ballAt, fumble,
-      reachBt: this._contactBt + reach, collectBt,
-      lowReach: reachBall.y < 0.5 ? 1 : 0.25, low: ballAt.y < 0.5 ? 1 : 0.25,
-      releaseBt: Number.MAX_VALUE, arriveBt: Number.MAX_VALUE, selfReturn: false, hand: null, offset: null,
-    };
-    return this._pickup;
-  }
-
-  /**
-   * Fraction of a fielder's run covered at tc: accelerate, cruise, then ease up into position when
-   * there is time (the sim only fixes when they get there).
-   */
-  static moveProgress(m, tc, distance) {
-    const T = m.endTime - m.startTime;
-    if (T <= 0.05 || distance < 0.05) return 1;
-    const t = Mathf.clamp(tc - m.startTime, 0, T);
-    const a = 6, d = 7;
-    let c = 1 / (2 * a) + 1 / (2 * d), decel = true;
-    let disc = T * T - 4 * c * distance;
-    if (disc < 0) { c = 1 / (2 * a); disc = T * T - 4 * c * distance; decel = false; }
-    if (disc < 0) return t / T;
-    const v = (T - Math.sqrt(disc)) / (2 * c);
-    const ta = v / a, td = decel ? v / d : 0, cruise = Math.max(0, T - ta - td);
-    let s;
-    if (t < ta) s = 0.5 * a * t * t;
-    else if (t < ta + cruise) s = 0.5 * a * ta * ta + v * (t - ta);
-    else { const u = t - ta - cruise; s = 0.5 * a * ta * ta + v * cruise + v * u - 0.5 * d * u * u; }
-    return Mathf.clamp01(s / distance);
-  }
-
-  /** Where the keeper (striker's end) or bowler (other end) stands to take a return: just behind the stumps. */
-  _receiverStand(strikersEnd) {
-    return strikersEnd ? simPos(0.15 * this._batterSign, Geometry.strikerStumpsZ + 0.7) : simPos(-0.55 * this._batterSign, Geometry.bowlerStumpsZ - 0.35);
-  }
-
-  _keeperRig() {
-    const id = this._incoming?.context.keeper?.id ?? this.s.squadOf(this.s.innings.bowlingTeamId).wicketKeeperId;
-    return id != null ? this._rigs.get(id) ?? null : null;
-  }
-
-  _animateAfter() {
-    const f = this._report.fielding;
-    if (f != null && this._contactBt < Number.MAX_VALUE && this._bt >= this._contactBt) {
-      const tc = this._bt - this._contactBt;
-      if (tc > 0.45 && this.director.mode === CamMode.Delivery && (f.boundary > 0 || (f.ballPath.length > 0 && V.distance(this._track.last, simPos(0, 8)) > 14)))
-        this.director.follow();
-
-      const pk = this._pickup;
-      for (const m of f.moves) {
-        const rig = this._rigs.get(m.playerId);
-        if (!rig) continue;
-        const mine = pk != null && m === pk.move && pk.stand != null;
-        const from = Conv.toUnity(m.from);
-        const to = mine ? pk.stand : Conv.toUnity(m.to);
-        if (tc < m.startTime) continue;
-        if (mine && pk.fumble && this._bt > pk.reachBt + 0.15) continue;
-        const k = MatchController.moveProgress(m, tc, V.distance(from, to));
-        setRpos(rig, V.lerp(from, to, k));
-        if (k < 0.97 || !mine) rig.face(V.sub(to, from));
-        else rig.face(V.sub(pk.ballAt, to), 14);
-        if (m.dive && k > 0.7 && tc < m.endTime + 0.8) rig.dive(V.dot(V.sub(to, from), transformDirection(rig.root, V.right)) > 0 ? 1 : -1, (k - 0.7) / 0.3 + Math.max(0, tc - m.endTime));
-        else if (k >= 1 && rig.current === Anim.Dive && tc > m.endTime + 0.8) rig.idle();
-      }
-
-      if (f.boundary > 0 && this._boundaryMarkAt && this._bt >= (this._boundaryMarkAt.t ?? this._contactBt + f.boundaryTime) && !this._boundaryMark.visible) {
-        this._boundaryMark.position.set(this._boundaryMarkAt.x, 0, this._boundaryMarkAt.z);
-        this._boundaryMark.visible = true;
-      }
-
-      const fielder = this._rigs.get(f.fielderId ?? "");
-      if (!f.caught && f.boundary === 0 && fielder && pk) this._animatePickup(fielder, pk);
-      if (!f.caught && f.boundary === 0 && fielder) {
-        const receiver = f.throwToStrikersEnd ? this._keeperRig() : this._rigOf(this._ballBowler.id);
-        const throwT = (tc - f.collectTime - 0.12) / 0.4;
-        if (throwT >= 0 && throwT <= 1.2 && receiver !== fielder) {
-          fielder.face(V.sub(this._receiverStand(f.throwToStrikersEnd), rpos(fielder)), 20);
-          fielder.throw(Mathf.clamp01(throwT));
-        } else if (throwT > 1.2 && fielder.current === Anim.Throw) fielder.idle();
-
-        // The receiver hurries over the stumps in time to take the return.
-        if (receiver != null && receiver !== fielder && tc > 0.35) {
-          if (!f.throwToStrikersEnd) this._bowlerReceiving = true;
-          const stand = this._receiverStand(f.throwToStrikersEnd);
-          const left = this._throwArriveBt - this._bt - 0.15;
-          const dist = V.distance(rpos(receiver), stand);
-          const speed = Math.max(6, left > 0.05 ? dist / left : 40);
-          setRpos(receiver, V.moveTowards(rpos(receiver), stand, speed * this._frameDt));
-          receiver.face(V.sub(rpos(fielder), stand));
-          if (dist < 0.05 && receiver.current !== Anim.Ready) receiver.ready();
-        }
-      } else if (f.caught && this._caughtAttached) {
-        this._rigOf(this._ballBowler.id).celebrate();
-      }
-    }
-
-    this._animateRunning();
-  }
-
-  /** Crouch and gather (twice for a fumble, with a chase in between). */
-  _animatePickup(fielder, pk) {
-    const bt = this._bt;
-    if (pk.move?.dive) return;
-    if (pk.fumble && bt > pk.reachBt + 0.15 && bt < pk.collectBt) {
-      const k = MatchController.moveProgress({ startTime: pk.reachBt + 0.3, endTime: pk.collectBt - 0.05 }, bt, V.distance(pk.stand, pk.chaseStand));
-      setRpos(fielder, V.lerp(pk.stand, pk.chaseStand, k));
-      fielder.face(V.sub(pk.ballAt, rpos(fielder)), 14);
-    }
-    const window = (g) => (bt - (g - 0.28)) / 0.56;
-    const tReach = pk.fumble ? window(pk.reachBt) : -1;
-    const tTake = window(pk.collectBt);
-    if (tReach >= 0 && tReach < 0.75) fielder.gather(Mathf.clamp01(tReach), pk.lowReach);
-    else if (tTake >= 0 && tTake < 0.71) fielder.gather(tTake, pk.low);
-    else if (tTake >= 0.71 && pk.selfReturn && fielder.current === Anim.Gather) fielder.ready();
-    else if (tTake < 0 && fielder.current === Anim.Gather && !(tReach >= 0 && tReach < 0.75)) fielder.idle();
   }
 
   _interestPoint() {
@@ -1786,4 +1520,5 @@ mixin(MatchController, MatchHud);
 mixin(MatchController, MatchOnline);
 mixin(MatchController, MatchRunning);
 mixin(MatchController, MatchReplay);
+mixin(MatchController, MatchMoves);
 MatchController.typeName = typeName;

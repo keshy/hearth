@@ -17,33 +17,12 @@ import { Engine, Time } from "../core/Engine.js";
 import { makeEnum } from "../../sim/core/Enum.js";
 import { BodyMeshes, Ring } from "./BodyMeshes.js";
 import { Headwear } from "./Kit.js";
+import { applyBody, dirToBody } from "./BodySolver.js";
+import { gait, readyBody, stanceBody, strideLength } from "./Moves.js";
 
 export const Anim = makeEnum("Idle", "Ready", "Stance", "Swing", "Bowl", "Keep", "Dive", "Throw", "Celebrate", "Signal", "Appeal", "Gather");
 
 export const UmpireSignal = makeEnum("None", "Out", "Four", "Six", "Wide", "NoBall", "Bye", "LegBye", "FreeHit");
-
-/** C# struct; Rig.swing() copies it, so callers may reuse theirs. Accepts a plain object too. */
-export class ShotAnim {
-  constructor(init = {}) {
-    /** 0 = top of the backlift, 1 = bat meets ball, up to ~1.8 = end of follow-through (negative = pick-up). */
-    this.progress = 0;
-    /** Batter-frame shot direction (0 straight, +90 off side, -90 leg side). */
-    this.aimDeg = 0;
-    this.lofted = false;
-    this.horizontal = false;
-    this.defensive = false;
-    this.leave = false;
-    this.front = false;
-    /** Unity-space point where bat meets ball, and the direction the ball leaves the bat (unit, may be inclined). */
-    this.contact = V.zero;
-    this.direction = V.zero;
-    this.driven = false;
-    Object.assign(this, init);
-    this.contact = (init.contact ?? V.zero).clone();
-    this.direction = (init.direction ?? V.zero).clone();
-  }
-  clone() { return new ShotAnim(this); }
-}
 
 const VEC = ["spine", "chest", "neck", "lSh", "lEl", "rSh", "rEl", "lHip", "lKn", "rHip", "rKn", "bat"];
 
@@ -71,9 +50,6 @@ export class Pose {
   }
 }
 
-const SwingRadius = 1.05;
-const SweetSpot = 0.62;
-
 // Material groups of the merged character mesh.
 const MATTE = 0, GLOSS = 1, SHIRT = 2;
 // Texture bands of the shirt (v ranges): chest, abdomen, sleeves.
@@ -92,7 +68,7 @@ function sharedMats() {
 const shirtCache = new Map();
 /** The kit shirt: colour, trim side panels and cuffs, name and number on the back, a badge on the chest. */
 function shirtMaterial(look) {
-  const key = `${look.shirt.toCss()}|${look.trim.toCss()}|${look.number || ""}|${look.name || ""}`;
+  const key = `${look.shirt.toCss()}|${look.trim.toCss()}|${look.number || ""}|${look.name || ""}|${look.mirrored ? "m" : ""}`;
   let m = shirtCache.get(key);
   if (m) return m;
   const W = 512, H = 512;
@@ -127,6 +103,9 @@ function shirtMaterial(look) {
   g.textAlign = "center";
   g.textBaseline = "middle";
   const bx = 0.75 * W;
+  // A left-handed batter is a mirrored model, so the lettering is drawn backwards to read the right way.
+  g.save();
+  if (look.mirrored) { g.translate(2 * bx, 0); g.scale(-1, 1); }
   if (look.name) {
     g.font = `800 ${Math.round(0.045 * H)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
     g.fillText(look.name.slice(0, 12), bx, 0.13 * H, 0.2 * W);
@@ -135,6 +114,7 @@ function shirtMaterial(look) {
     g.font = `900 ${Math.round(0.2 * H)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
     g.fillText(String(look.number), bx, 0.29 * H, 0.18 * W);
   }
+  g.restore();
   // Badge on the left chest (player's left is -X: u between 0.25 and 0.5).
   g.beginPath();
   g.arc(0.33 * W, 0.2 * H, 0.022 * W, 0, Math.PI * 2);
@@ -157,11 +137,7 @@ function shirtMaterial(look) {
 
 const _inv = new THREE.Matrix4();
 const _m3 = new THREE.Matrix3();
-export const toRaw = (v) => v3(v.x, v.y, -v.z);
-export function rawPos(o) {
-  o.updateWorldMatrix(true, false);
-  return new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
-}
+const toRaw = (v) => v3(v.x, v.y, -v.z);
 function rawPoint(o, x, y, z) {
   o.updateWorldMatrix(true, false);
   return v3(x, y, z).applyMatrix4(o.matrixWorld);
@@ -169,18 +145,6 @@ function rawPoint(o, x, y, z) {
 function rawVector(o, v) {
   o.updateWorldMatrix(true, false);
   return v.clone().applyMatrix3(_m3.setFromMatrix4(o.matrixWorld));
-}
-
-/** Rotates a joint so the vector to childRaw points at targetRaw; solved in the parent's space so mirrored and scaled rigs stay exact. */
-export function aim(joint, childRaw, targetRaw) {
-  const parent = joint.parent;
-  parent.updateWorldMatrix(true, false);
-  _inv.copy(parent.matrixWorld).invert();
-  const from = childRaw.clone().applyMatrix4(_inv).sub(joint.position);
-  const to = targetRaw.clone().applyMatrix4(_inv).sub(joint.position);
-  if (from.lengthSq() < 1e-12 || to.lengthSq() < 1e-12) return;
-  joint.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(from.normalize(), to.normalize()));
-  joint.updateMatrixWorld(true);
 }
 
 export class Rig {
@@ -193,32 +157,26 @@ export class Rig {
     this._lSh = this._lEl = this._lHand = this._rSh = this._rEl = null;
     this._lHip = this._lKn = this._rHip = this._rKn = this._bat = null;
     this._anim = Anim.Idle;
-    this._shot = new ShotAnim();
-    this._bowlT = 0;
-    this._throwT = 0;
-    this._diveT = 0;
-    this._gatherT = 0;
-    this._gatherLow = 1;
-    this._diveSide = 0;
+    /** The move being played: () => body sample (see BodySolver.js), or null for a plain pose. */
+    this._move = null;
+    this._moveKey = null;
+    this._shown = null;
+    this._fade = null;
+    this._stride = 0;
+    this._heading = V.forward;
     this._signal = UmpireSignal.None;
-    this._runPhase = 0;
     this._speed = 0;
     this._lastPos = V.zero;
-    this._leftArmBowler = false;
     this._hipsBaseY = 0;
     this._signalTime = 0;
     this._look = null;
-    this._batTip = null;
     this._rightHand = null;
-    this._topGrip = null;
     this._parts = [];
     this._bones = [];
   }
 
   get look() { return this._look; }
-  get batTip() { return this._batTip; }
   get rightHand() { return this._rightHand; }
-  get topGrip() { return this._topGrip; }
   /** Aliases for mechanical ports of `rig.transform` / `rig.gameObject`. */
   get transform() { return this.root; }
   get gameObject() { return this.root; }
@@ -347,8 +305,8 @@ export class Rig {
         new Ring(-0.045, 0.046, 0.12, 0.065), new Ring(-0.048, 0.01, 0.03, 0.06),
       ]), ankle, V.zero, shoes);
       P("Sole", BodyMeshes.ellipsoid("sole", 0.05, 0.008, 0.13), ankle, v3(0, -0.044, 0.065), dark);
-      if (side < 0) this._lKn = kn;
-      else this._rKn = kn;
+      if (side < 0) { this._lKn = kn; this._lAnkle = ankle; }
+      else { this._rKn = kn; this._rAnkle = ankle; }
     }
 
     if (look.bat) this._buildBat();
@@ -376,8 +334,6 @@ export class Rig {
     // Maker's label on the back and a grip collar (web addition).
     this._part("BackLabel", BodyMeshes.ellipsoid("backlabel", 0.04, 0.12, 0.004), bat, v3(0, -0.5, 0.027), sticker);
     this._part("GripCollar", BodyMeshes.limb("gripcollar", 0.012, 0.021, 0.021), bat, v3(0, -0.12, 0), [this._look.trim, MATTE]);
-    this._topGrip = this._joint("TopGrip", bat, v3(0, 0.09, 0), false);
-    this._batTip = this._joint("BatTip", bat, v3(0, -0.84, 0), false);
   }
 
   _buildHeadwear(look) {
@@ -515,49 +471,33 @@ export class Rig {
 
   // ---- Commands -------------------------------------------------------------------------
 
-  idle() { this._anim = Anim.Idle; }
-  ready() { this._anim = Anim.Ready; }
-  stance() { this._anim = Anim.Stance; }
-  keep() { this._anim = Anim.Keep; }
-  celebrate() { this._anim = Anim.Celebrate; }
-  appeal() { this._anim = Anim.Appeal; }
+  idle() { this._pose(Anim.Idle); }
+  ready() { this._pose(Anim.Ready); }
+  stance() { this._pose(Anim.Stance); }
+  keep() { this._pose(Anim.Keep); }
+  celebrate() { this._pose(Anim.Celebrate); }
+  appeal() { this._pose(Anim.Appeal); }
 
-  swing(shot) {
-    this._anim = Anim.Swing;
-    this._shot = new ShotAnim(shot);
-  }
-
-  /** t: 0 = gather/load, ~0.62 = release, 1 = end of follow-through. */
-  bowl(t, leftArm) {
-    this._anim = Anim.Bowl;
-    this._bowlT = t;
-    this._leftArmBowler = leftArm;
-  }
-
-  throw(t) {
-    this._anim = Anim.Throw;
-    this._throwT = t;
+  _pose(anim) {
+    this._anim = anim;
+    this._move = this._moveKey = null;
   }
 
   /**
-   * Fielding the ball: t 0 = setting the body, 0.5 = glove at the ball, 1 = back up, ball in hand.
-   * low: 1 for a ball along the ground (long barrier crouch), 0 for one taken at waist height.
+   * Plays a move from Moves.js. sample: () => body sample, asked for when the rig is posed (after it has
+   * been put in place). key: what makes this the same move as last frame; a new one is eased into over
+   * `fade` seconds.
    */
-  gather(t, low = 1) {
-    this._anim = Anim.Gather;
-    this._gatherT = t;
-    this._gatherLow = low;
-  }
-
-  dive(side, t) {
-    this._anim = Anim.Dive;
-    this._diveSide = side;
-    this._diveT = t;
+  play(anim, sample, key, fade = 0.12) {
+    this._anim = anim;
+    this._move = sample;
+    this._moveKey = key;
+    this._moveFade = fade;
   }
 
   signal(s) {
     if (this._anim !== Anim.Signal || this._signal !== s) this._signalTime = Time.time;
-    this._anim = Anim.Signal;
+    this._pose(Anim.Signal);
     this._signal = s;
   }
 
@@ -571,6 +511,8 @@ export class Rig {
     this.root.parent?.updateWorldMatrix(true, false);
     setWorldPos(this.root, position);
     this._lastPos = position.clone();
+    this._speed = 0;
+    this._shown = null;
     const f = v3(face.x, 0, face.z);
     if (V.sqrMagnitude(f) > 1e-4) setWorldRot(this.root, Q.lookRotation(V.normalized(f), V.up));
   }
@@ -592,78 +534,89 @@ export class Rig {
     const now = worldPos(this.root);
     const delta = V.sub(now, this._lastPos);
     delta.y = 0;
-    const instSpeed = V.magnitude(delta) / dt;
-    this._speed = Mathf.lerp(this._speed, instSpeed, 1 - Math.exp(-12 * dt));
+    const far = V.magnitude(delta);
+    this._speed = Mathf.lerp(this._speed, far / dt, 1 - Math.exp(-12 * dt));
     this._lastPos = now;
-    this._runPhase += this._speed * dt * 2.1;
+    if (far > 1e-4) {
+      this._stride += far / strideLength(this._speed);
+      this._heading = V.normalized(V.lerp(this._heading, dirToBody(this, V.div(delta, far)), 1 - Math.exp(-14 * dt)));
+    }
 
     const a = this._anim;
-    const moving = this._speed > 0.6 && (a === Anim.Idle || a === Anim.Ready || a === Anim.Stance || a === Anim.Keep || a === Anim.Celebrate);
-    const p = moving ? this._runPose(this._runPhase, Mathf.clamp01(this._speed / 7)) : this._poseFor(a);
-    const snap = a === Anim.Swing || a === Anim.Bowl || a === Anim.Throw || a === Anim.Dive || a === Anim.Gather;
-    this._apply(p, snap ? 1 : 1 - Math.exp(-14 * dt));
-    this._placeBat(p, moving);
+    const moving = !this._move && this._speed > 0.6 && a !== Anim.Signal && a !== Anim.Appeal;
+    const sample = this._move ?? (moving ? () => this.gait() : a === Anim.Ready ? Ready : a === Anim.Stance ? Stance : null);
+    const key = this._move ? this._moveKey : moving ? "gait" : a;
+    if (key !== this._shown) {
+      // Ease from however the body was into the new move.
+      this._fade = this._shown == null ? null : { from: this._snapshot(), t: 0, over: this._move ? this._moveFade : 0.16, all: sample != null };
+      if (this._fade?.over <= 0) this._fade = null;
+    }
+    const first = this._shown == null;
+    this._shown = key;
+    if (sample) this._fit = applyBody(this, sample());
+    else {
+      const p = this._poseFor(a);
+      this._apply(p, first ? 1 : 1 - Math.exp(-14 * dt));
+      this._hangBat(p);
+    }
+    const f = this._fade;
+    if (f) {
+      f.t += dt;
+      const k = Mathf.smoothStep(0, 1, f.t / f.over);
+      if (k >= 1) this._fade = null;
+      else {
+        f.from.forEach(({ o, p, q }) => {
+          if (!f.all && o !== this._bat) return;
+          o.quaternion.copy(Q.slerp(q, o.quaternion, k));
+          if (p) o.position.copy(V.lerp(p, o.position, k));
+        });
+      }
+    }
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Running or walking the way the rig is being moved, at the speed it is moving. */
+  gait() { return gait(this._stride, this._speed, this._heading, this._bat != null); }
+  get speed() { return this._speed; }
+
+  _snapshot() {
+    return this._bones.map((o) => ({ o, q: o.quaternion.clone(), p: o === this._hips || o === this._bat ? o.position.clone() : null }));
+  }
+
+  /** Puts the root under wherever a move has carried the body, so it can run or stand from there. */
+  recentre() {
+    const root = this.root, hips = this._hips;
+    root.updateWorldMatrix(true, true);
+    const p = worldPos(hips);
+    root.position.x += p.x - worldPos(root).x;
+    root.position.z += p.z - worldPos(root).z;
+    if (this._bat) { this._bat.position.x -= hips.position.x * hips.parent.scale.x; this._bat.position.z -= hips.position.z * hips.parent.scale.z; }
+    hips.position.x = hips.position.z = 0;
+    root.updateMatrixWorld(true);
+    this._lastPos = worldPos(root);
+  }
+
+  /** Where a ball sits in the fingers (world), of the right hand unless left is set. */
+  palm(left = false) {
+    const hand = left ? this._lHand : this._rightHand;
+    hand.updateWorldMatrix(true, false);
+    const p = v3(0, -0.08, 0.02).applyMatrix4(hand.matrixWorld);
+    return toRaw(p);
   }
 
   /** Applies the current pose immediately. */
   poseNow() {
-    const p = this._poseFor(this._anim);
-    this._apply(p, 1);
-    this._placeBat(p, false);
+    this._shown = null;
+    this._lastPos = worldPos(this.root);
+    this.update(1e-4);
   }
 
-  /**
-   * Positions the bat. Normally it follows the bottom hand; during a driven shot it travels on an arc
-   * through the contact point, moving along the ball's exit direction there, and both hands are solved
-   * onto the handle.
-   */
-  _placeBat(p, moving) {
+  /** Lets the bat hang from the bottom hand when the batter isn't playing a shot. */
+  _hangBat(p) {
     if (!this._bat) return;
-    const shot = this._shot;
-    const driven = this._anim === Anim.Swing && shot.driven && !shot.leave && !moving;
-    if (!driven) {
-      const rot = Q.euler(p.bat);
-      this._setBatRaw(rawPoint(this._rightHand, 0, -0.05, 0),
-        rawVector(this._rightHand, Q.rotate(rot, V.up)), rawVector(this._rightHand, Q.rotate(rot, V.forward)));
-      const grip = !moving && (this._anim === Anim.Stance || (this._anim === Anim.Swing && !(shot.leave && shot.progress > 0.3)));
-      if (grip) solveTwoBone(this._lSh, this._lEl, this._lHand, rawPos(this._topGrip), FrontElbowPole());
-      return;
-    }
-
-    const phi = Rig._swingAngle(shot) * Mathf.Deg2Rad;
-    const d = V.sqrMagnitude(shot.direction) > 1e-6 ? V.normalized(shot.direction) : V.back;
-    const toChest = V.sub(worldPos(this._chest), shot.contact);
-    let n = V.sub(toChest, V.project(toChest, d));
-    n = V.sqrMagnitude(n) > 1e-4 ? V.normalized(n) : V.up;
-    const pivot = V.add(shot.contact, V.mul(n, SwingRadius));
-    const radial = V.add(V.mul(n, -Math.cos(phi)), V.mul(d, Math.sin(phi)));
-    const travel = V.add(V.mul(n, Math.sin(phi)), V.mul(d, Math.cos(phi)));
-    const sweet = V.add(pivot, V.mul(radial, SwingRadius));
-    let handle = V.sub(sweet, V.mul(radial, SweetSpot));
-    // A ball wide of the body (or a mistimed one) can put the arc out of reach: pull it in to the arms.
-    const shoulder = worldPos(this._rSh);
-    const reach = 0.97 * (rawPos(this._rSh).distanceTo(rawPos(this._rEl)) + rawPos(this._rEl).distanceTo(rawPos(this._rightHand)));
-    const toHandle = V.sub(handle, shoulder);
-    const far = V.magnitude(toHandle) - reach;
-    if (far > 0) handle = V.sub(handle, V.mul(V.normalized(toHandle), far));
-    const up = toRaw(V.neg(radial)), fwd = toRaw(travel);
-    this._setBatRaw(toRaw(handle), up, fwd);
-    solveTwoBone(this._rSh, this._rEl, this._rightHand, rawPoint(this._bat, 0, 0.05, 0), BackElbowPole());
-    // Whatever the arm managed, the bat stays in the bottom hand.
-    const slip = rawPos(this._rightHand).sub(rawPoint(this._bat, 0, 0.05, 0));
-    if (slip.lengthSq() > 1e-8) this._setBatRaw(toRaw(handle).add(slip), up, fwd);
-    solveTwoBone(this._lSh, this._lEl, this._lHand, rawPos(this._topGrip), FrontElbowPole());
-  }
-
-  /** Angle of the bat around the swing pivot: negative = backlift, 0 = contact, positive = follow-through. */
-  static _swingAngle(s) {
-    const stance = -25, backlift = -140;
-    const follow = s.defensive ? 6 : s.lofted ? 150 : 115;
-    const t = s.progress;
-    if (t < 0) return Mathf.lerp(stance, backlift, Mathf.smoothStep(0, 1, t + 1));
-    if (t < 1) return Mathf.lerp(backlift, 0, t * t);
-    const k = Mathf.clamp01((t - 1) / 0.8);
-    return Mathf.lerp(0, follow, 1 - (1 - k) * (1 - k));
+    const rot = Q.euler(p.bat);
+    this._setBatRaw(rawPoint(this._rightHand, 0, -0.05, 0),
+      rawVector(this._rightHand, Q.rotate(rot, V.up)), rawVector(this._rightHand, Q.rotate(rot, V.forward)));
   }
 
   /** Sets the bat's pose from three-world vectors; converts through the root so mirrored rigs keep the bat axis exact. */
@@ -693,14 +646,6 @@ export class Rig {
   _poseFor(a) {
     let p = Rig._base();
     switch (a) {
-      case Anim.Ready:
-        p.hipsY = -0.12;
-        p.spine = v3(22, 0, 0);
-        p.lHip = v3(-28, 0, 0); p.rHip = v3(-28, 0, 0);
-        p.lKn = v3(45, 0, 0); p.rKn = v3(45, 0, 0);
-        p.lSh = v3(-35, 0, -12); p.rSh = v3(-35, 0, 12);
-        p.lEl = v3(-40, 0, 0); p.rEl = v3(-40, 0, 0);
-        break;
       case Anim.Keep:
         p.hipsY = -0.42;
         p.spine = v3(35, 0, 0);
@@ -708,24 +653,6 @@ export class Rig {
         p.lKn = v3(125, 0, 0); p.rKn = v3(125, 0, 0);
         p.lSh = v3(-60, 0, -8); p.rSh = v3(-60, 0, 8);
         p.lEl = v3(-30, 0, 0); p.rEl = v3(-30, 0, 0);
-        break;
-      case Anim.Stance:
-        p = Rig._stancePose();
-        break;
-      case Anim.Swing:
-        p = Rig._swingPose(this._shot);
-        break;
-      case Anim.Bowl:
-        p = this._bowlPose(this._bowlT);
-        break;
-      case Anim.Throw:
-        p = Rig._throwPose(this._throwT);
-        break;
-      case Anim.Dive:
-        p = Rig._divePose(this._diveSide, this._diveT);
-        break;
-      case Anim.Gather:
-        p = Rig._gatherPose(this._gatherT, this._gatherLow);
         break;
       case Anim.Celebrate: {
         const w = Math.sin(Time.time * 9) * 12;
@@ -744,149 +671,6 @@ export class Rig {
         p = Rig._signalPose(this._signal, Time.time - this._signalTime);
         break;
     }
-    return p;
-  }
-
-  _runPose(phase, intensity) {
-    const p = Rig._base();
-    const s = Math.sin(phase);
-    const amp = Mathf.lerp(20, 48, intensity);
-    p.spine = v3(Mathf.lerp(4, 14, intensity), 0, 0);
-    p.lHip = v3(-s * amp - 8, 0, 0);
-    p.rHip = v3(s * amp - 8, 0, 0);
-    p.lKn = v3(Math.max(0, Math.sin(phase + 1.6)) * amp * 1.6 + 8, 0, 0);
-    p.rKn = v3(Math.max(0, Math.sin(phase + 1.6 + Math.PI)) * amp * 1.6 + 8, 0, 0);
-    p.lSh = v3(s * amp * 0.9, 0, -8);
-    p.rSh = v3(-s * amp * 0.9, 0, 8);
-    p.lEl = v3(-Mathf.lerp(30, 85, intensity), 0, 0);
-    p.rEl = p.lEl.clone();
-    p.hipsY = Math.abs(Math.cos(phase)) * 0.05 * intensity - 0.03;
-    return p;
-  }
-
-  static _stancePose() {
-    const p = Rig._base();
-    p.hipsY = -0.06;
-    p.spine = v3(18, 0, 0);
-    p.neck = v3(-10, -75, 0);
-    p.lHip = v3(-14, 0, -8); p.rHip = v3(-14, 0, 8);
-    p.lKn = v3(22, 0, 0); p.rKn = v3(22, 0, 0);
-    // Hands together in front of the thighs, bat grounded behind the back toe.
-    p.lSh = v3(-28, 0, 24); p.rSh = v3(-22, 0, -14);
-    p.lEl = v3(-12, 0, 0); p.rEl = v3(-18, 0, 0);
-    p.bat = v3(18, 0, -12);
-    return p;
-  }
-
-  static _swingPose(s) {
-    const p = Rig._stancePose();
-    const t = s.progress;
-    if (t < 0 && !s.leave) {
-      // Pick-up: from the stance to the top of the backlift as the bowler delivers.
-      const top = Rig._swingPose(new ShotAnim({ progress: 0, front: true, aimDeg: 0 }));
-      return Pose.lerp(p, top, Mathf.smoothStep(0, 1, t + 1));
-    }
-    if (s.leave) {
-      const k = Mathf.clamp01(t * 2);
-      p.lSh = V.lerp(p.lSh, v3(-170, 0, 30), k);
-      p.rSh = V.lerp(p.rSh, v3(-170, 0, -10), k);
-      p.bat = V.lerp(p.bat, v3(-30, 0, 0), k);
-      return p;
-    }
-
-    // Swing angle about the chest's forward axis: + = bat behind (backlift), - = bat through toward the bowler.
-    const back = 135;
-    const contact = s.horizontal ? 70 : -8;
-    const follow = s.defensive ? -12 : s.lofted ? -175 : -130;
-    const angle = t < 1 ? Mathf.lerp(back, contact, t * t) : Mathf.lerp(contact, follow, Mathf.clamp01((t - 1) / 0.6));
-    const aim = Mathf.clamp(s.aimDeg, -150, 150) * 0.45;
-
-    p.spine = v3(s.front ? 26 : 10, aim * 0.4, s.horizontal ? 10 : 0);
-    p.chest = v3(0, aim * 0.6, 0);
-    if (s.front) {
-      p.lHip = v3(-48, 0, -6); p.lKn = v3(55, 0, 0);
-      p.rHip = v3(14, 0, 8); p.rKn = v3(18, 0, 0);
-      p.hipsY = -0.14;
-    } else {
-      p.lHip = v3(4, 0, -12); p.lKn = v3(12, 0, 0);
-      p.rHip = v3(-8, 0, 6); p.rKn = v3(22, 0, 0);
-    }
-    if (s.horizontal) {
-      p.lSh = v3(-90, angle, 10);
-      p.rSh = v3(-90, angle, -10);
-      p.bat = v3(90, 0, 0);
-    } else {
-      p.lSh = v3(-30, 0, 24 + angle);
-      p.rSh = v3(-24, 0, -12 + angle);
-      p.bat = v3(10, 0, -8);
-    }
-    p.lEl = v3(-10, 0, 0);
-    p.rEl = v3(-20, 0, 0);
-    return p;
-  }
-
-  _bowlPose(t) {
-    const p = Rig._base();
-    // Bound and gather (0-0.35), delivery stride with the arm coming over (0.35-0.62), follow-through.
-    const arm = t < 0.3 ? Mathf.lerp(20, 90, t / 0.3) : t < 0.62 ? Mathf.lerp(90, 230, (t - 0.3) / 0.32) : Mathf.lerp(230, 345, (t - 0.62) / 0.38);
-    const front = t < 0.35 ? Mathf.lerp(-60, -165, t / 0.35) : Mathf.lerp(-165, 10, Mathf.clamp01((t - 0.35) / 0.35));
-    const bowling = v3(arm, 0, 0);
-    const lead = v3(front, 0, 0);
-    if (this._leftArmBowler) { p.lSh = bowling; p.rSh = lead; }
-    else { p.rSh = bowling; p.lSh = lead; }
-    p.lEl = v3(-5, 0, 0); p.rEl = v3(-5, 0, 0);
-
-    const lean = t < 0.4 ? Mathf.lerp(0, -18, t / 0.4) : Mathf.lerp(-18, 45, Mathf.clamp01((t - 0.4) / 0.45));
-    p.spine = v3(lean, 0, 0);
-    p.hipsY = t < 0.3 ? Math.sin((t / 0.3) * Math.PI) * 0.22 : -0.05;
-    const stride = Mathf.clamp01((t - 0.3) / 0.25);
-    const frontLeg = v3(Mathf.lerp(-10, -45, stride), 0, 0);
-    const backLeg = v3(Mathf.lerp(10, 35, stride), 0, 0);
-    if (this._leftArmBowler) { p.rHip = frontLeg; p.lHip = backLeg; }
-    else { p.lHip = frontLeg; p.rHip = backLeg; }
-    p.lKn = v3(Mathf.lerp(30, 12, stride), 0, 0);
-    p.rKn = p.lKn.clone();
-    return p;
-  }
-
-  static _throwPose(t) {
-    const p = Rig._base();
-    const arm = t < 0.5 ? Mathf.lerp(0, 160, t / 0.5) : Mathf.lerp(160, 300, (t - 0.5) / 0.5);
-    p.rSh = v3(arm, 0, 30);
-    p.rEl = v3(t < 0.5 ? -70 : -10, 0, 0);
-    p.lSh = v3(-80, 0, -10);
-    p.spine = v3(t < 0.5 ? -8 : 25, t < 0.5 ? 30 : -20, 0);
-    p.lHip = v3(-30, 0, 0); p.rHip = v3(20, 0, 0);
-    p.lKn = v3(20, 0, 0); p.rKn = v3(20, 0, 0);
-    return p;
-  }
-
-  static _gatherPose(t, low) {
-    const p = Rig._base();
-    // Down into the crouch by t = 0.5, then up into the throwing stance.
-    const k = t < 0.5 ? Mathf.smoothStep(0, 1, t / 0.5) : 1 - Mathf.smoothStep(0, 1, (t - 0.5) / 0.5) * 0.75;
-    const d = k * Mathf.lerp(0.45, 1, low);
-    p.hipsY = -0.42 * d;
-    p.spine = v3(62 * d, -10 * d, 0);
-    p.neck = v3(-30 * d, 0, 0);
-    // Left leg forward, right knee dropping toward the turf behind the ball.
-    p.lHip = v3(-80 * d, 0, -6); p.lKn = v3(95 * d, 0, 0);
-    p.rHip = v3(-20 * d, 0, 10); p.rKn = v3(110 * d, 0, 0);
-    // Throwing hand reaches down in front of the left foot; the other hand cups beside it.
-    p.rSh = v3(-60 * d - 10, 0, 14 - 6 * d); p.rEl = v3(-15, 0, 0);
-    p.lSh = v3(-50 * d - 8, 0, -12); p.lEl = v3(-25, 0, 0);
-    return p;
-  }
-
-  static _divePose(side, t) {
-    const p = Rig._base();
-    const k = Mathf.clamp01(t * 3);
-    p.hipsRoll = side * Mathf.lerp(0, 75, k);
-    p.hipsY = Mathf.lerp(0, -0.62, k);
-    if (side > 0) { p.rSh = V.lerp(p.rSh, v3(0, 0, 170), k); p.lSh = V.lerp(p.lSh, v3(0, 0, 120), k); }
-    else { p.lSh = V.lerp(p.lSh, v3(0, 0, -170), k); p.rSh = V.lerp(p.rSh, v3(0, 0, -120), k); }
-    p.lHip = v3(-10, 0, side * 10);
-    p.rHip = v3(10, 0, side * 10);
     return p;
   }
 
@@ -942,6 +726,8 @@ export class Rig {
       if (k >= 1) j.quaternion.copy(target);
       else j.quaternion.slerp(target, k);
     };
+    this._hips.position.x = Mathf.lerp(this._hips.position.x, 0, k);
+    this._hips.position.z = Mathf.lerp(this._hips.position.z, 0, k);
     this._hips.position.y = Mathf.lerp(this._hips.position.y, this._hipsBaseY + p.hipsY, k);
     set(this._hips, v3(0, p.hipsYaw, p.hipsRoll));
     set(this._spine, p.spine);
@@ -955,30 +741,10 @@ export class Rig {
     set(this._lKn, p.lKn);
     set(this._rHip, p.rHip);
     set(this._rKn, p.rKn);
+    for (const j of [this._lAnkle, this._rAnkle, this._lHand, this._rightHand]) set(j, V.zero);
     this.root.updateMatrixWorld(true);
   }
 }
 
-// Elbow hints in Unity world space so they hold for mirrored (left-handed) rigs: the top hand's elbow
-// points down the pitch, the bottom hand's elbow points at the ground.
-const FrontElbowPole = () => V.sub(V.mul(V.back, 0.7), V.mul(V.up, 0.5));
-const BackElbowPole = () => V.add(V.neg(V.up), V.mul(V.forward, 0.3));
-
-/** Two-bone IK onto a three-world target, with a Unity-space pole hint. */
-export function solveTwoBone(root, mid, end, target, poleHint) {
-  const a = rawPos(root);
-  const m = rawPos(mid);
-  const upper = m.distanceTo(a), lower = rawPos(end).distanceTo(m);
-  const toTarget = target.clone().sub(a);
-  const d = Mathf.clamp(toTarget.length(), 0.02, upper + lower - 0.001);
-  const dir = V.normalized(toTarget);
-  const hint = toRaw(poleHint);
-  let pole = V.sub(hint, V.project(hint, dir));
-  if (V.sqrMagnitude(pole) < 1e-6) pole = V.cross(dir, V.up);
-  pole = V.normalized(pole);
-  const cosA = Mathf.clamp((upper * upper + d * d - lower * lower) / (2 * upper * d), -1, 1);
-  const angA = Math.acos(cosA);
-  const elbow = V.add(a, V.mul(V.add(V.mul(dir, Math.cos(angA)), V.mul(pole, Math.sin(angA))), upper));
-  aim(root, m, elbow);
-  aim(mid, rawPos(end), target);
-}
+const READY = readyBody(0.5), STANCE = stanceBody();
+const Ready = () => READY, Stance = () => STANCE;

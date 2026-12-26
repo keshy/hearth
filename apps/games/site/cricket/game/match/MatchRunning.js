@@ -3,14 +3,13 @@
 // them round, and the throw coming in settles it. The sim times every run, so what the screen shows
 // is what counts; online, the calls travel with the shot.
 
-import { Mathf, v3 } from "../core/Unity.js";
+import { Mathf, V, v3 } from "../core/Unity.js";
 import { Input } from "../core/Input.js";
 import { Conv } from "../core/Conv.js";
 import { Vec3 } from "../../sim/core/Vec3.js";
 import { Geometry } from "../../sim/core/Geometry.js";
 import { FieldingSim } from "../../sim/fielding/FieldingSim.js";
 import { SessionState } from "../../sim/play/MatchSession.js";
-import { Anim } from "../characters/Rig.js";
 import { Phase } from "./MatchController.js";
 
 const r3 = (v) => Math.round(v * 1e3) / 1e3;
@@ -143,9 +142,16 @@ export class MatchRunning {
       if (!rig) return;
       const atStriker = startsAtStriker !== crossed;
       const from = atStriker ? zA : zB, to = atStriker ? zB : zA;
-      rig.root.position.copy(Conv.toUnity(new Vec3(lane, 0, Mathf.lerp(from, to, k))));
+      const at = Conv.toUnity(new Vec3(lane, 0, Mathf.lerp(from, to, k)));
+      // They set off from wherever the shot left them and drift across into their lane.
+      let off = this._runFrom.get(id);
+      if (!off) {
+        rig.recentre();
+        rig.idle();
+        this._runFrom.set(id, off = { by: V.sub(rig.root.position, at), bt: this._bt });
+      }
+      rig.root.position.copy(V.add(at, V.mul(off.by, 1 - Mathf.smoothStep(0, 1, (this._bt - off.bt) / 0.7))));
       rig.face(v3(0, 0, (to - from) * heading));
-      if (rig.current === Anim.Swing || rig.current === Anim.Stance) rig.idle();
     };
     place(ctx.striker.id, true, 1.1 * this._batterSign);
     place(ctx.nonStriker.id, false, -1.1 * this._batterSign);
