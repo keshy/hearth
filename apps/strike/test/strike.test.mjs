@@ -218,6 +218,27 @@ test("bots have characters: fixed to the name, all different, and they throw wha
   assert.ok(said > 0 && said < 45, `${said} lines`);
 });
 
+test("uneven teams: any size against any, kept through halftime and a rematch", () => {
+  const cfg = { map: "sandstorm", size: "big", mode: "bomb", maxRounds: 10, ctSize: 3, tSize: 11, bots: true, skill: "easy" };
+  const s = new HostSession(cfg, { id: "me", name: "Me", side: "ct" });
+  const g = s.game;
+  const sizes = () => [g.team("ct").length, g.team("t").length];
+  assert.deepEqual(sizes(), [3, 11]);
+  g.round.n = 5;
+  g.newRound(); // halftime
+  assert.equal(g.players.get("me").side, "t");
+  assert.deepEqual(sizes(), [11, 3]);
+  s.balance();
+  assert.deepEqual(sizes(), [11, 3], "your three are still three");
+  s.restart();
+  assert.equal(g.players.get("me").side, "ct");
+  assert.deepEqual(sizes(), [3, 11]);
+  // One against many: the second person is sent to the side with room.
+  const solo = new HostSession({ ...cfg, ctSize: 1, tSize: 24 }, { id: "me", name: "Me", side: "ct" });
+  assert.deepEqual([solo.game.team("ct").length, solo.game.team("t").length], [1, 24]);
+  assert.equal(solo.pickSide("auto"), "t");
+});
+
 test("buying: only in the buy zone, in buy time, with the money, for your side", () => {
   const g = new Game(mapById("sandstorm"));
   const t = g.addPlayer("t", "T", "t");

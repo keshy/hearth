@@ -20,9 +20,10 @@ const $ = (s) => document.querySelector(s);
 const SETUP = "strike.setup";
 const NAME = "strike.name";
 
-const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, size: "big", teamSize: 10, skill: "normal", startMoney: 800 };
+const defaults = { map: "sandstorm", theme: "day", mode: "bomb", country: "us", unit: "seals", faction: "vipers", side: "auto", maxRounds: 16, friendlyFire: false, bots: true, size: "big", ctSize: 10, tSize: 10, skill: "normal", startMoney: 800 };
 const saved = JSON.parse(localStorage.getItem(SETUP) || "null") || {};
-if (!saved.size) delete saved.teamSize; // from before there were big maps
+if (saved.size && saved.teamSize) saved.ctSize ??= saved.tSize ??= saved.teamSize; // from when both sides were the same
+delete saved.teamSize;
 let setup = { ...defaults, ...saved };
 const save = () => localStorage.setItem(SETUP, JSON.stringify(setup));
 
@@ -123,10 +124,33 @@ function renderLobby() {
   chips($("#rounds"), [[10, "Short · 10"], [16, "16"], [24, "Long · 24"]], setup.maxRounds, (v) => { setup.maxRounds = v; save(); renderLobby(); });
   chips($("#ff"), [[false, "Off"], [true, "On"]], setup.friendlyFire, (v) => { setup.friendlyFire = v; save(); renderLobby(); });
   chips($("#bots"), [[true, "On"], [false, "Off"]], setup.bots, (v) => { setup.bots = v; save(); renderLobby(); });
-  chips($("#teamsize"), [1, 2, 3, 5, 8, 10, 12, 16].map((n) => [n, `${n}v${n}`]), setup.teamSize, (v) => { setup.teamSize = v; save(); renderLobby(); });
+  chips($("#teamsize"), [[1, 1], [5, 5], [10, 10], [16, 16], [3, 10], [5, 15]].map(([c, t]) => [`${c}v${t}`, `${c}v${t}`]), `${setup.ctSize}v${setup.tSize}`, (v) => { [setup.ctSize, setup.tSize] = v.split("v").map(Number); save(); renderLobby(); });
+  for (const side of ["ct", "t"]) {
+    const box = $(`#size-${side}`);
+    const n = setup[`${side}Size`];
+    const input = box.querySelector("input");
+    input.value = n;
+    input.onchange = () => setSize(side, Number(input.value) || n);
+    const [less, more] = box.querySelectorAll("button");
+    less.disabled = n <= 1;
+    more.disabled = n >= MAX_SIDE;
+    less.onclick = () => setSize(side, n - 1);
+    more.onclick = () => setSize(side, n + 1);
+  }
   chips($("#mapsize"), [["big", "Big"], ["small", "Small · for 5v5 or less"]], setup.size, (v) => { setup.size = v; save(); renderLobby(); });
   chips($("#skill"), [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]], setup.skill, (v) => { setup.skill = v; save(); renderLobby(); });
   chips($("#startmoney"), [[800, "Classic · $800"], [3000, "$3,000"], [6000, "$6,000"], [10000, "$10,000"], [16000, "Max · $16,000"]], setup.startMoney, (v) => { setup.startMoney = v; save(); renderLobby(); });
+}
+
+// Up to 24 on a side and 32 in all; growing one side past that shrinks the other.
+const MAX_SIDE = 24, MAX_ALL = 32;
+function setSize(side, n) {
+  const other = side === "ct" ? "tSize" : "ctSize";
+  n = Math.max(1, Math.min(MAX_SIDE, Math.round(n)));
+  setup[`${side}Size`] = n;
+  setup[other] = Math.min(setup[other], MAX_ALL - n);
+  save();
+  renderLobby();
 }
 
 function playerName() {

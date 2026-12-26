@@ -78,12 +78,17 @@
             <div id="mapsize" class="chips"></div>
           </div>
           <div class="field">
-            <label>Team size</label>
-            <div id="teamsize" class="chips"></div>
-          </div>
-          <div class="field">
             <label>Bot skill</label>
             <div id="skill" class="chips"></div>
+          </div>
+        </div>
+        <div class="field">
+          <label>Team sizes</label>
+          <div class="sizes">
+            <div id="size-ct" class="size ct"><span>Counter-T</span><button type="button" aria-label="One fewer counter-terrorist">−</button><input type="number" min="1" max="24" inputmode="numeric" aria-label="Counter-terrorists"><button type="button" aria-label="One more counter-terrorist">+</button></div>
+            <b>v</b>
+            <div id="size-t" class="size t"><button type="button" aria-label="One fewer terrorist">−</button><input type="number" min="1" max="24" inputmode="numeric" aria-label="Terrorists"><button type="button" aria-label="One more terrorist">+</button><span>Terrorists</span></div>
+            <div id="teamsize" class="chips"></div>
           </div>
         </div>
         <div class="field">

@@ -62,7 +62,7 @@ function slim(s) {
 }
 
 export class HostSession {
-  // cfg: { map, theme, mode, maxRounds, teamSize, bots, skill, friendlyFire,
+  // cfg: { map, theme, mode, maxRounds, ctSize, tSize, bots, skill, friendlyFire,
   // country, unit, faction }; me: { id, name, side }
   constructor(cfg, me, live = null) {
     this.cfg = cfg;
@@ -89,7 +89,17 @@ export class HostSession {
     if (side === "t" || side === "ct" || side === "spec") return side;
     const g = this.game;
     const humans = (s) => g.team(s).filter((p) => !p.bot).length;
+    // In an uneven match a side can be full of people while the other has room.
+    const room = (s) => humans(s) < this.sizeOf(s);
+    if (room("t") !== room("ct")) return room("t") ? "t" : "ct";
     return humans("t") <= humans("ct") ? (Math.random() < 0.5 || humans("t") < humans("ct") ? "t" : "ct") : "ct";
+  }
+
+  // sizeOf is how many play on a side. The sizes belong to the teams, so they
+  // change ends with them at halftime.
+  sizeOf(side) {
+    const start = this.game.round.half === 2 ? (side === "t" ? "ct" : "t") : side;
+    return this.cfg[`${start}Size`] ?? this.cfg.teamSize ?? 5;
   }
 
   // balance tops each side up with bots to the team size (bots step aside
@@ -99,7 +109,7 @@ export class HostSession {
     for (const side of ["t", "ct"]) {
       const team = g.team(side);
       const humans = team.filter((p) => !p.bot).length;
-      const want = this.cfg.bots ? Math.max(0, this.cfg.teamSize - humans) : 0;
+      const want = this.cfg.bots ? Math.max(0, this.sizeOf(side) - humans) : 0;
       const bots = team.filter((p) => p.bot).sort((a, b) => a.alive - b.alive);
       for (let i = bots.length; i < want; i++) {
         // A different cast every match.
@@ -161,6 +171,8 @@ export class HostSession {
   }
 
   restart() {
+    // A new match starts with everyone back on the side they began on.
+    if (this.game.round.half === 2) for (const p of this.game.players.values()) if (p.side !== "spec") p.side = p.side === "t" ? "ct" : "t";
     this.game.start();
   }
 
