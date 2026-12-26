@@ -386,6 +386,21 @@
 .mh-touch .mh-btn { width: 150px; min-height: 70px; background: rgba(8, 13, 26, 0.82); white-space: nowrap; }
 .mh-touch .mh-btn.mh-sel { background: var(--mh-accent); }
 
+.mh-run { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); width: min(440px, calc(100vw - 20px)); pointer-events: auto; text-align: center; }
+.mh-run-info { font-size: 15px; font-weight: 700; text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.6); }
+.mh-run-track { position: relative; height: 6px; margin: 8px 14px 12px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); }
+.mh-run-dot { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #fff; border: 3px solid #10182b; }
+.mh-run-row { display: flex; gap: 10px; }
+.mh-run-row .mh-btn { flex: 1 1 0; min-height: 68px; flex-direction: column; gap: 0; touch-action: manipulation; }
+.mh-run-row .mh-run-go { flex-grow: 1.7; font-size: 24px; font-weight: 800; color: #08130c; }
+.mh-run-go small { font-size: 13px; font-weight: 700; color: inherit; opacity: 1; }
+.mh-run .mh-run-go[data-odds="safe"] { background: #4cd07d; }
+.mh-run .mh-run-go[data-odds="tight"] { background: #f6c12f; }
+.mh-run .mh-run-go[data-odds="risky"] { background: #f0685c; }
+.mh-run .mh-btn.mh-run-back { background: rgba(8, 13, 26, 0.82); }
+.mh-replay { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-radius: 10px; background: rgba(8, 13, 26, 0.82); font-size: 14px; white-space: nowrap; pointer-events: none; }
+.mh-replay b { color: #f6c12f; letter-spacing: 0.14em; font-size: 17px; }
+
 .mh-sledgewrap { position: absolute; left: 16px; bottom: 112px; pointer-events: auto; }
 .mh-sledgewrap .mh-btn { min-width: 96px; min-height: 48px; flex-direction: column; gap: 0; background: rgba(8, 13, 26, 0.82); white-space: nowrap; }
 .mh-sledge small.mh-warn { display: block; color: var(--mh-bad); font-weight: 800; }

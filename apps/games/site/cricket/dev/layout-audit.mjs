@@ -136,6 +136,21 @@ for (const spec of sizes) {
   await start("bat");
   await sleep(2000);
   await shot("bat-preball");
+  // Swing at everything until there are runs to call, then until something earns a replay.
+  await page.evaluate(() => { let n = 0; setInterval(() => {
+    const m = window.cricket.match;
+    if (m?.phase !== 4 || m._report || m._bt < m._incoming.timeAtCrease - 0.13) return;
+    const intent = m.batting.swipeIntent(m._bt, m._strikerHand, 0, n % 2 ? -200 : -500, 1, null, null);
+    m._resolve(Object.assign(intent, { lofted: n % 2 === 0, directionDeg: [35, -50, 80, -20, 60][n++ % 5] }));
+  }, 4); });
+  const until = (fn) => page.waitForFunction(fn, null, { timeout: 120000 }).then(() => true, () => false);
+  if (await until(() => { const m = window.cricket.match; return m.canCallRuns && m.runOdds === "safe"; })) {
+    await page.evaluate(() => window.cricket.match.callRun());
+    await sleep(500);
+    await shot("bat-running");
+  } else console.log(`[${name}] never got a run to call`);
+  if (await until(() => window.cricket.match.phase === 10)) { await sleep(400); await shot("replay"); }
+  else console.log(`[${name}] never got a replay`);
   if (errors.length) console.log(`[${name}] errors:`, errors.join(" | "));
   await ctx.close();
 }

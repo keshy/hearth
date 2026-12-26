@@ -29,6 +29,10 @@ export class CameraDirector {
     this.ball = null;
     /** () => Vector3 */
     this.interest = null;
+    /** () => Vector3[] | null, points to keep in shot with the ball (the creases while runs are being called). */
+    this.keepInShot = null;
+    /** () => { pos, look, fov }, the camera for the replay on now. */
+    this.replayShot = null;
 
     this._unsub = null;
   }
@@ -118,6 +122,7 @@ export class CameraDirector {
         return { pos: v3(Math.sin(a) * r, 16, Math.cos(a) * r), look: v3(0, 0, 0), fov: 55 };
       }
       case CamMode.Replay:
+        if (this.replayShot) return this.replayShot();
         pos = v3(-9, 1.4, 9.6);
         look = v3(0, 0.8, 9.4);
         fov = 34;
@@ -147,6 +152,21 @@ export class CameraDirector {
     }
   }
 
+  /** From pos, a shot with every point in it on any screen shape. */
+  static fitPoints(pos, points) {
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const lo = v3(Infinity, Infinity, Infinity), hi = v3(-Infinity, -Infinity, -Infinity);
+    for (const p of points) { lo.min(p); hi.max(p); }
+    const look = V.lerp(lo, hi, 0.5);
+    const fwd = V.normalized(V.sub(look, pos)), right = V.normalized(V.cross(V.up, fwd)), up = V.cross(fwd, right);
+    let half = 0;
+    for (const p of points) {
+      const d = V.sub(p, pos), z = Math.max(1, V.dot(d, fwd));
+      half = Math.max(half, Math.abs(V.dot(d, up)) / z, Math.abs(V.dot(d, right)) / z / aspect);
+    }
+    return { pos, look, fov: Mathf.clamp(2 * Math.atan(half * 1.25) * Mathf.Rad2Deg, 14, 62) };
+  }
+
   _followTarget() {
     const ball = this.ball ? this.ball() : V.zero;
     const interest = this.interest ? this.interest() : ball;
@@ -168,6 +188,8 @@ export class CameraDirector {
     }
 
     const pos = this._followCamPosition(this._followCam);
+    const keep = this.keepInShot?.();
+    if (keep) return CameraDirector.fitPoints(pos, [ground, ...keep]);
     const look = V.lerp(ball, interest, 0.35);
     const spread = V.distance(v3(ball.x, 0, ball.z), v3(interest.x, 0, interest.z));
     const dist = V.distance(pos, look);

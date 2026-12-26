@@ -294,6 +294,17 @@ export class MatchHud {
     H.loftBtn = btn(H.touch, "LOFT", () => { this.batting.touchLoft = !this.batting.touchLoft; }, "mh-big");
     H.frontBtn = btn(H.touch, "FRONT", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Front ? Footwork.Auto : Footwork.Front; }, "mh-big");
     H.backBtn = btn(H.touch, "BACK", () => { this.batting.touchFoot = this.batting.touchFoot === Footwork.Back ? Footwork.Auto : Footwork.Back; }, "mh-big");
+    // Running between the wickets: the calls, and how far the batters have got.
+    H.run = h("div", "mh-run", root);
+    H.runInfo = h("div", "mh-run-info", H.run);
+    H.runTrack = h("div", "mh-run-track", H.run);
+    H.runDot = h("i", "mh-run-dot", H.runTrack);
+    H.runRow = h("div", "mh-run-row", H.run);
+    H.goBackBtn = btn(H.runRow, "GO BACK<small class='mh-key'>B</small>", () => this.callBack(), "mh-big mh-run-back");
+    H.runBtn = btn(H.runRow, "RUN", () => this.callRun(), "mh-big mh-run-go");
+    H.replay = h("div", "mh-replay", root);
+    h("b", "", H.replay, "REPLAY");
+    h("span", "", H.replay, "Tap or Space to skip");
     H.power = h("div", "mh-power", root);
     h("div", "mh-power-label", H.power, "Power");
     H.powerBtns = BattingInput.PowerNames.map((name, i) => btn(H.power, `${name}<small class='mh-key'>${i + 1}</small>`, () => { this.batting.powerLevel = i; }, "mh-power-btn"));
@@ -377,6 +388,8 @@ export class MatchHud {
     H.pSpeed.el.classList.add("mh-span");
     H.pMarker = btn(pp, "", () => { this.settings.showPitchMarkerWhenBatting = !this.settings.showPitchMarkerWhenBatting; }, "mh-toggle");
     H.pCommentary = btn(pp, "", () => { this.settings.commentary = !this.settings.commentary; }, "mh-toggle");
+    H.pRunning = btn(pp, "", () => { this.settings.manualRunning = !this.settings.manualRunning; }, "mh-toggle");
+    H.pReplays = btn(pp, "", () => { this.settings.replays = !this.settings.replays; }, "mh-toggle");
     if (window.hearth?.feedback) btn(pp, "Send feedback", () => window.hearth.feedback(), "mh-span");
     H.pQuit = btn(pp, "Quit to menu", () => { this.paused = false; this.exit(); }, "mh-span");
     H.pAbandon = btn(pp, "Abandon the match", () => { this.paused = false; this.abandoned = true; this.exit(); }, "mh-span");
@@ -421,7 +434,10 @@ export class MatchHud {
     if (bowlPanel) this._drawBowlingPanel();
     if (show(H.release, live && this.showReleaseMeter)) this._drawReleaseMeter();
 
-    const battingHelp = live && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
+    const running = live && this.phase === Phase.Flight && this.canCallRuns;
+    if (show(H.run, running)) this._drawRunning();
+    show(H.replay, live && this.phase === Phase.Replay);
+    const battingHelp = live && !running && this.userBattingNow && (this.phase === Phase.PreBall || this.phase === Phase.RunUp || this.phase === Phase.Flight);
     show(H.aim, battingHelp);
     show(H.touch, battingHelp && this.settings.controls === ControlPreset.Touch);
     show(H.power, battingHelp && this.settings.controls !== ControlPreset.Touch);
@@ -451,7 +467,7 @@ export class MatchHud {
     const H = this._hud;
     const vh = window.innerHeight;
     let clear = 0;
-    for (const e of [H.bowlWrap, H.release, H.touch, H.power, H.sledgeWrap]) if (!e.hidden) clear = Math.max(clear, vh - e.getBoundingClientRect().top);
+    for (const e of [H.bowlWrap, H.release, H.touch, H.power, H.sledgeWrap, H.run]) if (!e.hidden) clear = Math.max(clear, vh - e.getBoundingClientRect().top);
     const base = clear > 0 ? clear + 10 : null;
     const set = (e, px) => { const v = px == null ? "" : `${Math.round(px)}px`; if (e.style.bottom !== v) e.style.bottom = v; };
     set(H.caption, base);
@@ -627,7 +643,7 @@ export class MatchHud {
     cls(H.scoreBtn, "mh-sel", this._showCard);
     const canField = this.canEditField;
     show(H.fieldBtn, canField);
-    show(H.skipBtn, !canField && ((this.phase === Phase.Flight && this._report != null) || this.phase === Phase.Outcome));
+    show(H.skipBtn, !canField && ((this.phase === Phase.Flight && this._report != null) || this.phase === Phase.Outcome || this.phase === Phase.Replay));
     txt(H.camLine, `Camera: ${CAMERA_NAMES[this.settings.camera] ?? nameOf(DeliveryCamera, this.settings.camera)}  ·  C cycles · Tab scorecard · Esc menu`);
   }
 
@@ -799,6 +815,24 @@ export class MatchHud {
     cls(H.backBtn, "mh-sel", this.batting.touchFoot === Footwork.Back);
   }
 
+  /** RUN is coloured by how the run looks right now; the dot is the batters between the creases. */
+  _drawRunning() {
+    const H = this._hud;
+    const f = this._report.fielding, t = this._sinceContact;
+    const { crossed, k } = this._runPosition();
+    const done = f.legs.filter((l) => !l.back && l.end <= t).length;
+    const under = f.legs.some((l) => t >= l.start && t < l.end);
+    const odds = this.runOdds, queued = this.runQueued, open = this.canRun;
+    const word = queued ? "Next run called" : !open ? "No time" : odds === "safe" ? "Safe" : odds === "tight" ? "Tight" : "Risky";
+    html(H.runBtn, `RUN${done + (under ? 1 : 0) > 0 ? ` ${done + (under ? 2 : 1)}` : ""}<small>${word}<span class='mh-key'> · R</span></small>`);
+    if (H.runBtn.dataset.odds !== odds) H.runBtn.dataset.odds = odds;
+    H.runBtn.disabled = !open;
+    H.goBackBtn.disabled = !this.canGoBack;
+    const ballWord = t < f.collectTime ? "Ball in the field" : "Throw coming in";
+    txt(H.runInfo, `${done === 0 ? "" : `${done} run${done > 1 ? "s" : ""} · `}${ballWord}`);
+    H.runDot.style.left = `${((crossed ? 1 - k : k) * 100).toFixed(1)}%`;
+  }
+
   // ---- Field editor ------------------------------------------------------------------------------
 
   _drawFieldEditor() {
@@ -894,6 +928,10 @@ export class MatchHud {
     cls(H.pMarker, "mh-sel", this.settings.showPitchMarkerWhenBatting);
     html(H.pCommentary, `<span>Commentary</span><b>${this.settings.commentary ? "On" : "Off"}</b>`);
     cls(H.pCommentary, "mh-sel", this.settings.commentary);
+    html(H.pRunning, `<span>Call your own runs</span><b>${this.settings.manualRunning ? "On" : "Off"}</b>`);
+    cls(H.pRunning, "mh-sel", this.settings.manualRunning);
+    html(H.pReplays, `<span>Replays</span><b>${this.settings.replays ? "On" : "Off"}</b>`);
+    cls(H.pReplays, "mh-sel", this.settings.replays);
   }
 
   _drawScorecard() {

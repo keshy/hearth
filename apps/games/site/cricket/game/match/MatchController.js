@@ -34,8 +34,10 @@ import { ScoreSnapshot } from "./ScoreSnapshot.js";
 import { MatchField } from "./MatchField.js";
 import { MatchHud, typeName } from "./MatchHud.js";
 import { MatchOnline } from "./MatchOnline.js";
+import { MatchRunning } from "./MatchRunning.js";
+import { MatchReplay } from "./MatchReplay.js";
 
-export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote", "Preview");
+export const Phase = makeEnum("Toss", "PreOver", "PreBall", "RunUp", "Flight", "Outcome", "InningsBreak", "Finished", "Remote", "Preview", "Replay");
 
 const UI_GOLD = new Color(0.98, 0.76, 0.18);
 const UI_BAD = new Color(1, 0.42, 0.36);
@@ -139,6 +141,9 @@ export class MatchController {
     this._ballHolder = null;
     this._swingTime = -1;
     this._userIntent = null;
+    /** The player's running calls while the runs are open, else null. */
+    this._runCalls = null;
+    this._sendShot = null;
     this._bowlerStart = v3();
     this._bowlerRelease = v3();
     this._bowlerBodyX = 0;
@@ -171,6 +176,7 @@ export class MatchController {
     this._initField();
     this._initHud();
     this._initOnline();
+    this._initReplay();
   }
 
   get finished() { return this.s?.state === SessionState.Finished; }
@@ -218,6 +224,7 @@ export class MatchController {
     this.director.boundaryRadius = setup.boundaryRadius;
     this.director.ball = () => (this._ball != null ? this._ball.position.clone() : V.zero);
     this.director.interest = () => this._interestPoint();
+    this.director.keepInShot = () => this._runningEnds();
     this.director.setDelivery(this.settings.camera);
 
     this._buildBall();
@@ -321,6 +328,7 @@ export class MatchController {
       try { this._step(dt); } catch (e) { this._recover(e); }
     }
     if (!Input.blocked) this._handleHotkeys();
+    if (this.phase === Phase.Replay) return;
     this._stadium?.strikerStumps.tick();
     this._stadium?.bowlerStumps.tick();
   }
@@ -328,9 +336,13 @@ export class MatchController {
   _lateUpdate(dt) {
     if (this.s == null || this._disposed) return;
     this._fieldLateUpdate();
-    for (const r of this._rigs.values()) r.update(dt);
-    this._umpA?.update(dt);
-    this._umpB?.update(dt);
+    if (this.phase === Phase.Replay) this._poseReplay();
+    else {
+      for (const r of this._rigs.values()) r.update(dt);
+      this._umpA?.update(dt);
+      this._umpB?.update(dt);
+      this._recordFrame();
+    }
     if (this._ball) {
       this._trail.update(this._ball.position);
       this._trail.mesh.visible = this._ball.visible;
@@ -416,10 +428,12 @@ export class MatchController {
       case Phase.RunUp: this._stepRunUp(dt); break;
       case Phase.Flight: this._stepFlight(dt * Mathf.clamp(this.settings.deliverySpeed, 0.4, 1)); break;
       case Phase.Outcome: this._stepOutcome(); break;
+      case Phase.Replay: this._stepReplay(dt); break;
     }
   }
 
   _setPhase(p) {
+    if (this.phase === Phase.Replay && p !== Phase.Replay) this._endReplay();
     this.phase = p;
     this._phaseTime = 0;
   }
@@ -470,6 +484,9 @@ export class MatchController {
     this._ballHolder = null;
     this._swingTime = -1;
     this._userIntent = null;
+    this._runCalls = null;
+    this._sendShot = null;
+    this._recorder.clear();
     this._contactBt = Number.MAX_VALUE;
     this._plannedIntent = null;
     this._whooshed = false;
@@ -883,8 +900,11 @@ export class MatchController {
     let sendShot = null;
     if (intent != null && this.userBattingNow && this.sledgeQueued) intent.sledge = true;
     if (this.online && this.userBattingNow && intent != null) ({ shot: intent, send: sendShot } = this._onlineSendShot(intent));
-    this._report = this.s.playShot(intent ?? undefined);
-    sendShot?.();
+    // My own shots leave the running to me; an opponent's come with the runs they called.
+    const mine = this.userBattingNow && intent != null;
+    this._report = this.s.playShot(intent ?? undefined, mine ? { manualRuns: this.settings.manualRunning } : { runs: this._remoteRuns });
+    this._sendShot = sendShot;
+    this._runCalls = this.s.state === SessionState.AwaitingRuns ? [] : null;
     this._userIntent = intent;
     const used = this._report.intent;
     this._swingTime = used != null && used.swingTime != null && used.command !== ShotCommand.Leave ? used.swingTime : -1;
@@ -895,6 +915,13 @@ export class MatchController {
       const edge = MatchController.edgeName(shot.contact);
       this.timingFeedback = shot.timing === TimingGrade.Missed ? "Missed" : `${MatchController.timingName(shot.timing)} (${ms >= 0 ? "+" : ""}${ms} ms) · ${shot.shot.name}${edge ? ` · ${edge}` : ""}`;
     } else if (intent != null) this.timingFeedback = "Left alone";
+    if (this._runCalls == null) this._shotScored(null);
+  }
+
+  /** The ball is scored: tell the opponent (with the runs I called, if I ran), and count it in the nets. */
+  _shotScored(calls) {
+    this._sendShot?.(calls);
+    this._sendShot = null;
     if (this.cfg.practice === PracticeMode.Batting || this.cfg.practice === PracticeMode.Bowling) {
       this.practiceBalls++;
       this.practiceRuns += this._report.outcome.completedRuns;
@@ -997,20 +1024,8 @@ export class MatchController {
       this._endBt = Math.max(crease + 1.0, track.end + 0.3);
     }
 
-    const runs = o.runsRun;
-    if (runs > 0 || (r.fielding != null && r.fielding.runOut)) this._endBt = Math.max(this._endBt, this._runStart + this._runDuration * (runs + 0.8) + 0.4);
     this._track = track;
-  }
-
-  get _runStart() { return (this._contactBt < Number.MAX_VALUE ? this._contactBt : this._incoming.timeAtCrease) + 0.35; }
-
-  get _runDuration() {
-    const f = this._report?.fielding;
-    const runs = this._report?.outcome.runsRun ?? 0;
-    if (f == null || (runs === 0 && !f.runOut)) return 3;
-    const available = this._contactBt + f.throwArrivalTime - this._runStart;
-    const d = f.runOut ? available / (runs + 0.75) : (available + 0.4) / Math.max(runs, 1);
-    return Mathf.clamp(d, 2.3, 3.8);
+    this._extendForRunning();
   }
 
   _stepFlight(dt) {
@@ -1035,6 +1050,8 @@ export class MatchController {
         else if (this._bt > this._incoming.timeAtCrease + 0.12) this._resolve(ShotIntent.leave());
       }
     }
+
+    if (this._runCalls != null) this._stepRunning();
 
     this._updateBall(prev);
     this._animateDelivery();
@@ -1350,10 +1367,6 @@ export class MatchController {
     return id != null ? this._rigs.get(id) ?? null : null;
   }
 
-  get _runningNow() {
-    return this._report != null && (this._report.outcome.runsRun > 0 || (this._report.fielding?.runOut ?? false)) && this._bt >= this._runStart;
-  }
-
   _animateAfter() {
     const f = this._report.fielding;
     if (f != null && this._contactBt < Number.MAX_VALUE && this._bt >= this._contactBt) {
@@ -1428,40 +1441,6 @@ export class MatchController {
     else if (tTake >= 0 && tTake < 0.71) fielder.gather(tTake, pk.low);
     else if (tTake >= 0.71 && pk.selfReturn && fielder.current === Anim.Gather) fielder.ready();
     else if (tTake < 0 && fielder.current === Anim.Gather && !(tReach >= 0 && tReach < 0.75)) fielder.idle();
-  }
-
-  _animateRunning() {
-    const o = this._report.outcome;
-    const f = this._report.fielding;
-    const runOut = f != null && f.runOut;
-    const runs = o.runsRun;
-    if (runs === 0 && !runOut) return;
-    if (this._bt < this._runStart) return;
-
-    const d = this._runDuration;
-    let progress = (this._bt - this._runStart) / d;
-    const maxProgress = runOut ? runs + 0.75 : runs;
-    progress = Math.min(progress, maxProgress);
-    let leg = Math.floor(progress);
-    let frac = progress - leg;
-    if (progress >= maxProgress && !runOut) { leg = runs; frac = 0; }
-
-    // The batters ran using the identities they had before the sim swapped strike.
-    const strikerId = this._report.incoming.context.striker.id;
-    const nonStrikerId = this._report.incoming.context.nonStriker.id;
-    const zA = Geometry.strikerPoppingZ + 0.6, zB = Geometry.bowlerPoppingZ - 0.6;
-    const runBatter = (id, startsAtStriker, lane) => {
-      const rig = this._rigs.get(id);
-      if (!rig) return;
-      const atStriker = (leg % 2 === 0) === startsAtStriker;
-      const zFrom = atStriker ? zA : zB, zTo = atStriker ? zB : zA;
-      const ease = frac < 0.85 ? frac / 0.85 * 0.95 : 0.95 + (frac - 0.85) / 0.15 * 0.05;
-      setRpos(rig, simPos(lane, Mathf.lerp(zFrom, zTo, ease)));
-      rig.face(v3(0, 0, zTo - zFrom));
-      if (rig.current === Anim.Swing || rig.current === Anim.Stance) rig.idle();
-    };
-    runBatter(strikerId, true, 1.1 * this._batterSign);
-    runBatter(nonStrikerId, false, -1.1 * this._batterSign);
   }
 
   _interestPoint() {
@@ -1548,14 +1527,14 @@ export class MatchController {
     const skip = Input.getKeyDown("Space") || Input.getKeyDown("Enter") ||
       ((Input.getMouseButtonDown(0) || (Input.touchCount > 0 && Input.getTouch(0).phase === TouchPhase.Began)) && this._phaseTime > 0.25);
     if (this._phaseTime < hold && !skip) return;
-    this._umpA.idle();
-    this._umpB.idle();
     this.banner = "";
     this.bannerSub = "";
-    this._advanceAfterBall();
+    if (!this._startReplay()) this._advanceAfterBall();
   }
 
   _advanceAfterBall() {
+    this._umpA?.idle();
+    this._umpB?.idle();
     switch (this.s.state) {
       case SessionState.AwaitingDelivery: this._prepareBall(); break;
       case SessionState.AwaitingBowler: this._setPhase(Phase.PreOver); break;
@@ -1568,6 +1547,7 @@ export class MatchController {
   _recover(e) {
     console.error(e);
     try {
+      if (this.s.state === SessionState.AwaitingRuns) this._settleRunning();
       if (this.phase === Phase.Flight && this._report != null) this._enterOutcome();
       else if (this.phase === Phase.Flight || this.phase === Phase.RunUp) {
         if (this._incoming == null) this._release();
@@ -1585,6 +1565,7 @@ export class MatchController {
   skipBall() {
     if (this.phase === Phase.Flight && this._report != null) this._bt = Math.max(this._bt, this._endBt);
     else if (this.phase === Phase.Outcome) this._phaseTime = 99;
+    else if (this.phase === Phase.Replay) this._advanceAfterBall();
   }
 
   // ---- Innings and match end ------------------------------------------------------------------
@@ -1735,6 +1716,7 @@ export class MatchController {
     if (this.director) {
       this.director.ball = null;
       this.director.interest = null;
+      this.director.keepInShot = null;
     }
     try { this._stadium?.destroy(); } catch (e) { console.error(e); }
     this._stadium = null;
@@ -1789,4 +1771,6 @@ function mixin(target, source) {
 mixin(MatchController, MatchField);
 mixin(MatchController, MatchHud);
 mixin(MatchController, MatchOnline);
+mixin(MatchController, MatchRunning);
+mixin(MatchController, MatchReplay);
 MatchController.typeName = typeName;

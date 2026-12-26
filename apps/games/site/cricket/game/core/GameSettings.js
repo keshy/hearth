@@ -23,6 +23,10 @@ export class GameSettings {
     this.matchPreview = true;
     /** Sledging: the Sledge button, and computer sides having a word. */
     this.sledging = true;
+    /** Call your own runs when batting; off, the batters judge them for you. */
+    this.manualRunning = true;
+    /** Slow-motion replays of wickets and boundaries. */
+    this.replays = true;
     this.commentaryVoice = true;
     /** Web only: a speechSynthesis voice name for the lead commentator, or "" to pick automatically. */
     this.voiceName = "";

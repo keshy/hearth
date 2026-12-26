@@ -1,7 +1,8 @@
 // Online two-player matches (mixed into MatchController). Each device controls its own team and
 // applies the opponent's decisions from the room log at the matching point of the ball:
 //   toss  — the toss winner's call          over  — bowler and field for a new over
-//   field — a field change between balls    bowl  — a delivery          shot — the batter's response
+//   field — a field change between balls    bowl  — a delivery          shot — the batter's response, with
+//                                                                             any runs they called
 // The bowler bowls on their device, then waits; the batter's device plays that delivery in real time
 // and sends the shot back, and the bowler's device plays the same ball through with it.
 // Entries are rounded on the way out and the sender applies the decoded copy too, so both devices
@@ -29,6 +30,11 @@ export const Wire = {
       command: a[0], directionDeg: a[1], lofted: a[2] === 1, footwork: a[3], power: a[4], swingTime: a[5], explicit: a[6], sledge: a[7] === 1,
     }),
   },
+  /** Running calls, or null when the batters judged the runs themselves. */
+  runs: {
+    encode: (calls) => calls?.map((c) => [c.t, c.back ? 1 : 0]) ?? null,
+    decode: (a) => a?.map(([t, back]) => ({ t, back: back === 1 })) ?? null,
+  },
   field: {
     encode: (f) => [f.name, f.keeperStandingUp ? 1 : 0, f.spots.flatMap((s) => [r2(s.angleDeg), r2(s.distance)])],
     decode: (a) => {
@@ -54,6 +60,8 @@ export class MatchOnline {
     this._remoteBowl = null;
     /** The opponent's shot to my delivery. */
     this._remoteShot = null;
+    /** The runs they called on it, or null. */
+    this._remoteRuns = null;
     this.netWarning = "";
   }
 
@@ -98,7 +106,7 @@ export class MatchOnline {
       case "over": S.startOver(e.d.bowler); S.setField(Wire.field.decode(e.d.field)); break;
       case "field": S.setField(Wire.field.decode(e.d)); break;
       case "bowl": S.bowl(Wire.bowl.decode(e.d)); break;
-      case "shot": S.playShot(Wire.shot.decode(e.d.intent)); break;
+      case "shot": S.playShot(Wire.shot.decode(e.d.intent), { runs: Wire.runs.decode(e.d.runs) }); break;
     }
   }
 
@@ -165,7 +173,7 @@ export class MatchOnline {
 
   _onlineSendShot(intent) {
     const shot = wired("shot", intent);
-    return { shot, send: () => this.online.send("shot", { intent: Wire.shot.encode(shot), sum: this._checksum() }) };
+    return { shot, send: (calls) => this.online.send("shot", { intent: Wire.shot.encode(shot), runs: Wire.runs.encode(calls), sum: this._checksum() }) };
   }
 
   /** Bowler waiting: play the ball through once the batter's shot arrives. */
@@ -174,6 +182,7 @@ export class MatchOnline {
     if (!e) return;
     this._remote.shift();
     this._remoteShot = Wire.shot.decode(e.d.intent);
+    this._remoteRuns = Wire.runs.decode(e.d.runs);
     this._release();
     if (e.d.sum && e.d.sum !== this._checksum()) {
       console.warn("Online match out of step", e.d.sum, this._checksum());
@@ -185,6 +194,7 @@ export class MatchOnline {
     this._pendingBowl = null;
     this._remoteBowl = null;
     this._remoteShot = null;
+    this._remoteRuns = null;
   }
 
   /** One line for the HUD: who we're waiting on, or a connection problem. */

@@ -54,17 +54,19 @@ export class FielderMove {
 /** How the batting side runs: lower margin = more aggressive. */
 export class RunningPolicy {
   constructor(init = {}) {
-    this.safetyMargin = 0.45;
+    this.safetyMargin = 0.35;
     this.judgementNoise = 0.2;
     this.maxRuns = 4;
     this.strikerSpeed = 0.5;
     this.nonStrikerSpeed = 0.5;
+    /** The player calls the runs: resolve() leaves them open for FieldingSim.run. */
+    this.manual = false;
     assignInit(this, init);
   }
 
   static get normal() { return new RunningPolicy(); }
   static get aggressive() { return new RunningPolicy({ safetyMargin: 0.15, judgementNoise: 0.25 }); }
-  static get cautious() { return new RunningPolicy({ safetyMargin: 0.8, judgementNoise: 0.15 }); }
+  static get cautious() { return new RunningPolicy({ safetyMargin: 0.55, judgementNoise: 0.2 }); }
 }
 
 export class FieldingResult {
@@ -80,6 +82,16 @@ export class FieldingResult {
     this.collectTime = 0;
     this.throwToStrikersEnd = false;
     this.throwArrivalTime = 0;
+    /** When an ordinary throw would be in, and the same had the ball been picked up cleanly (what a batter can judge). */
+    this.throwEstimate = 0;
+    this.cleanEstimate = 0;
+    /** Seconds for the first run and each one after it. */
+    this.firstRun = 3.1;
+    this.nextRun = 2.65;
+    /** The batters may still run: waiting for the player's calls. */
+    this.awaitingRuns = false;
+    /** Each run set out on: { start, end, dur, back, turn } in seconds from contact. */
+    this.legs = [];
     this.runsCompleted = 0;
     this.runOut = false;
     this.runOutAtStrikersEnd = false;
@@ -90,6 +102,12 @@ export class FieldingResult {
     assignInit(this, init);
   }
 }
+
+/** Chance of a direct hit and of a wayward throw for a middling arm, and the time each gains or loses. */
+const DirectHit = 0.12;
+const DirectHitGain = 0.35;
+const Wayward = 0.12;
+const WaywardLoss = 0.6;
 
 /** How much harder a catch is for a keeper up to the stumps with no time to see it. */
 const KeeperSnap = 0.15;
@@ -249,6 +267,7 @@ export class FieldingSim {
       }
     }
 
+    const cleanTime = bestTime;
     result.fielderId = best.player.id;
     addMove(result, best, bestPoint, bestTime, bestDive);
 
@@ -274,9 +293,49 @@ export class FieldingSim {
 
     result.collectPoint = bestPoint;
     result.collectTime = bestTime;
-    resolveRuns(result, best, running, rng);
+    planThrow(result, best, running, bestTime - cleanTime, rng);
+    if (running.manual) result.awaitingRuns = true;
+    else settleRuns(result, plannedLegs(result, running, rng));
     return result;
   }
+
+  /**
+   * Settles the running from the player's calls, in order: { t, back } with t in seconds from contact.
+   * A call during a run lines up the next one (one at a time); "back" cancels that, or turns the
+   * batters round. Nothing counts once the throw is in. Safe to call again as calls are added.
+   */
+  static run(result, calls) {
+    const legs = [];
+    for (const c of calls) {
+      if (c.t >= result.throwArrivalTime) break;
+      const last = legs[legs.length - 1];
+      if (c.back) {
+        if (!last || last.back || c.t >= last.end) continue;
+        if (c.t <= last.start) { legs.pop(); continue; }
+        last.back = true;
+        last.turn = c.t;
+        last.end = c.t + (c.t - last.start) + FieldingSim.turnTime;
+        continue;
+      }
+      if (last && c.t < last.start) continue;
+      const start = last ? Math.max(c.t, last.end) : c.t;
+      const dur = legs.length === 0 ? result.firstRun : result.nextRun;
+      legs.push({ start, end: start + dur, dur, back: false, turn: 0 });
+    }
+    settleRuns(result, legs);
+    return result;
+  }
+
+  /** Seconds to spare on a run called at t, as a batter would judge it (negative: short of the crease). */
+  static runMargin(result, t) {
+    const last = result.legs[result.legs.length - 1];
+    const start = last ? Math.max(t, last.end) : t;
+    const estimate = t < result.collectTime ? result.cleanEstimate : result.throwEstimate;
+    return estimate - start - (last ? result.nextRun : result.firstRun);
+  }
+
+  /** Extra time lost stopping and turning when sent back. */
+  static turnTime = 0.35;
 }
 
 /** A fielder behind the bat who can take the ball standing, just after the diving keeper would have got to it. */
@@ -295,51 +354,69 @@ function slipTaking(path, fielders, keeper, keeperTime, firstBounce) {
   return null;
 }
 
-function resolveRuns(result, fielder, running, rng) {
+/** Which end the throw goes to and when it gets there: now and then a direct hit, now and then wayward. */
+function planThrow(result, fielder, running, fumbled, rng) {
   const strikerEnd = new Vec3(0, 1, Geometry.strikerStumpsZ);
   const bowlerEnd = new Vec3(0, 1, Geometry.bowlerStumpsZ);
-  const release = 0.35 + 0.3 * (1 - fielder.player.fielding.throwing / 100);
+  const arm = fielder.player.fielding.throwing / 100;
+  const release = 0.35 + 0.3 * (1 - arm);
 
   const throwTime = (end) => {
     const d = Vec3.distance(result.collectPoint, end);
     const speed = fielder.throwSpeed * (d > 40 ? 0.85 : 1);
     return result.collectTime + release + d / speed + 0.25;
   };
-
   const toStriker = throwTime(strikerEnd);
   const toBowler = throwTime(bowlerEnd);
+  result.throwToStrikersEnd = toStriker <= toBowler;
+  result.throwEstimate = Math.min(toStriker, toBowler);
+  result.cleanEstimate = result.throwEstimate - fumbled;
+
+  const u = rng.nextFloat();
+  const quality = u < DirectHit * (0.5 + arm) ? -DirectHitGain : u > 1 - Wayward * (1.5 - arm) ? WaywardLoss : 0;
+  result.throwArrivalTime = Math.max(result.collectTime + 0.3, result.throwEstimate + quality);
 
   const batterSpeed = Math.min(running.strikerSpeed, running.nonStrikerSpeed);
-  const first = 3.4 - 0.6 * batterSpeed;
-  const next = 2.9 - 0.5 * batterSpeed;
-  const runsTime = (k) => 0.3 + first + (k - 1) * next;
+  result.firstRun = 3.4 - 0.6 * batterSpeed;
+  result.nextRun = 2.9 - 0.5 * batterSpeed;
+}
 
-  let planned = 0;
+/** The runs a computer batter sets out on: as many as look safe, judged with a little error. */
+function plannedLegs(result, running, rng) {
+  const legs = [];
+  let end = 0.3;
   for (let k = 1; k <= running.maxRuns; k++) {
-    const earliest = Math.min(toStriker, toBowler) + rng.nextGaussian() * running.judgementNoise;
-    if (runsTime(k) + running.safetyMargin < earliest) planned = k;
-    else break;
+    const dur = k === 1 ? result.firstRun : result.nextRun;
+    const judged = result.throwEstimate + rng.nextGaussian() * running.judgementNoise;
+    if (end + dur + running.safetyMargin >= judged) break;
+    legs.push({ start: end, end: end + dur, dur, back: false, turn: 0 });
+    end += dur;
   }
+  return legs;
+}
 
-  result.throwToStrikersEnd = toStriker <= toBowler;
-  result.throwArrivalTime = Math.min(toStriker, toBowler);
-
-  if (planned === 0) {
-    result.runsCompleted = 0;
-    return;
-  }
-
-  if (runsTime(planned) > result.throwArrivalTime) {
+/** Counts the completed runs, and the run out if anyone is short when the throw comes in. */
+function settleRuns(result, legs) {
+  result.legs = legs;
+  result.runsCompleted = 0;
+  result.runOut = false;
+  result.runOutAtStrikersEnd = false;
+  result.runOutStriker = false;
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i];
+    if (leg.start >= result.throwArrivalTime) { legs.length = i; return; }
+    if (leg.end <= result.throwArrivalTime) {
+      if (!leg.back) result.runsCompleted++;
+      continue;
+    }
     result.runOut = true;
-    result.runsCompleted = planned - 1;
     result.runOutAtStrikersEnd = result.throwToStrikersEnd;
-    // On odd-numbered runs the original striker is heading to the bowler's end.
-    const strikerHeadingToBowlerEnd = planned % 2 === 1;
-    result.runOutStriker = result.runOutAtStrikersEnd ? !strikerHeadingToBowlerEnd : strikerHeadingToBowlerEnd;
+    // From their own ends the striker makes for the bowler's end; sent back, or a run later, the other way.
+    const strikerToBowlersEnd = (result.runsCompleted % 2 === 0) !== leg.back;
+    result.runOutStriker = result.runOutAtStrikersEnd ? !strikerToBowlersEnd : strikerToBowlersEnd;
+    legs.length = i + 1;
     return;
   }
-
-  result.runsCompleted = planned;
 }
 
 function nearest(fielders, p) {

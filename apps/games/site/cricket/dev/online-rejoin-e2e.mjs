@@ -52,7 +52,7 @@ const snap = (page) => page.evaluate(() => {
   if (!m) return null;
   return {
     phase: m.phase, bowl: m.userControlsBowling, bat: m.userBattingNow, aw: m.awaitingUserDelivery, picker: m.awaitingUserBowler,
-    bt: m._bt, crease: m._incoming?.timeAtCrease ?? null, rep: !!m._report, runUp: m.runUpProgress, won: m.tossWinnerId === m.cfg.userTeamId,
+    bt: m._bt, crease: m._incoming?.timeAtCrease ?? null, rep: !!m._report, run: m.canRun ? m.runOdds : null, runUp: m.runUpProgress, won: m.tossWinnerId === m.cfg.userTeamId,
     net: m.netStatus, sum: m._checksum(), finished: m.phase === 7, paused: m.paused,
   };
 });
@@ -71,6 +71,7 @@ async function drive(page, tag, stop) {
     else if (s.aw && bowled !== ballNo) { bowled = ballNo; await page.keyboard.press("Space"); }
     else if (s.phase === 3 && s.bowl && s.runUp >= 0.8) await page.keyboard.press("Space");
     else if (s.phase === 4 && s.bat && !s.rep && s.crease != null && s.bt >= s.crease - 0.22 && swung !== ballNo) { swung = ballNo; await page.keyboard.press(ballNo % 3 === 0 ? "KeyK" : "Space"); }
+    else if (s.run && (s.run === "safe" || ballNo % 4 === 1)) { await page.keyboard.press("KeyR"); await sleep(150); }
     else if (s.phase === 6) await page.locator(".mh-big.mh-primary", { hasText: "Continue" }).click({ timeout: 500 }).catch(() => {});
     await sleep(25);
   }
@@ -141,7 +142,7 @@ await sleep(10000);
 await A.reload();
 results.push(["reload", await inMatch(A)]);
 
-await Promise.race([Promise.all([runA, runB, watcher]), sleep(420000)]);
+await Promise.race([Promise.all([runA, runB, watcher]), sleep(900000)]);
 stop.stop = true;
 const [fa, fb] = await Promise.all([snap(A), snap(B)]);
 console.log("final", fa?.sum, fb?.sum, "finished", fa?.finished, fb?.finished);
@@ -151,6 +152,10 @@ const log = await A.evaluate(() => window.cricket.match?.cfg.online?.log ?? []);
 const ids = log.map((e) => e.id).filter(Boolean);
 console.log("log entries", log.length, "duplicates", ids.length - new Set(ids).size);
 for (const [name, ok] of results) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
+console.log("running", await A.evaluate(() => {
+  const m = window.cricket.match, shots = m.cfg.online.log.filter((e) => e.k === "shot" || e.type === "shot" || "runs" in e || "runs" in (e.d ?? {}));
+  return JSON.stringify({ shots: shots.length, withCalls: shots.filter((e) => (e.runs ?? e.d?.runs)?.length).length, runs: m.s.match.inningsList.map((i) => i.runs), example: shots.find((e) => (e.runs ?? e.d?.runs)?.length) });
+}).catch((e) => e.message));
 console.log(mismatches ? `${mismatches} MISMATCHES` : "devices agreed throughout");
 console.log(fa?.finished && fb?.finished && fa.sum === fb.sum ? "match finished on both, same result" : "MATCH DID NOT FINISH TOGETHER");
 console.log("---- errors ----\n" + (errors.filter((e) => !/404|502|Failed to load|ERR_/.test(e)).join("\n") || "none"));

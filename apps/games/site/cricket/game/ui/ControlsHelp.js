@@ -16,7 +16,8 @@ export const ControlsHelp = {
           ["1 / 2 / 3", "Power: soft (placement, safest), normal, power (sixes, more edges)"],
           ["Hold Shift", "One power shot"],
           ["Q / E", "Front foot / back foot"],
-          ["R", "Charge down the pitch"],
+          ["R", "Charge down the pitch; after the shot, call a run"],
+          ["B", "Send the batters back"],
         ];
       case ControlPreset.Touch:
         return [
@@ -24,6 +25,7 @@ export const ControlsHelp = {
           ["Tap", "Block (defend)"],
           ["LOFT", "Toggle: next shot goes in the air"],
           ["FRONT / BACK", "Toggle footwork"],
+          ["RUN / GO BACK", "After the shot: call each run, or turn round"],
         ];
       default:
         return [
@@ -34,7 +36,8 @@ export const ControlsHelp = {
           ["1 / 2 / 3", "Power: soft (placement, safest), normal, power (sixes, more edges)"],
           ["Hold Shift", "One power shot"],
           ["Q / E", "Front foot / back foot"],
-          ["R", "Charge down the pitch"],
+          ["R", "Charge down the pitch; after the shot, call a run"],
+          ["B", "Send the batters back"],
         ];
     }
   },

@@ -210,7 +210,8 @@ export class DeliverySimulator {
   }
 
   /**
-   * @param {{ human?: boolean, form?: import("../batting/BatterForm.js").FormModifiers }} opts
+   * @param {{ human?: boolean, manualRuns?: boolean, form?: import("../batting/BatterForm.js").FormModifiers }} opts
+   *   manualRuns: leave the running open for finishRuns when the ball stays in the field;
    *   human: the shot came from a player (timing assist applies only then); form: the batter's state.
    * @returns {DeliveryReport}
    */
@@ -247,12 +248,20 @@ export class DeliverySimulator {
     const o = report.outcome;
     o.extra = noBall ? ExtraType.NoBall : ExtraType.None;
 
-    if (shot.madeContact) resolveContact(report, ctx, dismissalsCount, rng);
+    if (shot.madeContact) resolveContact(report, ctx, dismissalsCount, !!opts.manualRuns, rng);
     else resolveNoContact(report, ctx, intent, limited, noBall, rng);
 
     report.deadBallTime = report.fielding != null
       ? Math.max(report.fielding.throwArrivalTime, report.fielding.boundary > 0 ? report.fielding.boundaryTime : 0) + 0.6
       : incoming.timeAtCrease + 0.8;
+    return report;
+  }
+
+  /** Settles the runs the player called on a ball resolved with manualRuns. */
+  static finishRuns(report, calls) {
+    FieldingSim.run(report.fielding, calls);
+    report.fielding.awaitingRuns = false;
+    scoreRuns(report);
     return report;
   }
 
@@ -283,7 +292,7 @@ export class DeliverySimulator {
   }
 }
 
-function resolveContact(report, ctx, dismissalsCount, rng) {
+function resolveContact(report, ctx, dismissalsCount, manualRuns, rng) {
   const shot = report.shot;
   const o = report.outcome;
 
@@ -305,7 +314,7 @@ function resolveContact(report, ctx, dismissalsCount, rng) {
 
   const fielders = DeliverySimulator.buildFielders(ctx);
   const fielding = FieldingSim.resolve(shot.contactPoint, shot.exitVelocity, shot.exitSpin, fielders, ctx.pitch,
-    ctx.boundaryRadius, ctx.running, rng);
+    ctx.boundaryRadius, manualRuns ? new RunningPolicy({ ...ctx.running, manual: true }) : ctx.running, rng);
   report.fielding = fielding;
 
   if (fielding.caught) {
@@ -324,16 +333,22 @@ function resolveContact(report, ctx, dismissalsCount, rng) {
     return;
   }
 
+  if (!fielding.awaitingRuns) scoreRuns(report);
+}
+
+/** Puts the settled running (and any run out) into the outcome. */
+function scoreRuns(report) {
+  const { fielding, outcome: o } = report;
+  const ctx = report.incoming.context;
   o.runsRun = fielding.runsCompleted;
-  if (fielding.runOut) {
-    const outBatter = fielding.runOutStriker ? ctx.striker : ctx.nonStriker;
-    o.dismissal = new Dismissal({
-      type: DismissalType.RunOut,
-      batterOutId: outBatter.id,
-      fielderId: fielding.fielderId,
-      atStrikersEnd: fielding.runOutAtStrikersEnd,
-    });
-  }
+  if (!fielding.runOut) return;
+  const outBatter = fielding.runOutStriker ? ctx.striker : ctx.nonStriker;
+  o.dismissal = new Dismissal({
+    type: DismissalType.RunOut,
+    batterOutId: outBatter.id,
+    fielderId: fielding.fielderId,
+    atStrikersEnd: fielding.runOutAtStrikersEnd,
+  });
 }
 
 function resolveNoContact(report, ctx, intent, limited, noBall, rng) {

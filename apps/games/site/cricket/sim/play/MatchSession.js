@@ -42,7 +42,7 @@ export class MatchSetup {
   }
 }
 
-export const SessionState = makeEnum("AwaitingToss", "AwaitingBowler", "AwaitingDelivery", "AwaitingShot", "InningsBreak", "Finished");
+export const SessionState = makeEnum("AwaitingToss", "AwaitingBowler", "AwaitingDelivery", "AwaitingShot", "InningsBreak", "Finished", "AwaitingRuns");
 
 /** Runs a match ball by ball. User-controlled actions are passed in; everything else uses the AI. */
 export class MatchSession {
@@ -55,7 +55,6 @@ export class MatchSession {
       new MatchSide({ teamId: setup.away.id, name: setup.away.name, battingOrder: setup.awaySquad.playingXI }));
     this.events = new EventBus();
     this.umpires = new UmpireCrew();
-    this.userRunning = RunningPolicy.normal;
 
     this._state = SessionState.AwaitingToss;
     /** @type {import("../fielding/FieldSetting.js").FieldSetting|null} */
@@ -79,6 +78,7 @@ export class MatchSession {
     this._sledging = new Sledging();
     this._sledgeRng = new SimRandom(seedMix(setup.seed, 0x51ED6E, 7));
     this._pendingPenalty = 0;
+    this._answerBack = false;
   }
 
   /** Whether the fielding side (or the batting side) still has its word this over. */
@@ -261,7 +261,7 @@ export class MatchSession {
       bouncersThisOver: this._bouncersThisOver,
       boundaryRadius: this.setup.boundaryRadius,
       assist: this.setup.assist,
-      running: this.userBatting ? this.userRunning : RunningPolicy.normal,
+      running: this.setup.rules.isLimitedOvers ? RunningPolicy.normal : RunningPolicy.cautious,
       bowlerFatigue: this.bowlerFatigue(this.innings.currentBowlerId),
       bowlerNeedle: this._sledging.bowlerState(this.innings.currentBowlerId)?.needle ?? 0,
       bowlerFire: this._sledging.bowlerState(this.innings.currentBowlerId)?.fire ?? 0,
@@ -287,8 +287,12 @@ export class MatchSession {
     return this._pending;
   }
 
-  /** Phase 2: the batter's response. Pass null to let the AI bat. */
-  playShot(intent = null) {
+  /**
+   * Phase 2: the batter's response. Pass null to let the AI bat.
+   * manualRuns: the player calls the running, so a ball that stays in the field waits in AwaitingRuns
+   * for finishRuns. runs: calls already made (an online opponent's), settled straight away.
+   */
+  playShot(intent = null, { manualRuns = false, runs = null } = {}) {
     if (this._state !== SessionState.AwaitingShot) throw new Error(`No delivery in flight (${nameOf(SessionState, this._state)}).`);
     const situation = new BattingSituation({ intent: this._battingIntent(), test: this.setup.rules.format === MatchFormat.Test });
     const pending = this._pending;
@@ -300,11 +304,29 @@ export class MatchSession {
     const answerBack = human ? !!intent.sledge : this._aiSledges(false, pending.context);
     intent ??= BattingAI.choose(pending, pending.context.striker, situation, this._rng, mods);
 
-    const report = DeliverySimulator.resolve(pending, intent, { human, form: mods });
+    const report = DeliverySimulator.resolve(pending, intent, { human, form: mods, manualRuns: human && (manualRuns || runs != null) });
     report.form = mods;
-    form?.afterBall(report, mods);
-    this._sledging.afterDelivery(pending.context.bowler.id);
     this._lastReport = report;
+    this._answerBack = answerBack;
+    if (report.fielding?.awaitingRuns) {
+      if (runs == null) { this._state = SessionState.AwaitingRuns; return report; }
+      DeliverySimulator.finishRuns(report, runs);
+    }
+    return this._completeBall(report);
+  }
+
+  /** Phase 3, when the player runs: settles their calls ({ t, back } from contact) and scores the ball. */
+  finishRuns(calls) {
+    if (this._state !== SessionState.AwaitingRuns) throw new Error(`No runs to settle (${nameOf(SessionState, this._state)}).`);
+    return this._completeBall(DeliverySimulator.finishRuns(this._lastReport, calls));
+  }
+
+  /** Scores a resolved delivery and moves the match on. */
+  _completeBall(report) {
+    const pending = this._pending;
+    const form = this.formOf(pending.context.striker.id);
+    form?.afterBall(report, report.form);
+    this._sledging.afterDelivery(pending.context.bowler.id);
     if (report.wasBouncer) this._bouncersThisOver++;
 
     const inn = this.innings;
@@ -312,7 +334,7 @@ export class MatchSession {
     const strikerRunsBefore = strikerBefore.runs;
     const bowlerCard = inn.bowlerCard(pending.context.bowler.id);
     const bowlerWicketsBefore = bowlerCard.wickets;
-    const canAnswer = answerBack && this.canSledge(false);
+    const canAnswer = this._answerBack && this.canSledge(false);
     const overOfBall = inn.currentOver;
 
     const result = inn.apply(report.outcome);
