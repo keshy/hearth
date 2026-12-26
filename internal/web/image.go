@@ -217,20 +217,23 @@ func (s *Server) imagePaint(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]imageState{}
 	for _, j := range req.Jobs {
-		id := a.Name + "/" + j.Key
-		s.images.mu.Lock()
-		if cur := s.images.jobs[id]; cur != nil && (cur.State == "queued" || cur.State == "painting") {
-			out[j.Key] = *cur
-			s.images.mu.Unlock()
-			continue
-		}
-		st := &imageState{State: "queued"}
-		s.images.jobs[id] = st
-		out[j.Key] = *st
-		s.images.mu.Unlock()
-		go s.paint(a.Name, j, st)
+		out[j.Key] = s.startPainting(a.Name, j)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"images": out})
+}
+
+// startPainting queues a picture, unless it's already on its way.
+func (s *Server) startPainting(app string, j imageJob) imageState {
+	id := app + "/" + j.Key
+	s.images.mu.Lock()
+	defer s.images.mu.Unlock()
+	if cur := s.images.jobs[id]; cur != nil && (cur.State == "queued" || cur.State == "painting") {
+		return *cur
+	}
+	st := &imageState{State: "queued"}
+	s.images.jobs[id] = st
+	go s.paint(app, j, st)
+	return *st
 }
 
 func (s *Server) checkImageJob(app string, j imageJob) error {

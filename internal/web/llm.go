@@ -79,6 +79,26 @@ type llmRequest struct {
 	Stream bool `json:"stream"`
 }
 
+// check holds a request to the limits, returning the status and reason if it's
+// over one.
+func (req llmRequest) check() (int, string) {
+	switch {
+	case strings.TrimSpace(req.Prompt) == "":
+		return http.StatusBadRequest, "prompt is empty"
+	case len(req.Prompt) > llmMaxPrompt:
+		return http.StatusRequestEntityTooLarge, "prompt is limited to 32 KB"
+	case req.MaxTokens < 0 || req.MaxTokens > llmMaxTokens:
+		return http.StatusBadRequest, "maxTokens is 1 to 32768"
+	case req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 1.5):
+		return http.StatusBadRequest, "temperature is 0 to 1.5"
+	case req.Search && req.Maps:
+		return http.StatusBadRequest, "ask for search or maps, not both"
+	case len(req.System) > llmMaxSystem:
+		return http.StatusRequestEntityTooLarge, "system instructions are limited to 24 KB"
+	}
+	return http.StatusOK, ""
+}
+
 // llmAsk answers one prompt with JSON for apps that declare the llm
 // capability. Apps send their own instructions; the reply is the model's
 // JSON text, which the app must validate before using.
@@ -97,24 +117,8 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	switch {
-	case req.Prompt == "":
-		writeErr(w, http.StatusBadRequest, "prompt is empty")
-		return
-	case len(req.Prompt) > llmMaxPrompt:
-		writeErr(w, http.StatusRequestEntityTooLarge, "prompt is limited to 32 KB")
-		return
-	case req.MaxTokens < 0 || req.MaxTokens > llmMaxTokens:
-		writeErr(w, http.StatusBadRequest, "maxTokens is 1 to 32768")
-		return
-	case req.Temperature != nil && (*req.Temperature < 0 || *req.Temperature > 1.5):
-		writeErr(w, http.StatusBadRequest, "temperature is 0 to 1.5")
-		return
-	case req.Search && req.Maps:
-		writeErr(w, http.StatusBadRequest, "ask for search or maps, not both")
-		return
-	case len(req.System) > llmMaxSystem:
-		writeErr(w, http.StatusRequestEntityTooLarge, "system instructions are limited to 24 KB")
+	if code, msg := req.check(); msg != "" {
+		writeErr(w, code, msg)
 		return
 	}
 	media, msg := llmMedia(req)
@@ -132,7 +136,8 @@ func (s *Server) llmAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
-	opt := builder.Options{MaxTokens: req.MaxTokens, Temperature: req.Temperature, Fast: req.Fast, Media: media, Search: req.Search, Maps: req.Maps}
+	opt := req.options()
+	opt.Media = media
 	if req.Stream {
 		s.llmStream(ctx, w, a.Name, req, opt)
 		return

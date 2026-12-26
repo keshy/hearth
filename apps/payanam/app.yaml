@@ -12,6 +12,11 @@ capabilities: [llm, image, fares]
 llm_per_10_minutes: 60
 # Posters, up to 20 a day (and 100 journal photos).
 image_per_day: 20
+# Hearth writes plans, Maps ratings, posters and trip sheets itself, so nobody
+# has to keep the app open.
+background:
+  module: js/worker.js
+  data: [settings, p-*, watch-*]
 api:
   summary: >-
     A family's travel wishlist and journal. Each place has a plan, a rough budget and maybe dates. A locked trip also has
@@ -50,8 +55,8 @@ api:
       module: js/api.js
       data: [settings, p-*]
       description: >-
-        Adds a place to the wishlist, in plain words. Its plan is written the next time Payanam is open on a phone or computer at home,
-        not at once. A wish that's already there isn't added twice; already is then true.
+        Adds a place to the wishlist, in plain words. Its plan is written at home over the next minute or two, whether or not anyone has Payanam open;
+        overview shows it when it's ready. A wish that's already there isn't added twice; already is then true.
       body: {type: object, required: [wish], properties: {wish: {type: string, maxLength: 300, description: "Like Kyoto in cherry blossom season."}}}
     setDates:
       does: set trip dates
@@ -59,7 +64,7 @@ api:
       data: [settings, days, p-*, fares-*]
       description: >-
         Puts a place on the calendar, or moves it. The answer's fits says how much leave and school it takes and warns about clashes.
-        If the trip was locked, its trip sheet is made again for the new dates the next time Payanam is open. Ask the family before moving a trip with bookings.
+        If the trip was locked, its trip sheet is made again for the new dates within a few minutes. Ask the family before moving a trip with bookings.
       body:
         type: object
         required: [id, start, end]
@@ -71,7 +76,7 @@ api:
       does: ask for changes to a plan
       module: js/api.js
       data: [settings, p-*, fares-*]
-      description: Asks for a change to a place's plan, in plain words. The plan is rewritten the next time Payanam is open on a phone or computer, and earlier versions are kept.
+      description: Asks for a change to a place's plan, in plain words. The plan is rewritten at home over the next minute or two, and earlier versions are kept.
       body: {type: object, required: [id, change], properties: {id: *id, change: {type: string, maxLength: 600, description: "Like: make it five days and skip the museums."}}}
     addNote:
       does: add journal notes
@@ -85,7 +90,7 @@ api:
       data: [settings, days, p-*, fares-*]
       description: >-
         Locks a place's plan so it can be booked. Give start and end if it has no dates yet. The trip sheet (airports, where to sleep each night,
-        a plan for each day, a checklist with deadlines) is written the next time Payanam is open on a phone or computer, and its prices are watched from then on.
+        a plan for each day, a checklist with deadlines) is written at home over the next minute or two, and its prices are watched from then on.
         It doesn't book anything. already is true if it was locked for those dates; send again to have the sheet written afresh.
       body: {type: object, required: [id], properties: {<<: *when, again: {type: boolean}}}
     tickTask:

@@ -67,6 +67,7 @@ func cmdServe(args []string) error {
 	srv.SetConnect(hub)
 	go hub.Run(ctx)
 	go srv.RunFares(ctx)
+	go srv.RunBackground(ctx)
 
 	hs := &http.Server{Addr: cfg.AppListen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	gs := &http.Server{Addr: cfg.GatewayListen, Handler: srv.GatewayHandler(), ReadHeaderTimeout: 10 * time.Second,

@@ -182,7 +182,7 @@ test("the API's overview says what's next", () => {
   assert.match(cusco.locked.flights.advice.say, /Book by 2027-04-13\.$/);
   assert.equal(cusco.locked.ready.next.title, "Check passports");
   assert.equal(cusco.locked.stays[1].price.total, 400);
-  assert.match(kyoto.waiting, /next time Payanam is open/);
+  assert.match(kyoto.waiting, /being written at home/);
   assert.equal(o.totals.withDates, 3900);
   assert.deepEqual(api.overview({}, {}, now).places, []);
   const good = api.goodDates({ id: "abc1" }, data, now).dates;
@@ -213,7 +213,7 @@ test("the API adds, dates and locks a place, leaving the writing to the app", ()
   status(() => api.lockPlan({ id: "abc1" }, bare, {}, now), 400);
   assert.deepEqual(api.lockPlan({ id: "abc1", ...trip }, bare, {}, now).save["p-abc1"].trip, trip);
   const change = api.changePlan({ id: "abc1", change: "five days" }, books(), {}, now).save["p-abc1"];
-  assert.deepEqual([change.asks, change.writing], [["five days"], 1]);
+  assert.deepEqual([change.asks, change.writing], [["five days"], now.getTime()]);
   assert.equal(api.addNote({ id: "abc1", text: "Pack hats", person: 2 }, books(), {}, now).save["p-abc1"].notes[0].by, 1);
 });
 

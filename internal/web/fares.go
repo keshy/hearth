@@ -44,6 +44,19 @@ type fareDesk struct {
 	base string // set by tests
 	// When a lookup last failed outright (a bad key, no searches left).
 	resting time.Time
+
+	once sync.Once
+	kick chan struct{} // an app's data changed, so there may be a new trip
+}
+
+func (d *fareDesk) init() { d.once.Do(func() { d.kick = make(chan struct{}, 1) }) }
+
+func (s *Server) kickFares() {
+	s.fares.init()
+	select {
+	case s.fares.kick <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Server) fareKeyPath() string { return filepath.Join(s.cfg.DataDir, "fares.json") }
@@ -95,7 +108,8 @@ func (s *Server) apiAccessFares(w http.ResponseWriter, r *http.Request) {
 	s.fares.mu.Lock()
 	s.fares.resting = time.Time{}
 	s.fares.mu.Unlock()
-	s.renderAPIAccess(w, http.StatusOK, map[string]any{"FaresNote": "The key works, with " + strconv.Itoa(left) + " searches left this month. Locked trips get their prices in the next few minutes."})
+	s.kickFares()
+	s.renderAPIAccess(w, http.StatusOK, map[string]any{"FaresNote": "The key works, with " + strconv.Itoa(left) + " searches left this month. Locked trips get their prices in the next few minutes, whether or not Payanam is open."})
 }
 
 func (s *Server) faresApp(w http.ResponseWriter, r *http.Request) (registry.App, bool) {
@@ -222,6 +236,7 @@ const errFaresUsedUp = faresError("this month's price searches are nearly used u
 
 // RunFares keeps the prices of watched trips up to date.
 func (s *Server) RunFares(ctx context.Context) {
+	s.fares.init()
 	t := time.NewTicker(faresEvery)
 	defer t.Stop()
 	for {
@@ -230,6 +245,7 @@ func (s *Server) RunFares(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.fares.kick:
 		}
 	}
 }

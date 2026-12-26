@@ -1,10 +1,11 @@
-import { DEFAULTS, addPhoto, checkPrices, forgetPicture, journal, newId, paint, pictureStates, pictureURL, pricesReady } from "./js/store.js";
+import { DEFAULTS, addPhoto, checkPrices, forgetPicture, journal, newId, paint, pictureStates, pictureURL, pricesReady, underway } from "./js/store.js";
 import { US_HOLIDAY_NAMES, addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, localToday, season, tripCost, yearOf } from "./js/calendar.js";
 import { budgetOf, money, monthlySaving, rough, totals } from "./js/money.js";
-import { TASTE_LABELS, cleanDays, cleanIdeas, cleanPlan, cleanTaste, daysAsk, ideasAsk, PLAN_VERSION, isStale, mapsAsk, mapsLink, picksAsk, planAsk, posterPrompt, readMaps, readPicks, stageOf, tasteAsk } from "./js/planner.js";
+import { TASTE_LABELS, cleanDays, cleanIdeas, daysAsk, ideasAsk, isStale, mapsLink, posterPrompt, stageOf } from "./js/planner.js";
 import { callLLM, jsonIn } from "./js/llm.js";
-import { MAX_TRIP, costOf as costWith, record, watchOf } from "./js/lock.js";
-import { cleanSheet, sheetAsk, sheetStage } from "./js/sheet.js";
+import { costOf as costWith, record, watchOf } from "./js/lock.js";
+import { sheetStage } from "./js/sheet.js";
+import { ask, gaveUp, wantsLook, wantsPlan, wantsSheet, wantsTaste } from "./js/worker.js";
 import { lockedView, planNow, tripStrip } from "./js/lockview.js";
 
 const $ = (id) => document.getElementById(id);
@@ -33,9 +34,8 @@ const btn = (label, onclick, cls = "") => el("button", { type: "button", class: 
 const state = {
   settings: { ...DEFAULTS }, days: [], places: [], loading: true, error: "",
   posters: {},          // place id -> {state, version}
-  jobs: new Map(),      // place id -> {stage, error, waiting}: plans being written on this device
+  work: {},             // what the server is writing now: job id -> {text}
   prices: {},           // place id -> the flight and hotel prices found for it
-  sheets: new Map(),    // place id -> {stage, error}: trip sheets being written on this device
   checking: new Set(),  // place ids whose prices are being looked up from this page
   fares: { ready: false, setup: "" },
   ideas: null, draft: null, foundDays: null, busy: "",
@@ -69,10 +69,6 @@ function calendar() {
 }
 // Trips are suggested from six weeks out: time to book.
 const horizon = () => ({ from: addDays(today(), 42), to: `${lastYear()}-12-31` });
-
-// This browser tab, the same after a reload.
-const thisTab = sessionStorage.getItem("payanam.tab") || newId();
-sessionStorage.setItem("payanam.tab", thisTab);
 
 let toastTimer;
 function toast(msg, ms = 3800) {
@@ -114,185 +110,72 @@ async function changeSettings(fn) {
   }
 }
 
-// ---------- writing plans ----------
+// ---------- plans, written on the server ----------
 
 async function addWish(text) {
   const asks = text.split(/[;\n]/).map((s) => s.trim().slice(0, 300)).filter(Boolean).slice(0, 12);
-  for (const ask of asks) {
-    const p = { id: newId(), ask, asks: [], added: Date.now(), by: state.me, status: "wish", want: state.me ? [0, 2] : [2, 0], plan: null, earlier: [], trip: null, notes: [] };
+  for (const wish of asks) {
+    const p = { id: newId(), ask: wish, asks: [], added: Date.now(), by: state.me, status: "wish", want: state.me ? [0, 2] : [2, 0], plan: null, earlier: [], trip: null, notes: [] };
     try {
       await journal.addPlace(p);
     } catch (e) {
-      toast(`Couldn't add ${ask}: ${e.message}`, 6000);
+      toast(`Couldn't add ${wish}: ${e.message}`, 6000);
       return false;
     }
     put(p);
-    planPlace(p.id);
   }
   draw();
+  watchWork();
   return true;
 }
 
-// Plans are written two at a time; the rest wait their turn.
-let writing = 0;
-const queue = [];
-const drops = new Map(); // place id -> times its connection was lost
-function planPlace(id) {
-  if (state.jobs.has(id) && !state.jobs.get(id).error) return;
-  state.jobs.set(id, { stage: "Waiting its turn…", waiting: true });
-  queue.push(id);
-  pump();
-}
-function pump() {
-  while (writing < 2 && queue.length) {
-    writing++;
-    const id = queue.shift();
-    write(id).finally(() => { writing--; pump(); });
-  }
-}
+// Hearth does the writing (js/worker.js), so it carries on with the page
+// closed. We ask for it, then show how it's going.
+const planPlace = (id) => change(id, (p) => ask(p, "plan", Date.now())).then(() => watchWork());
+const lookUp = (id) => change(id, (p) => ask(p, "look", Date.now())).then(() => watchWork());
 
-async function write(id) {
-  const job = { stage: "Reading up on it…" };
-  state.jobs.set(id, job);
-  // Tell the other device this one is on it, so a plan isn't written twice.
-  await change(id, (p) => { p.writing = Date.now(); p.writer = thisTab; });
-  if (!place(id)) { state.jobs.delete(id); return; }
-  try {
-    const settings = state.settings;
-    const ask = planAsk({ place: place(id), settings, today: today() });
-    let plan = null;
-    for (let tries = 0; !plan; tries++) {
-      try {
-        const { text, sources } = await callLLM({ ...ask, onText: (t) => {
-          const stage = stageOf(t);
-          if (stage !== job.stage) { job.stage = stage; for (const n of document.querySelectorAll(`[data-stage="${id}"]`)) n.textContent = stage; }
-        } });
-        plan = cleanPlan(jsonIn(text), { currency: settings.currency, tasteAt: settings.taste?.at || 0, sources });
-      } catch (e) {
-        if (tries || !/incomplete|cut off/.test(e.message)) throw e;
-      }
-    }
-    state.jobs.delete(id);
-    const p = await change(id, (x) => {
-      if (x.plan) x.earlier = [x.plan, ...(x.earlier || [])].slice(0, 3);
-      x.plan = plan;
-      delete x.writing;
-    });
-    if (p) lookUp(id);
-    if (p && !state.posters[id]?.version) paintPoster(p);
-    drops.delete(id);
-  } catch (e) {
-    // A locked phone or a Wi-Fi blip cuts the reply off; that's worth another
-    // go once the page is in front again. Anything else is shown.
-    const n = (drops.get(id) || 0) + 1;
-    if ((e.name === "TypeError" || /cut off|network|load failed/i.test(e.message)) && n <= 3) {
-      drops.set(id, n);
-      state.jobs.set(id, { stage: "The connection dropped. Trying again…", dropped: true });
-      draw();
-      setTimeout(retryDropped, 3000 * n);
-      return;
-    }
-    drops.delete(id);
-    state.jobs.set(id, { error: e.message });
-    await change(id, (x) => { delete x.writing; });
-  }
+// jobOf is how a place's plan or trip sheet is coming along: null if there's
+// nothing to write, {stage} while there is, {error} if it was given up on.
+function jobOf(p, what) {
+  if (!(what === "plan" ? wantsPlan(p) : wantsSheet(p, today()))) return null;
+  const f = p.failed?.[what], run = state.work[`${what}:${p.id}`];
+  if (run) return { stage: (what === "plan" ? stageOf : sheetStage)(run.text) };
+  if (gaveUp(f)) return { error: f.why };
+  return { stage: f ? "That try didn't work. Trying again soon…" : "Waiting its turn…" };
 }
+const planJob = (p) => jobOf(p, "plan"), sheetJob = (p) => jobOf(p, "sheet");
+const waiting = (p) => [[wantsPlan(p), "plan"], [wantsSheet(p, today()), "sheet"], [wantsLook(p), "look"]].some(([wants, what]) => wants && !gaveUp(p.failed?.[what]));
+const busyTaste = () => wantsTaste(state.settings) && !gaveUp(state.settings.taste.failed);
 
-function retryDropped() {
-  if (document.hidden || !navigator.onLine) return; // sync tries again later
-  for (const [id, job] of state.jobs) if (job.dropped) { state.jobs.delete(id); planPlace(id); }
-}
+const stored = () => JSON.stringify([state.settings, state.days, state.places, state.prices, state.fares]);
 
-// lookUp finds a plan's eats and stays on Google Maps, for links, stars and
-// reviews. Plans from before that was possible get single, findable places
-// first. The plan is already on show, so if this fails it just goes without.
-const looking = new Map(); // place id -> "now" or "failed"
-async function lookUp(id) {
-  const plan = place(id)?.plan;
-  if (!plan || looking.get(id) === "now") return;
-  looking.set(id, "now");
-  draw();
-  const find = async (items) => {
-    const { text, places } = await callLLM(mapsAsk(items, plan));
-    return readMaps(text, places, items);
-  };
-  try {
-    let { eat, stay } = plan;
-    if (plan.v !== PLAN_VERSION) {
-      const { text } = await callLLM(picksAsk({ plan, settings: state.settings }));
-      ({ eat, stay } = readPicks(jsonIn(text)));
-    }
-    // A reply can come without its Maps pages, so ask again for any missing,
-    // until a second or later go turns up nothing new.
-    const items = [...eat, ...stay], found = items.map(() => null);
-    for (let go = 0; go < 3; go++) {
-      const missed = items.map((_, i) => i).filter((i) => !found[i]);
-      if (!missed.length) break;
-      const got = await find(missed.map((i) => items[i]));
-      got.forEach((m, j) => { found[missed[j]] = m; });
-      if (go && found.some(Boolean) && !got.some(Boolean)) break;
-    }
-    if (!found.some(Boolean)) throw new Error("nothing found on Google Maps");
-    const withMap = (list, from) => list.map((x, i) => ({ ...x, map: found[from + i] || x.map || null }));
-    looking.delete(id);
-    await change(id, (x) => {
-      if (x.plan?.at !== plan.at) return; // rewritten meanwhile
-      Object.assign(x.plan, { v: PLAN_VERSION, eat: withMap(eat, 0), stay: withMap(stay, eat.length), looked: Date.now() });
-    });
-  } catch {
-    looking.set(id, "failed");
-    draw();
+// watchWork follows the server's progress until nothing is waiting.
+let workTimer;
+async function watchWork() {
+  clearTimeout(workTimer);
+  if (document.hidden || state.error) return; // sync picks it up again
+  const before = stored(), jobs = Object.keys(state.work).join(), sheets = new Set(state.places.filter((p) => sheetJob(p)).map((p) => p.id));
+  try { [state.work] = await Promise.all([underway(), refresh()]); } catch { /* the next go may work */ }
+  for (const p of state.places) if (sheets.has(p.id) && p.lock && !p.lockAsked) toast(`${nameOf(p)} is locked in. 🔒`);
+  if (stored() !== before || Object.keys(state.work).join() !== jobs) { draw(); watchPosters(); }
+  else for (const [attr, job] of [["stage", planJob], ["sheet", sheetJob]]) {
+    for (const n of document.querySelectorAll(`[data-${attr}]`)) { const at = place(n.dataset[attr]); n.textContent = (at && job(at)?.stage) || n.textContent; }
   }
+  clearTimeout(workTimer);
+  // A trip that's just been locked gets its first prices from the server too.
+  if (state.places.some(waiting) || busyTaste() || state.places.some(awaitingPrices)) workTimer = setTimeout(watchWork, 3000);
 }
+const awaitingPrices = (p) => state.fares.ready && p.lock && p.status !== "been" && !state.prices[p.id] && Date.now() - p.lock.at < 3 * 60000;
 
 // ---------- locking a trip ----------
 
-// lockPlace turns a plan with dates into a trip sheet, then has its prices
-// looked up. dates sets them first, for a place that has none.
+// lockPlace asks for a trip sheet for a place with dates, or sets them first.
 async function lockPlace(id, dates) {
-  if (state.sheets.has(id) && !state.sheets.get(id).error) return;
-  const job = { stage: sheetStage("") };
-  state.sheets.set(id, job);
-  const p = await change(id, (x) => {
+  await change(id, (x) => {
     if (dates) x.trip = { start: dates.start, end: dates.end };
-    Object.assign(x, { lockAsked: x.lockAsked || Date.now(), locking: Date.now(), locker: thisTab });
+    ask(x, "sheet", Date.now());
   });
-  const fail = async (why) => {
-    state.sheets.set(id, { error: why });
-    await change(id, (x) => { delete x.lockAsked; delete x.locking; });
-  };
-  if (!p) return void state.sheets.delete(id);
-  if (!p.plan || !p.trip || p.trip.start <= today()) return fail("it needs a plan and dates ahead of us");
-  if (daysBetween(p.trip.start, p.trip.end) >= MAX_TRIP) return fail(`only trips of up to ${MAX_TRIP} days can be locked`);
-  let lock = null;
-  for (let tries = 0; !lock; tries++) {
-    try {
-      const { text } = await callLLM({ ...sheetAsk({ place: p, settings: state.settings, today: today() }), onText: (t) => {
-        const stage = sheetStage(t);
-        if (stage !== job.stage) { job.stage = stage; for (const n of document.querySelectorAll(`[data-sheet="${id}"]`)) n.textContent = stage; }
-      } });
-      lock = cleanSheet(jsonIn(text), { place: p, settings: state.settings, today: today(), by: state.me });
-    } catch (e) {
-      const passing = e.name === "TypeError" || /incomplete|cut off|network|load failed/i.test(e.message);
-      if (!passing || tries >= 2) return fail(e.message);
-      // A locked phone or a Wi-Fi blip: go on when the page is back.
-      while (document.hidden || !navigator.onLine) await new Promise((ok) => setTimeout(ok, 2000));
-    }
-  }
-  let kept = false;
-  const saved = await change(id, (x) => {
-    delete x.lockAsked;
-    delete x.locking;
-    // The dates may have been changed on another device meanwhile.
-    kept = x.trip?.start === lock.start && x.trip?.end === lock.end;
-    if (!kept) return;
-    // What was booked or ticked while this was being written counts too.
-    if (x.lock) lock = cleanSheet({ ...lock, tasks: lock.tasks.filter((t) => !t.own).map((t) => ({ ...t, by: t.due })) }, { place: x, settings: state.settings, today: today(), by: state.me });
-    x.lock = lock;
-  });
-  state.sheets.delete(id);
-  if (saved && kept) { toast(`${nameOf(saved)} is locked in. 🔒`); await watchPrices(id); }
-  draw();
+  watchWork();
 }
 
 // watchPrices tells the server what to look up for a trip, and has it look now.
@@ -320,7 +203,7 @@ function lockContext(p) {
   // Changes to a trip that's locked; it may have been unlocked meanwhile.
   const edit = (fn, prices = false) => change(p.id, (x) => { if (x.lock) fn(x.lock, x); }).then((x) => { if (x?.lock && prices) return watchPrices(p.id); });
   return {
-    today: today(), report: state.prices[p.id], ready: state.fares, checking: state.checking.has(p.id), sheet: state.sheets.get(p.id), nameOf, toast, sure,
+    today: today(), report: state.prices[p.id], ready: state.fares, checking: state.checking.has(p.id) || awaitingPrices(p), sheet: sheetJob(p), nameOf, toast, sure,
     lock: () => lockPlace(p.id),
     check: () => lookAtPrices(p.id),
     book: (what, booking) => edit((_, x) => record(x, what, booking), true),
@@ -333,7 +216,6 @@ function lockContext(p) {
       const ok = await change(p.id, (x) => { delete x.lock; delete x.lockAsked; if (x.status === "booked") x.status = "wish"; });
       if (!ok) return;
       delete state.prices[p.id];
-      state.sheets.delete(p.id);
       await journal.unwatch(p.id).catch(() => {});
       draw();
       toast("Unlocked. Its dates are still on the calendar.");
@@ -360,19 +242,6 @@ async function watchPosters() {
   if (got) for (const p of state.places) if (got[`poster-${p.id}`]) state.posters[p.id] = got[`poster-${p.id}`];
   if (JSON.stringify(state.posters) !== before) draw();
   if (Object.values(state.posters).some((s) => s.state === "queued" || s.state === "painting")) posterTimer = setTimeout(watchPosters, 4000);
-}
-
-// resume picks up plans that were never finished (a closed tab, say).
-function resume() {
-  for (const p of state.places) {
-    if (p.status === "been" || state.jobs.has(p.id)) continue;
-    // Another device gets four minutes; a plan this page was on before it was
-    // reloaded starts again at once.
-    if (!p.plan || p.writing) { if (p.writer === thisTab || Date.now() - (p.writing || 0) > 4 * 60000) planPlace(p.id); }
-    else if (!p.plan.looked && !looking.has(p.id)) lookUp(p.id);
-    // Trips locked through the API, or by a page that was closed half way.
-    if (p.lockAsked && p.plan && !p.writing && !state.sheets.has(p.id) && !state.jobs.has(p.id) && (p.locker === thisTab || Date.now() - (p.locking || 0) > 4 * 60000)) lockPlace(p.id);
-  }
 }
 
 // ---------- routing ----------
@@ -456,10 +325,10 @@ function wishesView(v) {
 }
 
 function staleNotice() {
-  const stale = state.places.filter((p) => isStale(p, state.settings) && !state.jobs.has(p.id));
+  const stale = state.places.filter((p) => isStale(p, state.settings) && !planJob(p));
   if (!stale.length) return null;
   return el("div", { class: "notice nudge" }, el("span", { text: `${plural(stale.length, "plan was", "plans were")} written before you changed your preferences.` }),
-    btn(stale.length === 1 ? "Rewrite it" : `Rewrite all ${stale.length}`, () => { for (const p of stale) planPlace(p.id); draw(); }, "small"));
+    btn(stale.length === 1 ? "Rewrite it" : `Rewrite all ${stale.length}`, async () => { for (const p of stale) await planPlace(p.id); }, "small"));
 }
 
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
@@ -473,7 +342,7 @@ function poster(p) {
 }
 
 function posterCard(p) {
-  const job = state.jobs.get(p.id), plan = p.plan;
+  const job = planJob(p), plan = p.plan;
   const facts = [];
   if (p.trip) facts.push(`${p.lock ? "🔒" : "🗓️"} ${niceRange(p.trip.start, p.trip.end)}`);
   else if (plan) facts.push(`${bestMonths(plan.months)} · ${plural(plan.days.ideal, "day")}`);
@@ -483,7 +352,7 @@ function posterCard(p) {
       el("b", { text: `${plan?.flag ? `${plan.flag} ` : ""}${nameOf(p)}` }),
       job && !job.error ? el("small", { class: "working", "data-stage": p.id, text: job.stage })
         : job?.error ? el("small", { text: "Couldn't plan this yet. Open to try again." })
-          : plan ? facts.map((f) => el("small", { text: f })) : el("small", { text: "Being planned on another device…" })),
+          : facts.map((f) => el("small", { text: f }))),
     want(p) ? el("span", { class: "hearts", "aria-label": `Wanted ${want(p)} out of 6`, text: "♥".repeat(want(p)) }) : null);
 }
 
@@ -532,7 +401,7 @@ function placeView(v, id) {
   v.append(page);
   page.append(el("a", { class: "crumb", href: "#/", text: "← Wishlist" }));
   if (!p) return page.append(el("p", { class: "empty", text: "That place isn't on the list any more." }));
-  const plan = p.plan, job = state.jobs.get(id);
+  const plan = p.plan, job = planJob(p);
   page.append(el("section", { class: "place-head" }, poster(p), el("div", { class: "stack" },
     el("div", {}, el("h1", { text: nameOf(p) }), plan ? el("p", { class: "muted", text: `${plan.flag} ${plan.country}` }) : null),
     plan ? el("p", { class: "tagline", text: plan.tagline }) : null,
@@ -541,18 +410,18 @@ function placeView(v, id) {
     el("div", { class: "keen" }, [0, 1].map((i) => keen(p, i))))));
 
   if (job && !job.error) page.append(el("div", { class: "notice" }, el("span", { class: "working", "data-stage": id, text: job.stage }), plan ? " The plan below stays until the new one is ready." : ""));
-  if (job?.error) page.append(el("div", { class: "notice error nudge" }, el("span", { text: `Couldn't write the plan: ${job.error}` }), btn("Try again", () => { planPlace(id); draw(); }, "small")));
+  if (job?.error) page.append(el("div", { class: "notice error nudge" }, el("span", { text: `Couldn't write the plan: ${job.error}` }), btn("Try again", () => planPlace(id), "small")));
   if (!plan) {
-    if (!job) page.append(el("p", { class: "notice", text: "This is being planned on another device. If it doesn't appear in a few minutes, it'll be started again here." }));
+    if (job?.stage) page.append(el("p", { class: "muted small-text", text: "This takes a minute or two. You can close the app; it'll be here when you're back." }));
     page.append(journalCard(p), manageCard(p));
     return;
   }
-  if (isStale(p, state.settings) && !job) page.append(el("div", { class: "notice nudge" }, el("span", { text: "This plan was written before you changed your preferences." }), btn("Rewrite it", () => { planPlace(id); draw(); }, "small")));
+  if (isStale(p, state.settings) && !job) page.append(el("div", { class: "notice nudge" }, el("span", { text: "This plan was written before you changed your preferences." }), btn("Rewrite it", () => planPlace(id), "small")));
 
   if (p.lock && p.trip && p.status !== "been") page.append(...lockedView(p, lockContext(p)));
   else if (p.status === "wish") {
     const h = horizon();
-    fill(page, planNow(p, { windows: p.trip ? [] : bestWindows(calendar(), { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to), today: today(), sheet: state.sheets.get(id), ready: state.fares.ready, lock: (w) => lockPlace(id, w), custom: () => $("when")?.scrollIntoView({ behavior: "smooth" }) }));
+    fill(page, planNow(p, { windows: p.trip ? [] : bestWindows(calendar(), { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to), today: today(), sheet: sheetJob(p), ready: state.fares.ready, lock: (w) => lockPlace(id, w), custom: () => $("when")?.scrollIntoView({ behavior: "smooth" }) }));
   }
 
   // The three themes.
@@ -589,9 +458,9 @@ function spotsCard(title, items, plan) {
 const nightly = (n, c) => `${n.low === n.high ? money(n.low, c) : `${money(n.low, c)} – ${money(n.high, c)}`} a night`;
 
 function mapsNote(p) {
-  const at = looking.get(p.id), again = (label) => btn(label, () => lookUp(p.id), "quiet small");
-  if (at === "now") return el("p", { class: "muted small-text", role: "status", text: "Finding these on Google Maps…" });
-  if (at === "failed") return el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: "Couldn't get ratings from Google Maps." }), again("Try again"));
+  const again = (label) => btn(label, () => lookUp(p.id), "quiet small");
+  if (wantsLook(p) && !gaveUp(p.failed?.look)) return el("p", { class: "muted small-text", role: "status", text: "Finding these on Google Maps…" });
+  if (gaveUp(p.failed?.look)) return el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: "Couldn't get ratings from Google Maps." }), again("Try again"));
   if (!p.plan.looked) return null;
   return el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: `Stars and reviews from Google Maps, ${niceDate(localToday(new Date(p.plan.looked)))}. Room prices are estimates for all of you.` }), again("Check again"));
 }
@@ -659,7 +528,7 @@ function tweakCard(p) {
       const t = box.value.trim();
       if (!t) return;
       box.blur();
-      if (await change(p.id, (x) => { x.asks = [...(x.asks || []), t].slice(-10); })) { planPlace(p.id); draw(); }
+      if (await change(p.id, (x) => { x.asks = [...(x.asks || []), t].slice(-10); ask(x, "plan", Date.now()); })) watchWork();
     } }, box, el("div", { class: "row-end" }, el("button", { type: "submit" }, "Rewrite the plan"))),
     p.earlier?.length ? el("div", { class: "row wrap" }, el("span", { class: "muted small-text", text: "Earlier versions:" }), p.earlier.map((old, i) => btn(`${niceDate(localToday(new Date(old.at)))}, ${plural(old.days.ideal, "day")}`, () => change(p.id, (x) => { const [back] = x.earlier.splice(i, 1); x.earlier.unshift(x.plan); x.plan = back; }).then((ok) => ok && toast("Brought back.")), "quiet small"))) : null);
 }
@@ -850,28 +719,22 @@ function usView(v) {
   const home = el("input", { placeholder: "Your city and nearest airport", maxlength: 120, value: s.home });
   const names = [0, 1].map((i) => el("input", { maxlength: 30, placeholder: i ? "Your partner" : "You", value: s.people[i] }));
   const currency = el("select", {}, [["USD", "US dollar ($)"], ["INR", "Indian rupee (₹)"], ["EUR", "Euro (€)"], ["GBP", "Pound (£)"], ["CAD", "Canadian dollar"], ["AUD", "Australian dollar"], ["SGD", "Singapore dollar"]].map(([k, t]) => el("option", { value: k, selected: s.currency === k }, t)));
-  const save = el("button", { type: "submit", disabled: state.busy === "taste" }, state.busy === "taste" ? "Reading…" : "Save");
+  const save = el("button", { type: "submit" }, "Save");
   fill(page, el("div", { class: "head" }, el("h1", { text: "How we travel" }), el("p", { class: "muted", text: "Food, where you like to stay, your pace, who's coming, which passports you hold, what you'd never do. Write it as you'd tell a friend; every plan is made from this." })),
     staleNotice(),
     el("form", { class: "card stack", onsubmit: async (e) => {
       e.preventDefault();
       const words = text.value.trim(), changed = words !== s.taste.text || home.value.trim() !== s.home;
       const next = { home: home.value.trim(), people: names.map((n) => n.value.trim()), currency: currency.value };
-      state.busy = "taste";
       save.disabled = true;
-      save.textContent = "Reading…";
-      let read = s.taste.read;
-      if (words !== s.taste.text) {
-        read = null;
-        if (words) read = await callLLM(tasteAsk(words)).then((r) => cleanTaste(jsonIn(r.text)), () => null);
-      }
-      state.busy = "";
       document.activeElement?.blur();
-      const ok = await changeSettings((x) => { Object.assign(x, next); if (changed) x.taste = { text: words, read, at: Date.now() }; });
-      if (ok) toast("Saved."); else { save.disabled = false; save.textContent = "Save"; }
+      // What we make of their words is worked out on the server.
+      const ok = await changeSettings((x) => { Object.assign(x, next); if (changed) x.taste = { text: words, read: words === x.taste.text ? x.taste.read : null, at: Date.now() }; });
+      if (ok) { toast("Saved."); watchWork(); } else save.disabled = false;
     } }, el("label", { for: "taste" }, "In your own words"), text,
     el("div", { class: "form2" }, el("label", {}, "Home", home), el("label", {}, "Money in", currency), el("label", {}, "Name", names[0]), el("label", {}, "Name", names[1])), el("div", { class: "row-end" }, save)));
   const read = s.taste.read;
+  if (busyTaste()) page.append(el("p", { class: "notice working", role: "status", text: "Reading what you wrote…" }));
   if (read) page.append(el("section", { class: "card" }, el("h2", { text: "What we understood" }), el("dl", { class: "facts" }, Object.entries(TASTE_LABELS).filter(([k]) => read[k]?.length).map(([k, label]) => [el("dt", { text: label }), el("dd", { class: "row wrap" }, read[k].map((x) => el("span", { class: "chip accent", text: x })))])),
     el("p", { class: "muted small-text", text: "Something off? Change your words above and save again." })));
 }
@@ -897,18 +760,17 @@ async function start() {
   if (state.error) return;
   state.fares = await pricesReady();
   await watchPosters();
-  resume();
   draw();
+  watchWork();
 }
 
 // Pick up what the other person changed, when coming back and every minute.
 async function sync() {
   if (document.hidden || state.loading || state.error) return;
-  retryDropped();
-  const all = () => JSON.stringify([state.settings, state.days, state.places, state.prices, state.fares]), before = all();
+  const before = stored();
   try { await refresh(); state.fares = await pricesReady(); } catch { return; }
-  if (all() !== before) { draw(); watchPosters(); }
-  resume();
+  if (stored() !== before) { draw(); watchPosters(); }
+  watchWork();
 }
 document.addEventListener("visibilitychange", sync);
 setInterval(sync, 60000);

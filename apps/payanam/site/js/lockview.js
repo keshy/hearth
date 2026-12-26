@@ -21,7 +21,7 @@ const verdict = (v) => el("p", { class: "small-text verdict" }, el("span", { cla
 
 // planNow is the way from dreaming to going: pick dates, then lock.
 export function planNow(p, { windows, today, lock, sheet, custom, ready }) {
-  if (sheet && !sheet.error) return el("section", { class: "card lock-card" }, el("h2", { text: "🔒 Locking the plan" }), el("p", { class: "working", role: "status", "data-sheet": p.id, text: sheet.stage }), el("p", { class: "muted small-text", text: "This takes a minute or two. You can look around meanwhile." }));
+  if (sheet && !sheet.error) return el("section", { class: "card lock-card" }, el("h2", { text: "🔒 Locking the plan" }), el("p", { class: "working", role: "status", "data-sheet": p.id, text: sheet.stage }), el("p", { class: "muted small-text", text: "This takes a minute or two, and carries on if you close the app." }));
   const failed = sheet?.error ? el("p", { class: "notice error", text: `Couldn't lock it: ${sheet.error}` }) : null;
   const what = el("p", { text: `We'll work out where to fly from and where you'll sleep each night, ${ready ? "watch the prices for your exact dates" : "link you to the prices for your exact dates"}, and list what to do by when. You do the booking.` });
   if (p.trip) {

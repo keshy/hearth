@@ -1,11 +1,12 @@
 // What API keys can read and do here. The server runs this file itself (see
 // internal/web/gwops.go), so no DOM, fetch or crypto: a function gets the
 // request and the stored values, and an action returns what to save. Plans
-// and trip sheets need Gemini, which only the app can ask, so an action that
-// needs one marks the place and an open page writes it.
+// and trip sheets take a minute or so to write, so an action that needs one
+// marks the place and Hearth writes it afterwards (js/worker.js).
 
 import { addDays, bestWindows, buildCalendar, daysBetween, isDate, localToday, tripCost, yearOf } from "./calendar.js";
 import { MAX_TRIP, allBooked, bookedStay, costOf, fliesHome, flightPicks, flightVerdict, flightsLink, needsRelock, partySize, pricesOf, readiness, record, roomsLink, stayVerdict, watchOf } from "./lock.js";
+import { ask, gaveUp, wantsPlan, wantsSheet } from "./worker.js";
 
 const refuse = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const text = (v, max, name) => {
@@ -30,8 +31,12 @@ function newId(now) {
   return now.getTime().toString(36) + r;
 }
 
-const working = (p) => (!p.plan || p.writing ? "The plan is written the next time Payanam is open on a phone or computer."
-  : p.lockAsked ? "The trip sheet is written the next time Payanam is open on a phone or computer." : "");
+function working(p, today) {
+  const [what, f] = wantsPlan(p) ? ["plan", p.failed?.plan] : wantsSheet(p, today) ? ["trip sheet", p.failed?.sheet] : [];
+  if (!what) return "";
+  if (gaveUp(f)) return `The ${what} couldn't be written (${f.why}). Ask for it again to have another go.`;
+  return `The ${what} is being written at home${f ? `, after a failed try (${f.why})` : ""}. Look again in a minute or two.`;
+}
 
 function lockedView(p, data, today) {
   const lock = p.lock, rep = report(data, p.id), prices = pricesOf(lock, rep), ready = readiness(lock, today);
@@ -61,7 +66,7 @@ function view(p, data, today) {
     cost: c && { currency: p.plan.currency, low: c.low, high: c.high, middle: Math.round(c.mid), paid: c.paid, realPricesFor: c.real },
     locked: p.lock ? lockedView(p, data, today) : null,
   };
-  const note = working(p);
+  const note = working(p, today);
   if (note) out.waiting = note;
   return out;
 }
@@ -95,10 +100,10 @@ export function goodDates({ id }, data, now = new Date()) {
 const keep = (p, data, now, more = {}) => ({ save: { [`p-${p.id}`]: p, ...more }, answer: view(p, { ...data, ...more }, localToday(now)) });
 
 export function addPlace(body, data, who = {}, now = new Date()) {
-  const ask = text(body.wish, 300, "wish");
-  const same = everyone(data).find((p) => p.ask.toLowerCase() === ask.toLowerCase());
+  const wish = text(body.wish, 300, "wish");
+  const same = everyone(data).find((p) => p.ask.toLowerCase() === wish.toLowerCase());
   if (same) return { save: {}, answer: { already: true, ...view(same, data, localToday(now)) } };
-  const p = { id: newId(now), ask, asks: [], added: now.getTime(), by: 0, via: String(who.key || "API").slice(0, 60), status: "wish", want: [0, 0], plan: null, earlier: [], trip: null, notes: [] };
+  const p = { id: newId(now), ask: wish, asks: [], added: now.getTime(), by: 0, via: String(who.key || "API").slice(0, 60), status: "wish", want: [0, 0], plan: null, earlier: [], trip: null, notes: [] };
   const out = keep(p, data, now);
   return { ...out, answer: { already: false, ...out.answer } };
 }
@@ -119,7 +124,7 @@ function putDates(p, body, data, today) {
 export function setDates(body, data, _who, now = new Date()) {
   const p = find(data, body.id), fits = putDates(p, body, data, localToday(now));
   // A locked trip gets a new sheet for its new dates.
-  if (needsRelock(p)) p.lockAsked = now.getTime();
+  if (needsRelock(p)) ask(p, "sheet", now.getTime());
   const out = keep(p, data, now);
   return { ...out, answer: { ...out.answer, fits } };
 }
@@ -128,8 +133,7 @@ export function changePlan(body, data, _who, now = new Date()) {
   const p = find(data, body.id);
   if (p.status === "been") refuse("they've already been there");
   p.asks = [...(p.asks || []), text(body.change, 600, "change")].slice(-10);
-  p.writing = 1; // long ago, so whichever page opens next takes it on
-  delete p.writer;
+  ask(p, "plan", now.getTime());
   return keep(p, data, now);
 }
 
@@ -147,7 +151,7 @@ export function lockPlan(body, data, _who, now = new Date()) {
   if (p.trip.start <= localToday(now)) refuse("that trip has already started");
   if (daysBetween(p.trip.start, p.trip.end) >= MAX_TRIP) refuse(`only trips of up to ${MAX_TRIP} days can be locked`);
   if (p.lock && !needsRelock(p) && body.again !== true) return { save: {}, answer: { already: true, ...view(p, data, localToday(now)) } };
-  p.lockAsked = now.getTime();
+  ask(p, "sheet", now.getTime());
   const out = keep(p, data, now);
   return { ...out, answer: { already: false, ...out.answer, ...(fits && { fits }) } };
 }

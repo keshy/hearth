@@ -97,10 +97,24 @@ type App struct {
 	// granted this app can read. See API.
 	API *API `yaml:"api,omitempty" json:"api,omitempty"`
 
+	// Optional: work done on the server whether or not the app is open. See
+	// internal/web/background.go.
+	Background *Background `yaml:"background,omitempty" json:"background,omitempty"`
+
 	// From git history, not the manifest.
 	Created time.Time `yaml:"-" json:"created"`
 	Updated time.Time `yaml:"-" json:"updated"`
 }
+
+// Background names the module whose next and finish functions the server runs,
+// and the data keys (or prefixes ending in *) they read and may write.
+type Background struct {
+	Module string   `yaml:"module" json:"module"`
+	Data   []string `yaml:"data" json:"data"`
+}
+
+// Covers reports whether background work may read and write a stored data key.
+func (b *Background) Covers(key string) bool { return covers(b.Data, key) }
 
 var (
 	nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
@@ -273,6 +287,24 @@ func (a *App) Clean() error {
 	}
 	if a.Icon != "" && !validIcon(a.Icon) {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")
+	}
+	if b := a.Background; b != nil {
+		if a.Generated || !a.NeedsSite() || !a.Has(CapLLM) {
+			return errors.New("background needs a hand-written app with a site and the llm capability")
+		}
+		m, ok := cleanModule(b.Module)
+		if !ok {
+			return errors.New("background.module must be a .js file in the published site")
+		}
+		b.Module = m
+		if len(b.Data) == 0 {
+			return errors.New("background.data must list the keys it reads and may write")
+		}
+		for _, k := range b.Data {
+			if !apiKeyRE.MatchString(k) && !apiPrefixRE.MatchString(k) {
+				return fmt.Errorf("background.data %q: use a data key, or a prefix ending in *", k)
+			}
+		}
 	}
 	if a.API != nil {
 		if a.Private || a.Kind == KindLink {

@@ -238,3 +238,26 @@ func TestActionManifests(t *testing.T) {
 		t.Error("a bad name should be refused")
 	}
 }
+
+func TestBackgroundManifest(t *testing.T) {
+	const head = "title: X\nkind: static\ncapabilities: [llm]\n"
+	a, err := loadManifest(t, head+"background: {module: js/w.js, data: [settings, p-*]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := a.Background
+	if b == nil || b.Module != "js/w.js" || !b.Covers("settings") || !b.Covers("p-1") || b.Covers("other") {
+		t.Fatalf("background: %+v", b)
+	}
+	for name, c := range map[string][2]string{
+		"no llm":    {"title: X\nkind: static\nbackground: {module: w.js, data: [a]}\n", "llm capability"},
+		"generated": {"title: X\nkind: static\ngenerated: true\nbackground: {module: w.js, data: [a]}\n", "hand-written"},
+		"escape":    {head + "background: {module: ../w.js, data: [a]}\n", ".js file"},
+		"no data":   {head + "background: {module: w.js}\n", "must list the keys"},
+		"bad key":   {head + "background: {module: w.js, data: [\"a/b\"]}\n", "prefix ending in *"},
+	} {
+		if _, err := loadManifest(t, c[0]); err == nil || !strings.Contains(err.Error(), c[1]) {
+			t.Errorf("%s: got %v, want %q", name, err, c[1])
+		}
+	}
+}

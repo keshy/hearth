@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,7 +126,18 @@ func (s *Server) dataGet(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(versionHeader, versionOf(b))
 	w.Write(b)
+}
+
+// versionHeader carries a stored value's version. A page that changes part of
+// a value sends back the version it read as If-Data-Version, and is refused if
+// something else has saved it since, so neither change is lost.
+const versionHeader = "Data-Version"
+
+func versionOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 func (s *Server) dataPut(w http.ResponseWriter, r *http.Request) {
@@ -151,10 +164,16 @@ func (s *Server) dataPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.lockData(a.Name)()
+	if v := r.Header.Get("If-Data-Version"); v != "" && v != s.dataVersion(a.Name, key) {
+		writeErr(w, http.StatusPreconditionFailed, key+" was changed meanwhile")
+		return
+	}
 	if code, err := s.putData(a.Name, key, b); err != nil {
 		writeErr(w, code, err.Error())
 		return
 	}
+	s.dataChanged(a.Name)
+	w.Header().Set(versionHeader, versionOf(b))
 	writeJSON(w, http.StatusOK, map[string]string{"saved": key})
 }
 

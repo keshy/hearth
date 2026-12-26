@@ -4,7 +4,8 @@
 //               leave, trips, yearBudget, saved, us, skip, school}
 //   days       {list: [{id, name, start, end, kind}]} our own holidays, breaks and dates at home
 //   p-<id>     one place: {id, ask, asks, added, by, status, want, plan,
-//               earlier, trip, notes, lock} (lock: see js/lock.js)
+//               earlier, trip, notes, lock} (lock: see js/lock.js), and what
+//               it's waiting for (see js/worker.js)
 //   watch-<id> what the server should look up prices for, once it's locked
 //   fares-<id> the prices it found, written by the server
 // Each place has its own key, and changes are made to a freshly loaded copy,
@@ -12,19 +13,36 @@
 
 const base = "/_api/data";
 
-async function get(key, fallback) {
+async function read(key, fallback) {
   const res = await fetch(`${base}/${key}`, { cache: "no-store" });
-  if (res.status === 404) return fallback;
+  if (res.status === 404) return { value: fallback, version: "" };
   if (!res.ok) throw new Error(`couldn't load ${key} (${res.status})`);
-  return res.json();
+  return { value: await res.json(), version: res.headers.get("Data-Version") || "" };
 }
+const get = async (key, fallback) => (await read(key, fallback)).value;
 
-async function put(key, value) {
-  const res = await fetch(`${base}/${key}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+// put returns false if the value has changed since the version given.
+async function put(key, value, version = "") {
+  const res = await fetch(`${base}/${key}`, { method: "PUT", headers: { "Content-Type": "application/json", ...(version && { "If-Data-Version": version }) }, body: JSON.stringify(value) });
+  if (res.status === 412) return false;
   if (!res.ok) {
     const b = await res.json().catch(() => ({}));
     throw new Error(b.error || `couldn't save (${res.status})`);
   }
+  return true;
+}
+
+// edit changes a stored value, starting over if the other phone or the
+// server saved it in between. fn may return a value to store instead, and
+// edit resolves null if there was nothing to change.
+async function edit(key, fallback, fn) {
+  for (let i = 0; i < 6; i++) {
+    const { value, version } = await read(key, fallback);
+    if (value === null) return null;
+    const next = fn(value) || value;
+    if (await put(key, next, version)) return next;
+  }
+  throw new Error("it kept changing; try again");
 }
 
 export function newId(now = Date.now()) {
@@ -55,16 +73,11 @@ export const journal = {
   },
 
   async changeSettings(fn) {
-    const s = { ...DEFAULTS, ...(await get("settings", {})) };
-    fn(s);
-    await put("settings", s);
-    return s;
+    return edit("settings", {}, (v) => { const s = { ...DEFAULTS, ...v }; fn(s); return s; });
   },
 
   async changeDays(fn) {
-    const list = fn((await get("days", { list: [] })).list || []);
-    await put("days", { list });
-    return list;
+    return (await edit("days", { list: [] }, (v) => ({ list: fn(v.list || []) }))).list;
   },
 
   async addPlace(p) {
@@ -74,11 +87,7 @@ export const journal = {
 
   // changePlace returns null if the other person removed the place meanwhile.
   async changePlace(id, fn) {
-    const p = await get(`p-${id}`, null);
-    if (!p) return null;
-    fn(p);
-    await put(`p-${id}`, p);
-    return p;
+    return edit(`p-${id}`, null, (p) => { fn(p); return p; });
   },
 
   async watch(id, watch) { await put(`watch-${id}`, watch); },
@@ -130,6 +139,12 @@ export async function addPhoto(key, file, side = 1800) {
   const blob = await new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("couldn't read that photo"))), "image/jpeg", 0.85));
   const res = await fetch(pictureURL(key), { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `couldn't keep the photo (${res.status})`);
+}
+
+// What the server is writing at the moment: {job id: {text, since}}.
+export async function underway() {
+  const res = await fetch("/_api/background", { cache: "no-store" });
+  return res.ok ? (await res.json()).running || {} : {};
 }
 
 // ---------- live prices ----------

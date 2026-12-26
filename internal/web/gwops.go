@@ -330,6 +330,9 @@ func (s *Server) gwAppAction(w http.ResponseWriter, r *http.Request, call gwCall
 			return
 		}
 	}
+	if len(keys) > 0 {
+		s.dataChanged(a.Name)
+	}
 	writeJSON(w, http.StatusOK, out.Answer)
 }
 

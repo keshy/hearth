@@ -56,6 +56,7 @@ type Server struct {
 	gw          gatewayState
 	dataMus     sync.Map // app name to the *sync.Mutex its data writes hold
 	fares       fareDesk
+	bg          bgDesk
 }
 
 func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *Health, b *builder.Builder, reload func() error, logger *log.Logger) (*Server, error) {
@@ -122,6 +123,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /_api/builder/apps/{name}/errors", s.builderClearErrors)
 	api.HandleFunc("POST /_api/llm", s.llmAsk)
 	api.HandleFunc("POST /_api/speech", s.speechSay)
+	api.HandleFunc("GET /_api/background", s.backgroundStatus)
 	api.HandleFunc("GET /_api/fares", s.faresStatus)
 	api.HandleFunc("POST /_api/fares/check", s.faresCheck)
 	api.HandleFunc("GET /_api/editor", s.editorCheck)
