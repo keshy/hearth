@@ -160,14 +160,14 @@ export function staff(raga, given, o = {}) {
         if (n.o > 0) g += `<circle class="oct" cx="${px + 8}" cy="${line + 29}" r="2"/>`;
       } else if (script !== "none") {
         const word = script === "tamil" ? SWARAS[n.s].tamil : SWARAS[n.s].name;
-        g += n.held ? `<text class="sw hold" x="${hx}" y="${line + 16}">,</text>` : `<text class="sw" x="${hx}" y="${line + 16}">${esc(word)}${n.a ? (n.a < 0 ? "♭" : "♯") : ""}</text>`;
+        g += n.held ? `<text class="sw hold" x="${hx}" y="${line + 16}">,</text>` : `<text class="sw" x="${hx}" y="${line + 16}">${esc(word)}${n.a && !o.full ? (n.a < 0 ? "♭" : "♯") : ""}</text>`;
         // Carnatic marks: a dot above or below for the octave, a line above
         // for double speed, a comma for each beat held.
         if (n.o > 0 && !n.held) g += `<circle class="oct" cx="${hx}" cy="${line - 1}" r="1.7"/>`;
-        if (n.o < 0 && !n.held) g += `<circle class="oct" cx="${hx}" cy="${line + 22}" r="1.7"/>`;
+        if (n.o < 0 && !n.held) g += `<circle class="oct" cx="${hx}" cy="${line + 21}" r="1.7"/>`;
         if (n.d < 1) g += `<line class="fast" x1="${hx - 11}" x2="${hx + (beam[i] === "a" ? width(i) - 8 : 11)}" y1="${line - 4}" y2="${line - 4}"/>`;
         for (let k = 1; k < n.d; k++) g += `<text class="sw hold" x="${hx + 10 + k * 14}" y="${line + 16}">${k + 1 > n.d ? ";" : ","}</text>`;
-        if (o.full) g += `<text class="full" x="${hx}" y="${line + 31}">${sthana(raga, n.s)}</text>`;
+        if (o.full) g += `<text class="full" x="${hx}" y="${line + 33.5}">${sthana(raga, n.s, n.a)}</text>`;
       }
       if (o.letters && o.hide !== "swaras" && !n.held) g += `<text class="west" x="${kid ? px + 8 : hx}" y="${line + names - 2}">${s.name}</text>`;
       const w = n.held ? -1 : o.words?.findIndex((x) => x.at === n.i) ?? -1;
@@ -280,7 +280,7 @@ export function keyboard(raga, sa, { kid = false, script = "latin", from = sa - 
   const w = 100 / whites.length;
   const label = (m) => {
     const at = m - sa, pc = ((at % 12) + 12) % 12;
-    const s = Object.keys(raga.notes).find((k) => raga.notes[k] === pc);
+    const s = Object.keys(raga.notes).find((k) => raga.notes[k] === pc) || raga.extra?.find((x) => raga.notes[x.s] + x.a === pc)?.s;
     if (!s || (only && !only.includes(at))) return "";
     const o = Math.floor(at / 12);
     const word = script === "tamil" ? SWARAS[s].tamil : SWARAS[s].name;

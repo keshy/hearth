@@ -154,7 +154,7 @@ export class Sound {
 
   // ---------- tanpura ----------
 
-  // Four strings, Pa (or Ma, for ragas without Pa), high Sa twice, low Sa,
+  // Four strings, Pa (or for ragas without Pa, Ma or Ni), high Sa twice, low Sa,
   // round and round. Each pluck's overtones swell one after another, which is
   // the buzz of the thread under a real one's strings.
   async drone(on, sa = 60, raga = null, level = 0.5) {
@@ -162,7 +162,7 @@ export class Sound {
     const c = this.ctx;
     if (!on) { this.droneGain.gain.setTargetAtTime(0, c.currentTime, 0.15); return; }
     const base = 36 + ((((Math.round(sa) % 12) + 12) % 12) + 12 * (sa % 12 > 7 ? 0 : 1));
-    const first = raga && raga.notes.P === undefined ? raga.notes.M : 7;
+    const first = !raga ? 7 : firstString(raga);
     const id = `${base}/${first}`;
     if (this.droneId !== id) {
       this.droneId = id;
@@ -180,6 +180,12 @@ export class Sound {
   }
 }
 
+// Pa if the raga has it, or the plain Ma. A sharp Ma would sour the whole
+// drone, so then it's a high Ni, or Sa once more.
+export function firstString({ notes }) {
+  return notes.P === 7 ? 7 : notes.M === 5 ? 5 : notes.N === 11 ? 11 : 12;
+}
+
 // flat spells ornaments out as short plain notes.
 export function flat(raga, notes) {
   const scale = ladder(raga, -24, 36);
@@ -187,11 +193,11 @@ export function flat(raga, notes) {
     const at = scale.findIndex((x) => x.s === n.s && x.o === (n.o || 0));
     if (n.g === "slide" && n.d >= 0.5) {
       const from = i && semis(raga, notes[i - 1]) !== semis(raga, n) ? notes[i - 1] : scale[at - 1];
-      return [{ s: from.s, o: from.o || 0, d: 0.25 }, { ...n, g: undefined, d: n.d - 0.25 }];
+      return [{ s: from.s, o: from.o || 0, a: from.a, d: 0.25 }, { ...n, g: undefined, d: n.d - 0.25 }];
     }
     if (n.g === "shake" && n.d >= 1 && scale[at + 1]) {
       const out = [];
-      for (let t = 0; t < n.d - 0.01; t += 0.25) out.push({ ...((t * 4) % 2 ? scale[at + 1] : { s: n.s, o: n.o || 0 }), d: 0.25 });
+      for (let t = 0; t < n.d - 0.01; t += 0.25) out.push({ ...((t * 4) % 2 ? scale[at + 1] : { s: n.s, o: n.o || 0, a: n.a }), d: 0.25 });
       return out;
     }
     return [{ ...n, g: undefined }];

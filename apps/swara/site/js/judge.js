@@ -161,11 +161,11 @@ export function transcribe(raga, frames, max = 24) {
     const around = at.slice(Math.max(0, k - 2), k + 3).map((f) => f.at - o);
     const n = nearest(raga, median(around));
     const last = runs[runs.length - 1];
-    if (last && last.n.s === n.s && last.n.o === n.o && !at[k].fresh) last.count++;
+    if (last && last.n.s === n.s && last.n.o === n.o && last.n.a === n.a && !at[k].fresh) last.count++;
     else runs.push({ n, count: 1 });
   }
   const real = runs.filter((r) => r.count >= 5);
   if (!real.length) return [];
   const beat = Math.max(8, median(real.map((r) => r.count)));
-  return real.slice(0, max).map((r) => ({ s: r.n.s, o: Math.max(-1, Math.min(1, r.n.o)), d: Math.max(0.5, Math.min(4, Math.round((r.count / beat) * 2) / 2)) }));
+  return real.slice(0, max).map((r) => ({ s: r.n.s, ...(r.n.a && { a: r.n.a }), o: Math.max(-1, Math.min(1, r.n.o)), d: Math.max(0.5, Math.min(4, Math.round((r.count / beat) * 2) / 2)) }));
 }

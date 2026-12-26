@@ -7,7 +7,7 @@ import { stepById, TUNES } from "./path.js";
 
 export const newProgress = () => ({ step: "three", seen: {}, done: {}, marks: {}, level: {}, log: {}, songs: {}, turns: 0, stars: 0, days: [] });
 
-const key = (n) => n.s + (n.o > 0 ? "'" : n.o < 0 ? "." : "");
+const key = (n) => n.s + (n.a ? (n.a < 0 ? "b" : "#") : "") + (n.o > 0 ? "'" : n.o < 0 ? "." : "");
 const name = (n) => (n.o > 0 ? "high " : n.o < 0 ? "low " : "") + SWARAS[n.s].name;
 
 // ---------- remembering ----------
@@ -112,7 +112,7 @@ export function valid(step, text, { little = false } = {}) {
   if (!notes || notes.length < 2 || notes.length > (little ? 6 : 14)) return null;
   const raga = ragaById(step.raga);
   for (const n of notes) {
-    if (raga.notes[n.s] === undefined || ![0.5, 1, 1.5, 2, 3, 4].includes(n.d)) return null;
+    if (raga.notes[n.s] === undefined || (n.a && !raga.extra?.some((x) => x.s === n.s && x.a === n.a)) || ![0.5, 1, 1.5, 2, 3, 4].includes(n.d)) return null;
     const at = semis(raga, n);
     if (at < step.low || at > step.high) return null;
     if (n.g && !step.gamaka) delete n.g;
@@ -279,7 +279,7 @@ export async function reply({ player, raga, theirs, ms = 6000 }) {
   const out = await llm({
     system: `You are a South Indian music guru improvising with a learner in raga ${raga.name}: they play a phrase, you answer it. ${HOW} Reply as JSON: {"say": "...", "phrase": "..."}`,
     prompt: `${player.name} made up: ${write(theirs)}
-Answer with a phrase of ${little ? "4 to 6" : "6 to 10"} notes, using only ${ladder(raga, 0, 12).map(key).join(" ")}. Pick up something they did (a turn, a rhythm, their last notes), change it, and come home to S or P. No slides or shakes.
+Answer with a phrase of ${little ? "4 to 6" : "6 to 10"} notes, using only ${ladder(raga, 0, 12, true).map(key).join(" ")}.${raga.up ? ` This raga goes up ${raga.up} and down ${raga.down}.` : ""} Pick up something they did (a turn, a rhythm, their last notes), change it, and come home to S or P. No slides or shakes.
 "say": ${little ? "at most 8 simple words" : "at most 22 words"}: what you noticed in theirs and what you did with it.`,
   }, ms);
   const notes = valid({ raga: raga.id, low: 0, high: 12 }, out.phrase);
@@ -288,11 +288,12 @@ Answer with a phrase of ${little ? "4 to 6" : "6 to 10"} notes, using only ${lad
 }
 
 // ask answers any question about music, with things to hear and see.
-export async function ask({ player, question, chat, step }) {
-  const ids = "shankarabharanam (major scale), mayamalavagowla, mohanam, hamsadhwani, kalyani, kharaharapriya, hindolam";
+// about is a raga they came from reading about, with what its page says.
+export async function ask({ player, question, chat, step, about = null }) {
+  const ids = "shankarabharanam (major scale), mayamalavagowla, mohanam, hamsadhwani, kalyani, kharaharapriya, hindolam" + (about ? `, ${about.raga.id} (going up ${about.raga.up}, down ${about.raga.down}; # and b after a letter mark its second form)` : "");
   const out = await llm({
     system: `You are a warm, precise music teacher at home in both Carnatic and Western music. Explain each in terms of the other. The learner is a beginner${player.kind === "little" ? ", a small child with a grown-up reading" : ""}. Be correct; if you aren't sure, say so. Short paragraphs, plain words, at most 130 words, **bold** for key words. When hearing it would help, add examples. ${HOW} Example ragas available: ${ids}. Only use swaras the raga has. If a question needs another raga or a chord, explain in words. Reply as JSON: {"answer": "...", "examples": [{"label": "...", "raga": "id", "phrase": "..."}]} with 0 to 3 examples.`,
-    prompt: `${player.name} is on the lesson "${step.name}".\n${chat.slice(-6).map((m) => `${m.me ? "Learner" : "You"}: ${m.text}`).join("\n")}\nLearner: ${question}`,
+    prompt: `${player.name} is ${about ? `reading about the raga ${about.raga.name}. The page says: ${about.says}\nDon't contradict it, and don't guess at names, dates or songs you aren't sure of.` : `on the lesson "${step.name}".`}\n${chat.slice(-6).map((m) => `${m.me ? "Learner" : "You"}: ${m.text}`).join("\n")}\nLearner: ${question}`,
     maxTokens: 2000, temperature: 0.4,
   }, 30000);
   const examples = (Array.isArray(out.examples) ? out.examples : []).slice(0, 3).map((e) => {

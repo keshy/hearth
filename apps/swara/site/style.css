@@ -131,6 +131,16 @@ main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .msg figure { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); } .msg figcaption { font-weight: 600; } .msg figcaption .muted { font-weight: 400; } .msg .sheet { min-height: 0; place-items: start; } .msg .small { min-height: 36px; min-width: 40px; }
 .ask-form { position: sticky; bottom: 0; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--bg); }
 
+.ragas a { gap: 12px; } .ragas b { font-size: 17px; } .ragas .ta { font-size: 15px; } .ragas .grow { min-width: 0; } .ragas .swaras { font: 600 12.5px var(--font-sans); letter-spacing: 0.04em; color: var(--faint); }
+.outline { width: 66px; flex: none; } .outline polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .ragas .done .outline polyline { stroke: var(--ok); }
+.group { font: 600 18px var(--font-display); margin: 20px 0 8px; } .group small { font: 400 14px var(--font-sans); color: var(--muted); } .more { margin: 14px auto 0; display: flex; }
+.raga h3 { font: 600 20px var(--font-display); margin: 0; } .raga h4 { font-size: 15px; margin: 6px 0 0; } .raga .card > p { margin: 0; line-height: 1.55; } .raga .full-line { width: 100%; margin: 0; }
+.ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; } .facts, .works { margin: 0; padding-left: 20px; line-height: 1.6; } .works small { color: var(--muted); } .works.first { font-size: 17px; }
+.works a { display: inline-block; padding: 3px 0; } a.pill, summary.pill { display: inline-flex; align-items: center; padding: 0 14px; border: 1px solid var(--line); text-decoration: none; color: var(--fg); cursor: pointer; }
+.rest[open] { width: 100%; } .rest[open] summary { margin-bottom: 8px; } .rest summary { list-style: none; } .rest summary::-webkit-details-marker { display: none; }
+.with { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); padding: 14px; border-radius: 14px; background: var(--bg-2); } .with p { margin: 0; } .with { scroll-margin-top: 76px; } .turn-now { font-size: 19px; } .turn-now small { color: var(--muted); }
+.key.next { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 3; } .key.w.next { background: #ffe9c6; } .key.b.next { background: #7a4022; }
+
 /* ---- bhajans ---- */
 .big-h { font: 600 24px var(--font-display); margin: 0; }
 .songs .done .medal { background: var(--ok-soft); } .steps small.mine { color: var(--accent); }

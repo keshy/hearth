@@ -2,23 +2,23 @@
 // who's learning, the path, exploring ragas, questions, and settings.
 
 import { load, save, remove } from "../lib/data.js";
-import { RAGAS, ragaById, ladder, parse, write, semis, SWARAS, sthana, staffNote, keySignature } from "./theory.js";
+import { RAGAS, ragaById, parse } from "./theory.js";
 import { STEPS, stepById, TUNES } from "./path.js";
-import { staff, keyboard } from "./draw.js";
+import { staff } from "./draw.js";
 import { Sound, SOUNDS } from "./sound.js";
 import { Ear } from "./ear.js";
 import { Talk } from "./talk.js";
-import { transcribe } from "./judge.js";
-import { newProgress, ask, answer, reply } from "./guru.js";
+import { newProgress, ask } from "./guru.js";
 import { startLesson } from "./lesson.js";
 import { library, startSong } from "./bhajans.js";
+import { explore, questions } from "./explore.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main");
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 export const rich = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>").replace(/\n+/g, "<br><br>");
 const today = () => new Date().toLocaleDateString("en-CA");
-const KEYS = ["C", "C♯/D♭", "D", "E♭", "E", "F", "F♯/G♭", "G", "A♭", "A", "B♭", "B"];
+export const KEYS = ["C", "C♯/D♭", "D", "E♭", "E", "F", "F♯/G♭", "G", "A♭", "A", "B♭", "B"];
 export const keyName = (m) => KEYS[((m % 12) + 12) % 12];
 
 const sound = new Sound(), ear = new Ear(sound), talk = new Talk(sound);
@@ -64,6 +64,7 @@ async function choose(player) {
   try { app.progress = Object.assign(newProgress(), await load(`p-${player.id}`, {})); } catch (e) { warn(e); app.progress = newProgress(); }
   try { localStorage.setItem(seenKey, player.id); } catch { /* private */ }
   app.chat = [];
+  app.about = null;
 }
 
 // ---------- places ----------
@@ -99,7 +100,7 @@ async function route() {
   if (["path", "learn", "bhajans"].includes(place)) { await refresh(); if (my !== routes) return; }
   if (place === "path") return path();
   if (place === "bhajans") return id ? startSong(app, id) : library(app);
-  if (place === "explore") return explore();
+  if (place === "explore") return explore(app, id);
   if (place === "ask") return asking();
   const step = stepById(id || app.progress.step);
   if (app.progress.step !== step.id) { app.progress.step = step.id; app.keep(); }
@@ -156,7 +157,7 @@ export function guruFace() {
   </svg>`;
 }
 
-function flash(n) { n.classList.add("now"); setTimeout(() => n.classList.remove("now"), 600); }
+export function flash(n) { n.classList.add("now"); setTimeout(() => n.classList.remove("now"), 600); }
 
 function newcomer() {
   const p = { ...DEFAULTS, id: "", name: "" };
@@ -262,113 +263,6 @@ function path() {
   main.onclick = null;
 }
 
-// ---------- exploring ----------
-
-const ex = { raga: "shankarabharanam", sa: 60, full: true, mine: [] };
-function explore() {
-  const draw = () => {
-    const r = ragaById(ex.raga), scale = ladder(r), pl = app.player;
-    const key = keySignature(ex.sa);
-    const names = scale.slice(0, -1).map((n) => staffNote(r, n, ex.sa).name).join(" ");
-    const major = { S: 0, R: 2, G: 4, M: 5, P: 7, D: 9, N: 11 };
-    const diff = "SRGMPDN".split("").map((s) => (r.notes[s] === undefined ? `no ${SWARAS[s].name}` : r.notes[s] < major[s] ? `${SWARAS[s].name} lowered` : r.notes[s] > major[s] ? `${SWARAS[s].name} raised` : "")).filter(Boolean);
-    main.innerHTML = `<div class="page wide">
-      <section class="card stack"><h2>One raga, on both maps</h2>
-        <div class="row wrap chips">${RAGAS.map((x) => `<button type="button" class="pill" data-raga="${x.id}" aria-pressed="${x.id === ex.raga}">${x.name}</button>`).join("")}</div>
-        <div class="raga-head"><h3>${r.name} <span class="ta">${r.tamil}</span></h3><p>${esc(r.west)} <span class="muted">It feels ${r.mood}.</span></p></div>
-        <div class="sheet" id="ex-staff">${staff(r, scale, { sa: ex.sa, script: pl.script, letters: true, full: true, plain: true, across: main.clientWidth - 70, tap: true, scale: 1.7 })}</div>
-        <div class="row wrap"><button type="button" data-run="up">▶ Up and down</button><button type="button" class="ghost" data-run="raga">▶ As a raga, with gamakas</button>
-          <label class="inline">Sound <select id="ex-sound">${SOUNDS.map(([k, n]) => `<option value="${k}" ${k === pl.sound ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-          <label class="inline">Sa is <select id="ex-sa">${KEYS.map((k, i) => `<option value="${60 + i}" ${ex.sa === 60 + i ? "selected" : ""}>${k}</option>`).join("")}</select></label></div>
-        <p class="hint">With Sa on ${keyName(ex.sa)} the notes are <b>${names}</b>${key.letters.length ? `, with ${key.letters.length} ${key.sign > 0 ? "sharp" : "flat"}${key.letters.length > 1 ? "s" : ""} at the start of each line` : ""}. ${diff.length ? `Next to a major scale: ${diff.join(", ")}.` : "That is exactly a major scale."} The swaras stay the same whatever Sa is, and that's their great convenience. The staff shows real pitch, and that's its.</p>
-        ${keyboard(r, ex.sa, { script: pl.script })}
-      </section>
-      <section class="card stack"><h2>Make something up, and see it written</h2>
-        <p class="muted">${pl.input === "screen" ? "Play on the keys above." : pl.input === "voice" ? `Sing in ${r.name}, from your own Sa.` : `Play in ${r.name} on your keyboard, from C.`} I'll write it both ways.</p>
-        <div class="sheet" id="mine">${mineHTML()}</div>
-        <div class="row wrap"><button type="button" data-free>${ex.busy ? "◼ That's it" : "● Start"}</button><button type="button" class="ghost" data-mine="play" ${ex.mine.length ? "" : "disabled"}>▶ Play it back</button><button type="button" class="ghost" data-mine="answer" ${ex.mine.length ? "" : "disabled"}>Guru, answer me</button></div>
-        <p class="status" id="ex-say" role="status">${esc(ex.say || "")}</p></section></div>`;
-  };
-  const mineHTML = () => (ex.mine.length ? staff(ragaById(ex.raga), ex.mine, { script: app.player.script, letters: true, across: main.clientWidth - 70, scale: 1.5 }) : `<p class="empty">${ex.busy ? "Listening…" : "Nothing yet."}</p>`);
-  ex.busy = false;
-  const mySa = () => (app.player.input === "voice" ? app.player.sa : app.player.input === "screen" ? ex.sa : 60);
-  const play = async (notes, el, sa = ex.sa) => {
-    sound.stopAll();
-    const r = ragaById(ex.raga);
-    sound.wake();
-    if (app.player.drone) sound.drone(true, sa, r, 0.35);
-    const p = await sound.play(r, notes, { sa, beat: 0.6, sound: app.player.sound });
-    follow(sound, p, $(el));
-    await p.done;
-    setTimeout(() => { if (!sound.playing.size) sound.drone(false); }, 1500);
-  };
-  ear.onKey = (m, from, down) => {
-    if (from === "midi" && down) sound.key(m);
-    $(`.key[data-midi="${m}"]`)?.classList.toggle("down", down);
-  };
-  draw();
-  main.onchange = (e) => {
-    if (e.target.id === "ex-sound") app.change({ sound: e.target.value });
-    if (e.target.id === "ex-sa") { ex.sa = Number(e.target.value); draw(); }
-  };
-  main.onpointerdown = (e) => {
-    const k = e.target.closest(".key");
-    if (!k) return;
-    sound.key(Number(k.dataset.midi), app.player.sound).catch(() => {});
-    ear.down(Number(k.dataset.midi));
-    const up = () => { ear.up(Number(k.dataset.midi)); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
-    addEventListener("pointerup", up);
-    addEventListener("pointercancel", up);
-  };
-  main.onclick = async (e) => {
-    const t = e.target;
-    const pick = t.closest("[data-raga]");
-    if (pick) { ear.stop("left"); ex.busy = false; ex.raga = pick.dataset.raga; ex.mine = []; ex.say = ""; sound.stopAll(); return draw(); }
-    const n = t.closest("#ex-staff [data-i]");
-    const r = ragaById(ex.raga), scale = ladder(r);
-    if (n) { flash(n); return sound.play(r, [{ ...scale[n.dataset.i], d: 1 }], { sa: ex.sa, beat: 0.8, sound: app.player.sound }).catch(() => {}); }
-    const run = t.closest("[data-run]")?.dataset.run;
-    if (run === "up") return play([...scale, ...[...scale].reverse().slice(1)], "#ex-staff");
-    if (run === "raga") return play(phraseOf(r), "#none");
-    if (t.closest("[data-free]")) {
-      if (ex.busy) return ear.stop("done");
-      ex.busy = true; ex.mine = []; ex.say = ""; draw();
-      sound.wake(); sound.stopAll(); sound.drone(false);
-      const keys = app.player.input === "screen" || (app.player.input === "real" && (await ear.openMidi()));
-      if (!keys) try { await ear.openMic(); } catch (err) { ex.busy = false; ex.say = micTrouble(err); return draw(); }
-      const got = await ear.listen({ raga: r, sa: mySa(), keys });
-      if (got.reason === "left") return;
-      ear.closeMic();
-      ex.busy = false;
-      ex.mine = transcribe(r, got.frames);
-      ex.say = ex.mine.length ? "" : "I didn't hear any notes. Try again, a little louder.";
-      return draw();
-    }
-    const m = t.closest("[data-mine]")?.dataset.mine;
-    if (m === "play") return play(ex.mine, "#mine", mySa());
-    if (m === "answer") {
-      t.closest("button").disabled = true;
-      $("#ex-say").textContent = "Thinking…";
-      let a;
-      try { a = await reply({ player: app.player, raga: r, theirs: ex.mine }); } catch { a = { say: "I took your last notes a step down, and came home to Sa.", notes: answer(r, ex.mine) }; }
-      if (!$("#ex-say") || ex.raga !== r.id) return;
-      ex.mine = a.notes;
-      ex.say = a.say;
-      draw();
-      return play(a.notes, "#mine", mySa());
-    }
-  };
-  app.stop = () => { main.onpointerdown = main.onchange = null; ex.busy = false; };
-}
-
-// phraseOf is a short passage with ornaments, to show what a raga does that
-// its scale can't: every raga here has notes it likes to dwell on.
-const TASTE = {
-  shankarabharanam: "S:2 R /G:2 M P:2 D~:2 P M G~:2 R S:3", mayamalavagowla: "S:2 R~ G:2 M P:2 D~:2 P M G:2 R~:2 S:3", mohanam: "S R /G:2 P /D:2 S':2 D~:2 P G:2 R~ S:3",
-  hamsadhwani: "S R /G:2 P N~:2 S':3 N P G~:2 R S:3", kalyani: "S R /G:2 M~:2 P:2 D~ N S':2 N D P M~:2 G R S:3", kharaharapriya: "S R:2 G~:2 R S P:2 D N~:2 D P M G~:2 R S:3", hindolam: "S /G:2 M:2 D~:2 N S':2 N~ D M:2 G~:2 S:3",
-};
-const phraseOf = (r) => parse(TASTE[r.id]);
-
 // follow lights each note of a drawing as it sounds.
 export function follow(snd, p, el, onStep) {
   if (!el) return;
@@ -389,9 +283,12 @@ export function follow(snd, p, el, onStep) {
 
 const IDEAS = ["What is a gamaka, and why can't a piano play one?", "How is a raga different from a scale?", "Why does Carnatic music start with Mayamalavagowla?", "How do I read notes on the staff quickly?", "What's the difference between Mohanam and Hamsadhwani?", "What's a tala, and how does it compare with 4/4?"];
 function asking() {
+  // Set when they came from a raga's page, and kept for this conversation.
+  const about = app.about;
   const draw = () => {
     main.innerHTML = `<div class="page ask"><section class="chat" aria-live="polite">
-      ${app.chat.length ? "" : `<div class="ask-top">${guruFace()}<h2>Ask me anything about music</h2><p class="muted">I'll answer with things you can hear and see.</p><div class="ideas">${IDEAS.map((q) => `<button type="button" class="ghost" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div></div>`}
+      ${about ? `<div class="row wrap"><a class="pill button ghost" href="#/explore/${about.raga.id}">‹ ${esc(about.raga.name)}</a><button type="button" class="quiet small" data-other>Ask about something else</button></div>` : ""}
+      ${app.chat.length ? "" : `<div class="ask-top">${guruFace()}<h2>${about ? `Ask me about ${esc(about.raga.name)}` : "Ask me anything about music"}</h2><p class="muted">I'll answer with things you can hear and see.${about ? " I'm less sure of the rare ragas, so check anything important with a teacher." : ""}</p><div class="ideas">${(about ? questions(about.raga) : IDEAS).map((q) => `<button type="button" class="ghost" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div></div>`}
       ${app.chat.map((m, k) => `<article class="msg ${m.me ? "me" : ""}">${m.wait ? '<p class="dots" aria-label="Thinking"><i></i><i></i><i></i></p>' : `<p>${rich(m.text)}</p>`}${(m.examples || []).map((x, j) => `<figure id="x-${k}-${j}"><figcaption><button type="button" class="small" data-x="${k}/${j}">▶</button> ${esc(x.label)} <span class="muted">${ragaById(x.raga).name}</span></figcaption><div class="sheet">${staff(ragaById(x.raga), parse(x.phrase), { script: app.player.script, letters: true, across: Math.min(620, main.clientWidth - 60), scale: 1.35 })}</div></figure>`).join("")}</article>`).join("")}
       </section><form class="row ask-form"><input name="q" placeholder="Ask about any note, raga or symbol" autocomplete="off" aria-label="Your question" maxlength="400"><button>Ask</button></form></div>`;
     $("form", main).onsubmit = (e) => { e.preventDefault(); send(new FormData(e.target).get("q")); };
@@ -404,7 +301,7 @@ function asking() {
     const chat = app.chat;
     chat.push({ me: true, text: q }, wait);
     draw();
-    try { Object.assign(wait, await ask({ player: app.player, question: q, chat: before, step: stepById(app.progress.step) })); }
+    try { Object.assign(wait, await ask({ player: app.player, question: q, chat: before, step: stepById(app.progress.step), about })); }
     catch (e) { wait.text = /429/.test(e.message) ? "That's a lot of questions at once. Give me a few minutes." : "I can't think just now, because the house's AI isn't answering. Try again in a little while. Lessons still work without it."; }
     wait.wait = false;
     if (location.hash.startsWith("#/ask") && app.chat === chat) draw();
@@ -413,6 +310,7 @@ function asking() {
   main.onclick = async (e) => {
     const q = e.target.closest("[data-q]");
     if (q) return send(q.dataset.q);
+    if (e.target.closest("[data-other]")) { app.about = null; app.chat = []; return asking(); }
     const x = e.target.closest("[data-x]");
     if (!x) return;
     const [k, j] = x.dataset.x.split("/").map(Number), eg = app.chat[k].examples[j];

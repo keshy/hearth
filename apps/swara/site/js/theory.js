@@ -30,31 +30,39 @@ export const RAGAS = [
   raga("kharaharapriya", "Kharaharapriya", "கரகரப்ரியா", { S: 0, R: 2, G: 3, M: 5, P: 7, D: 9, N: 10 }, "The Dorian scale: a minor sound with a bright 6th.", "tender and a little sad"),
   raga("hindolam", "Hindolam", "ஹிந்தோளம்", { S: 0, G: 3, M: 5, D: 8, N: 10 }, "Five notes with no 2nd and no 5th: C, E flat, F, A flat, B flat.", "deep and quiet, like night"),
 ];
-export const ragaById = (id) => RAGAS.find((r) => r.id === id) || RAGAS[0];
+// The rest of them (ragas.js) join in here once Explore has fetched them.
+const more = new Map();
+export const learn = (r) => more.set(r.id, r);
+export const ragaById = (id) => RAGAS.find((r) => r.id === id) || more.get(id) || RAGAS[0];
 
 // Which of the twelve notes a swara is in this raga, as it's named: R1, G3…
 const STHANA = { S: { 0: "S" }, R: { 1: "R1", 2: "R2", 3: "R3" }, G: { 2: "G1", 3: "G2", 4: "G3" }, M: { 5: "M1", 6: "M2" }, P: { 7: "P" }, D: { 8: "D1", 9: "D2", 10: "D3" }, N: { 9: "N1", 10: "N2", 11: "N3" } };
-export const sthana = (r, s) => STHANA[s][r.notes[s]];
+export const sthana = (r, s, a = 0) => STHANA[s][r.notes[s] + a];
 
 // A note can step outside its raga: a is -1 for its flat, 1 for its sharp.
 export const semis = (r, n) => r.notes[n.s] + (n.a || 0) + 12 * (n.o || 0);
 export const beats = (notes) => notes.reduce((t, n) => t + n.d, 0);
 
-// ladder is a raga's notes from low to high, in the octaves asked for.
-export function ladder(r, from = 0, to = 12) {
+// ladder is a raga's notes from low to high, in the octaves asked for. Some
+// ragas use two forms of a swara: all brings in the second (r.extra) too.
+export function ladder(r, from = 0, to = 12, all = false) {
   const out = [];
   for (let o = -2; o <= 3; o++) for (const s of LETTERS) if (r.notes[s] !== undefined) {
     const n = { s, o, d: 1 };
     const at = semis(r, n);
     if (at >= from && at <= to) out.push(n);
+    if (all) for (const x of r.extra || []) if (x.s === s) {
+      const m = { ...n, a: x.a }, k = semis(r, m);
+      if (k >= from && k <= to) out.push(m);
+    }
   }
-  return out;
+  return all ? out.sort((a, b) => semis(r, a) - semis(r, b)) : out;
 }
 
 // nearest is the raga's note closest to so many semitones above Sa.
 export function nearest(r, at) {
   let best = null;
-  for (const n of ladder(r, at - 7, at + 7)) if (!best || Math.abs(semis(r, n) - at) < Math.abs(semis(r, best) - at)) best = n;
+  for (const n of ladder(r, at - 7, at + 7, true)) if (!best || Math.abs(semis(r, n) - at) < Math.abs(semis(r, best) - at)) best = n;
   return best;
 }
 
