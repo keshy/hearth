@@ -985,6 +985,7 @@ async function refreshProfiles() {
     state.profilesError = "Profiles are saved on the home server, which isn't reachable right now.";
   }
   renderProfiles();
+  consultant.refresh();
 }
 
 async function saveProfile(asNew) {
@@ -1101,7 +1102,10 @@ for (const b of document.querySelectorAll(".seg button")) {
 $("t-lines").addEventListener("change", (e) => { state.lines = e.target.checked; drawChart(); });
 $("t-trines").addEventListener("change", (e) => { state.trines = e.target.checked; recompute(); });
 
-const consultant = mountConsultant({ subject: consultSubject });
+const consultant = mountConsultant({
+  subject: consultSubject,
+  people: () => [...state.profiles.map((p) => ({ name: p.name, open: () => openProfile(p) })), ...PEOPLE.map((ex) => ({ name: `${ex.name} (famous)`, open: () => openExample(ex) }))],
+});
 fromURL();
 const q0 = new URLSearchParams(location.search);
 const ex0 = exampleById(q0.get("ex"));

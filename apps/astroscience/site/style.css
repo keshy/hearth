@@ -429,9 +429,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .jo-send { flex: none; width: 2.4rem; height: 2.4rem; border-radius: 50%; border: 0; background: var(--gold); color: var(--on-gold); font-size: 1rem; cursor: pointer; }
 .jo-send:disabled { opacity: 0.4; cursor: wait; }
 .jo-foot { margin: 0; padding: 0.15rem 0.9rem 0.6rem; font-size: 0.72rem; color: var(--muted); line-height: 1.35; }
-@media (max-width: 640px) {
-  .jo-fab-label { display: none; }
-  .jo-fab { padding: 0.8rem; }
+.jo-form[hidden], .jo-icon[hidden] { display: none; }
+@media (max-width: 640px), (max-height: 480px) {
+  .foot { padding-bottom: 5rem; }
   .jo-panel { inset: 0; width: 100%; height: 100%; height: 100dvh; border-radius: 0; border: 0; }
   .jo-panel:not([hidden]) ~ .jo-fab, .jo-fab.open { display: none; }
 }

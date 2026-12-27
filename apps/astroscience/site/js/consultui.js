@@ -69,24 +69,26 @@ function rich(text) {
   return blocks;
 }
 
-export function mountConsultant({ subject }) {
+// people() lists the charts to choose from while none is open: [{name, open}].
+export function mountConsultant({ subject, people }) {
   let all = load();
   let current = null; // {key, ...subject}
   let busy = false;
   let open = false;
 
-  const fab = el("button", { type: "button", class: "jo-fab", hidden: "", "aria-expanded": "false", "aria-controls": "jo-panel", title: "Ask the jothidar about this chart" },
+  const fab = el("button", { type: "button", class: "jo-fab", "aria-expanded": "false", "aria-controls": "jo-panel", title: "Ask the jothidar about a chart" },
     el("span", { class: "jo-fab-icon", "aria-hidden": "true", text: "🪔" }), el("span", { class: "jo-fab-label", text: "Ask the jothidar" }));
   const who = el("small", { class: "jo-who" });
   const log = el("div", { class: "jo-log", role: "log", "aria-live": "polite" });
   const input = el("textarea", { rows: "1", maxlength: "1200", placeholder: "Ask about your chart, a period, or remedies…", "aria-label": "Your question" });
   const send = el("button", { type: "submit", class: "jo-send", "aria-label": "Send", text: "➤" });
   const form = el("form", { class: "jo-form" }, input, send);
+  const again = el("button", { type: "button", class: "jo-icon", title: "Start a new conversation", "aria-label": "New conversation", onclick: () => reset() }, "↺");
   const panel = el("section", { class: "jo-panel", id: "jo-panel", role: "dialog", "aria-label": "Jothidar consultation", hidden: "" },
     el("header", { class: "jo-head" },
       el("span", { class: "jo-avatar", "aria-hidden": "true", text: "🪔" }),
       el("div", { class: "jo-title" }, el("b", { text: "Jothidar" }), who),
-      el("button", { type: "button", class: "jo-icon", title: "Start a new conversation", "aria-label": "New conversation", onclick: () => reset() }, "↺"),
+      again,
       el("button", { type: "button", class: "jo-icon", title: "Close", "aria-label": "Close", onclick: () => toggle(false) }, "✕")),
     log,
     form,
@@ -119,8 +121,18 @@ export function mountConsultant({ subject }) {
     return el("div", { class: "jo-msg jothidar" }, body, last && !busy ? chips(m.followups) : null);
   }
 
+  function choose() {
+    who.textContent = "No chart open yet";
+    const list = people();
+    log.replaceChildren(el("div", { class: "jo-msg jothidar" },
+      el("div", { class: "jo-bubble" }, list.length ? "Vanakkam. Whose chart shall I read? Choose someone, or close this and enter a birth date, time and place." : "Vanakkam. I need a chart to read. Close this and enter a birth date, time and place, then ask me."),
+      list.length ? el("div", { class: "jo-chips" }, list.map((p) => el("button", { type: "button", class: "jo-chip", onclick: p.open }, p.name))) : null));
+    log.scrollTop = 0;
+  }
+
   function render() {
-    if (!current) return;
+    form.hidden = again.hidden = !current;
+    if (!current) return choose();
     who.textContent = current.label;
     log.replaceChildren();
     const list = messages();
@@ -170,11 +182,11 @@ export function mountConsultant({ subject }) {
   }
 
   function toggle(want = !open) {
-    open = want && !!current;
+    open = want;
     panel.hidden = !open;
     fab.setAttribute("aria-expanded", String(open));
     fab.classList.toggle("open", open);
-    if (open) { render(); input.focus(); }
+    if (open) { render(); if (current) input.focus(); }
   }
 
   function grow() {
@@ -194,8 +206,7 @@ export function mountConsultant({ subject }) {
     // Call after the chart on screen changes.
     refresh() {
       const s = subject();
-      fab.hidden = !s;
-      if (!s) { current = null; toggle(false); return; }
+      if (!s) { current = null; if (open) render(); return; }
       const changed = !current || current.key !== s.key;
       current = s;
       if (changed && open && !busy) render();
