@@ -1,11 +1,12 @@
 import { DEFAULTS, addPhoto, checkPrices, forgetPicture, journal, newId, paint, pictureStates, pictureURL, pricesReady, underway } from "./js/store.js";
 import { US_HOLIDAY_NAMES, addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, localToday, season, tripCost, yearOf } from "./js/calendar.js";
+import { daysAway, fillYear, leaveDays, optionsFor, slotsOf, used } from "./js/fill.js";
 import { budgetOf, money, monthlySaving, rough, totals } from "./js/money.js";
 import { TASTE_LABELS, cleanDays, cleanIdeas, daysAsk, ideasAsk, isStale, mapsLink, posterPrompt, stageOf } from "./js/planner.js";
 import { callLLM, jsonIn } from "./js/llm.js";
 import { costOf as costWith, record, watchOf } from "./js/lock.js";
 import { sheetStage } from "./js/sheet.js";
-import { ask, gaveUp, wantsLook, wantsPlan, wantsSheet, wantsTaste } from "./js/worker.js";
+import { ask, gaveUp, wantsAway, wantsLook, wantsPlan, wantsSheet, wantsTaste } from "./js/worker.js";
 import { lockedView, planNow, tripStrip } from "./js/lockview.js";
 
 const $ = (id) => document.getElementById(id);
@@ -38,7 +39,7 @@ const state = {
   prices: {},           // place id -> the flight and hotel prices found for it
   checking: new Set(),  // place ids whose prices are being looked up from this page
   fares: { ready: false, setup: "" },
-  ideas: null, draft: null, foundDays: null, busy: "",
+  ideas: null, draft: null, fill: null, foundDays: null, busy: "",
   me: Number(localStorage.getItem("payanam.me") || 0),
 };
 
@@ -144,7 +145,7 @@ function jobOf(p, what) {
   return { stage: f ? "That try didn't work. Trying again soon…" : "Waiting its turn…" };
 }
 const planJob = (p) => jobOf(p, "plan"), sheetJob = (p) => jobOf(p, "sheet");
-const waiting = (p) => [[wantsPlan(p), "plan"], [wantsSheet(p, today()), "sheet"], [wantsLook(p), "look"]].some(([wants, what]) => wants && !gaveUp(p.failed?.[what]));
+const waiting = (p) => [[wantsPlan(p), "plan"], [wantsSheet(p, today()), "sheet"], [wantsLook(p), "look"], [wantsAway(p, state.settings), "away"]].some(([wants, what]) => wants && !gaveUp(p.failed?.[what]));
 const busyTaste = () => wantsTaste(state.settings) && !gaveUp(state.settings.taste.failed);
 
 const stored = () => JSON.stringify([state.settings, state.days, state.places, state.prices, state.fares]);
@@ -421,7 +422,7 @@ function placeView(v, id) {
   if (p.lock && p.trip && p.status !== "been") page.append(...lockedView(p, lockContext(p)));
   else if (p.status === "wish") {
     const h = horizon();
-    fill(page, planNow(p, { windows: p.trip ? [] : bestWindows(calendar(), { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to), today: today(), sheet: sheetJob(p), ready: state.fares.ready, lock: (w) => lockPlace(id, w), custom: () => $("when")?.scrollIntoView({ behavior: "smooth" }) }));
+    fill(page, planNow(p, { windows: p.trip ? [] : bestWindows(calendar(), { days: daysAway(plan).ideal, months: plan.months, timed: plan.timed }, h.from, h.to), today: today(), sheet: sheetJob(p), ready: state.fares.ready, lock: (w) => lockPlace(id, w), custom: () => $("when")?.scrollIntoView({ behavior: "smooth" }) }));
   }
 
   // The three themes.
@@ -483,6 +484,7 @@ function whenCard(p) {
     el("div", { class: "months", role: "img", "aria-label": plan.months.map((m, i) => `${MONTHS[i]}: ${SEASONS[m]}`).join(", ") }, plan.months.map((m, i) => el("div", { class: `m m${m}`, title: SEASONS[m] }, el("i"), el("span", { text: MONTHS[i] })))),
     el("p", {}, el("b", { text: "Go: " }), plan.best), plan.avoid ? el("p", {}, el("b", { text: "Not then: " }), plan.avoid) : null,
     el("p", {}, el("b", { text: `${plural(plan.days.ideal, "day")} is right` }), plan.days.min !== plan.days.max ? ` (${plan.days.min} at least, ${plan.days.max} if you can). ` : ". ", plan.daysWhy),
+    plan.away ? el("p", {}, el("b", { text: "Getting there: " }), `about ${plural(plan.away.hours, "hour")} each way, door to door${plan.away.extra ? `, so ${plural(daysAway(plan).ideal, "day")} away from home in all` : ""}.`) : null,
     plan.events.length ? el("p", {}, el("b", { text: "Worth timing for: " }), plan.events.map((e) => (e.when ? `${e.title} (${e.when})` : e.title)).join("; ")) : null);
   if (p.status === "been") return card;
   if (p.trip) {
@@ -490,12 +492,12 @@ function whenCard(p) {
     card.append(el("div", { class: `notice ${s >= 1.5 && hit !== false ? "ok" : "warn"} nudge` }, el("span", {}, el("b", { text: `${p.status === "booked" ? "Booked" : "Planned"}: ${niceRange(p.trip.start, p.trip.end)}` }), el("br"), `${SEASONS[Math.round(s)]} time of year${hit === false ? `, but misses ${plan.timed.name}` : hit ? `, in time for ${plan.timed.name}` : ""}, ${costLine(c)}${c.around.length ? `. Uses ${c.around.join(", ")}` : ""}.`),
       p.lock ? null : btn("Clear dates", () => change(p.id, (x) => { x.trip = null; x.status = "wish"; delete x.lockAsked; }), "ghost small")));
   }
-  const wins = bestWindows(cal, { days: plan.days.ideal, months: plan.months, timed: plan.timed }, h.from, h.to);
+  const wins = bestWindows(cal, { days: daysAway(plan).ideal, months: plan.months, timed: plan.timed }, h.from, h.to);
   fill(card, el("h3", { text: p.trip ? "Other times that fit" : "Times that fit your calendar" }),
     wins.length ? el("ul", { class: "list" }, wins.map((w) => el("li", {}, el("div", { class: "grow" }, el("b", { text: niceRange(w.start, w.end) }), el("div", { class: "muted small-text", text: `${SEASONS[Math.round(w.season)]} season, ${costLine(w)}${w.around.length ? ` · ${w.around.join(", ")}` : ""}` })),
       btn("Pick", () => setTrip(p.id, w.start, w.end), "ghost small")))) : el("p", { class: "muted", text: "Nothing in season in the next few years." }));
   const a = el("input", { type: "date", "aria-label": "First day", min: today(), value: p.trip?.start || "" }), b = el("input", { type: "date", "aria-label": "Last day", min: today(), value: p.trip?.end || "" });
-  a.addEventListener("change", () => { if (isDate(a.value) && (!b.value || b.value < a.value)) b.value = addDays(a.value, plan.days.ideal - 1); });
+  a.addEventListener("change", () => { if (isDate(a.value) && (!b.value || b.value < a.value)) b.value = addDays(a.value, daysAway(plan).ideal - 1); });
   card.append(el("form", { class: "row wrap dates", onsubmit: (e) => {
     e.preventDefault();
     if (!isDate(a.value) || !isDate(b.value) || b.value < a.value || daysBetween(a.value, b.value) > 120) { toast("Pick a first day and a last day after it."); return; }
@@ -607,13 +609,15 @@ function yearsView(v) {
   const waiting = ahead().filter((p) => !p.trip && p.plan);
   const num = (label, key, attrs = {}) => el("label", {}, label, el("input", { type: "number", inputmode: "numeric", min: 0, value: s[key] || "", ...attrs, onchange: (e) => {
     const n = Math.max(0, Math.round(Number(e.target.value) || 0));
-    state.draft = null;
+    state.draft = state.fill = null;
     changeSettings((x) => { x[key] = n; });
   } }));
   page.append(el("section", { class: "card stack" }, el("h2", { text: "Fit our list into the calendar" }),
+    el("p", { class: "muted", text: "Fill a year and we'll match places to its long weekends and school breaks, and list the days to ask for at work." }),
     el("div", { class: "form4" }, num("Trips a year", "trips", { max: 12, placeholder: "0" }), num("Leave days a year", "leave", { max: 200, placeholder: "0" }), num(`Budget a year (${cur()})`, "yearBudget", { placeholder: "No limit" }), num(`Saved so far (${cur()})`, "saved", { placeholder: "0" })),
-    el("div", { class: "row wrap" }, waiting.length ? btn(`Suggest dates for ${plural(waiting.length, "place")}`, () => { suggestDates(cal, waiting); draw(true); }) : null,
-      el("span", { class: "muted small-text grow", text: waiting.length ? "Most-wanted places go first. Nothing changes until you accept." : dated().length ? "Every planned place has dates." : "Add places to the wishlist first." })),
+    el("div", { class: "row wrap" }, waiting.length ? btn(`✨ Fill our ${firstOpen(cal)}`, () => fillOut(firstOpen(cal))) : null,
+      waiting.length ? btn(`Spread ${plural(waiting.length, "place")} over the years`, () => { state.fill = null; suggestDates(cal, waiting); draw(true); }, "ghost") : null,
+      el("span", { class: "muted small-text grow", text: waiting.length ? "Nothing changes until you accept." : dated().length ? "Every planned place has dates." : "Add places to the wishlist first." })),
     state.draft ? draftList() : null));
 
   for (let y = firstYear(); y <= lastYear(); y++) page.append(yearCard(y, cal, t));
@@ -623,19 +627,97 @@ function yearsView(v) {
 
 function suggestDates(cal, waiting) {
   const s = state.settings;
-  const shape = (p) => ({ id: p.id, days: p.plan.days.ideal, months: p.plan.months, timed: p.plan.timed, want: want(p), cost: p.plan.currency === cur() ? budgetOf(p.plan).mid : 0 });
+  const shape = (p) => ({ id: p.id, days: daysAway(p.plan).ideal, months: p.plan.months, timed: p.plan.timed, want: want(p), cost: p.plan.currency === cur() ? budgetOf(p.plan).mid : 0 });
   const fixed = dated().map((p) => (p.plan ? { ...shape(p), trip: p.trip } : { id: p.id, days: 1, months: [], want: 0, cost: 0, trip: p.trip }));
   state.draft = fitTrips(cal, [...fixed, ...waiting.map(shape)], { ...horizon(), tripsPerYear: s.trips, leavePerYear: s.leave, yearBudget: s.yearBudget });
+}
+
+// ---------- filling a year ----------
+
+const firstOpen = (cal) => {
+  const { from } = horizon();
+  for (let y = yearOf(from); y < lastYear(); y++) if (slotsOf(cal, y).some((s) => s.start >= from)) return y;
+  return lastYear();
+};
+
+function fillOut(year) {
+  const s = state.settings, cost = (p) => (p.plan?.currency === cur() ? costOf(p).mid : 0);
+  const open = ahead().filter((p) => p.plan && !p.trip && !planJob(p)), ready = open.filter((p) => !wantsAway(p, s));
+  const places = ready.map((p) => ({ id: p.id, days: daysAway(p.plan), months: p.plan.months, timed: p.plan.timed, want: want(p), cost: cost(p) }));
+  const { from } = horizon();
+  state.draft = null;
+  state.fill = { ...fillYear(calendar(), places, dated().map((p) => ({ id: p.id, ...p.trip, cost: cost(p) })), { year, from, leave: s.leave, budget: s.yearBudget }), late: from, unready: open.filter((p) => wantsAway(p, s)).map((p) => p.id) };
+  // Places whose travel time couldn't be found get another go.
+  for (const p of open) if (gaveUp(p.failed?.away)) change(p.id, (x) => ask(x, "away", Date.now())).then(() => watchWork());
+  draw(true);
+  $("fill")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+const longDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const longRange = (a, b) => (a === b ? longDay(a) : `${longDay(a)} – ${longDay(b)}`);
+const daysIn = (a, b) => daysBetween(a, b) + 1;
+
+const EMPTY = {
+  none: "Nothing on our list suits this time of year and length", close: "Too close to another trip", used: "What fits here is already going somewhere else this year",
+  leave: "Not enough leave left", money: "It would go over the yearly budget",
+};
+
+function fillCard(cal) {
+  const f = state.fill, { trips, leave, cost } = used(f), picks = f.slots.filter((s) => s.pick);
+  const typical = f.slots.some((s) => s.typical);
+  const row = (slot, i) => {
+    const { options, why } = optionsFor(f, i), k = slot.pick, planned = slot.planned.map(place).filter(Boolean);
+    const label = `${slot.name}, ${niceRange(slot.start, slot.end)}`;
+    const head = el("div", { class: "muted small-text", text: `${label}${slot.typical ? " (typical dates)" : ""}` });
+    if (!k && !options.length) return el("li", {}, el("div", { class: "grow" }, head, planned.length ? planned.map((p) => el("div", {}, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), ` ${niceRange(p.trip.start, p.trip.end)}, already on the calendar`)) : el("div", { class: "muted", text: `${EMPTY[why]}.` })));
+    const swap = el("select", { class: "swap", "aria-label": `Where to go for ${label}`, onchange: (e) => { slot.pick = options.find((o) => o.id === e.target.value) || null; e.target.blur(); draw(true); } },
+      el("option", { value: "", selected: !k }, "Stay home"), options.map((o) => el("option", { value: o.id, selected: o.id === k?.id }, `${place(o.id)?.plan.flag || ""} ${nameOf(place(o.id) || { ask: "" })}`)));
+    const ideal = k && daysAway(place(k.id).plan).ideal;
+    return el("li", { class: "fill-row" }, el("div", { class: "grow" }, head, planned.map((p) => el("div", { class: "small-text", text: `${nameOf(p)} is already on the calendar, ${niceRange(p.trip.start, p.trip.end)}` })),
+      k ? [el("div", {}, el("b", { text: longRange(k.start, k.end) }), ` · ${plural(k.days, "day")}${k.days < ideal ? ` (${ideal} would be ideal)` : ""}`),
+        el("div", { class: "muted small-text", text: `${SEASONS[Math.round(k.season)]} time of year, ${costLine(k)}${k.cost ? `, ${about(k.cost)}` : ""}` })] : el("div", { class: "muted", text: "Staying home" })), swap);
+  };
+  return el("div", { class: "stack fill", id: "fill" },
+    el("p", {}, el("b", { text: `${plural(trips, "trip")}, ${leave} of ${plural(f.limits.leave, "day")} of leave each${cost ? `, about ${about(cost)}` : ""}.` }),
+      ` ${f.fixed.some((t) => yearOf(t.start) === f.year) ? "That counts what's already on the calendar. " : ""}This is as full as the year gets${trips > state.settings.trips ? `, past your ${plural(state.settings.trips, "trip")} a year` : ""}, so stay home for any that are too much. Breaks are peak season, so real prices may be higher.`),
+    typical ? el("div", { class: "notice warn nudge" }, el("span", { text: "Some school breaks here are typical dates, not your school's. Add the real ones before you ask for leave." }), btn("Add our school's dates", () => { const box = $("own-days"); box?.scrollIntoView({ behavior: "smooth", block: "center" }); box?.focus({ preventScroll: true }); }, "small")) : null,
+    f.unready.length ? el("p", { class: "muted small-text", text: `Not included yet, while we work out how long it takes to get there: ${f.unready.map((id) => nameOf(place(id) || { ask: "" })).join(", ")}. Fill the year again in a minute.` }) : null,
+    el("ul", { class: "list" }, f.slots.map(row)),
+    f.slots.length ? null : el("p", { class: "muted", text: "No holidays or breaks left in this year with six weeks to book." }),
+    picks.length ? leaveList(cal, f.year, picks.map((s) => s.pick)) : null,
+    el("div", { class: "row-end" }, btn("Discard", () => { state.fill = null; draw(); }, "quiet"), picks.length ? btn(`Put ${plural(picks.length, "trip")} on the calendar`, async (e) => {
+      e.target.disabled = true;
+      state.fill = null;
+      let n = 0;
+      for (const { pick } of picks) if (await change(pick.id, (x) => { if (!x.trip) x.trip = { start: pick.start, end: pick.end }; })) n++;
+      if (n) toast(`${plural(n, "trip")} on the calendar.`);
+    }) : null));
+}
+
+// leaveList is what to ask for at work: every working day the year's trips
+// take, those already on the calendar included.
+function leaveList(cal, year, more = []) {
+  const trips = [...dated().filter((p) => yearOf(p.trip.start) === year && p.trip.end >= today()).map((p) => ({ id: p.id, ...p.trip })), ...more].sort((a, b) => a.start.localeCompare(b.start))
+    .map((t) => ({ ...t, name: nameOf(place(t.id)), runs: leaveDays(cal, t.start, t.end) }));
+  const asks = trips.flatMap((t) => t.runs.map((r) => ({ ...r, name: t.name, days: daysIn(r.start, r.end) }))), total = asks.reduce((a, r) => a + r.days, 0);
+  if (!asks.length) return el("p", { class: "muted", text: "No leave needed for these trips." });
+  const text = [`Leave to ask for in ${year} (${plural(total, "day")} each)`, ...asks.map((r) => `${longRange(r.start, r.end)}: ${plural(r.days, "day")}, ${r.name}`), "", "Trips", ...trips.map((t) => `${t.name}: ${longRange(t.start, t.end)}`)].join("\n");
+  return el("div", { class: "leave" }, el("div", { class: "card-head" }, el("h3", { text: `📝 Leave to ask for at work: ${plural(total, "day")} each` }), btn("Copy list", () => copy(text), "ghost small")),
+    el("ul", { class: "plain" }, asks.map((r) => el("li", {}, el("b", { text: longRange(r.start, r.end) }), el("span", { class: "muted", text: ` · ${plural(r.days, "day")} · ${r.name}` })))));
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied. Send it to each other."); } catch { toast("Couldn't copy here. Select the list and copy it instead."); }
 }
 
 function draftList() {
   const d = state.draft;
   return el("div", { class: "stack draft" }, el("ul", { class: "list" }, d.picks.map((k) => place(k.id) && el("li", {}, el("div", { class: "grow" }, el("b", { text: `${place(k.id).plan.flag} ${nameOf(place(k.id))}` }), el("div", { text: niceRange(k.start, k.end) }), el("div", { class: "muted small-text", text: `${SEASONS[Math.round(k.season)]} season, ${costLine(k)}${k.around.length ? ` · ${k.around.join(", ")}` : ""}` })),
-    btn("Leave out", () => { d.picks = d.picks.filter((x) => x !== k); if (!d.picks.length && !d.left.length) state.draft = null; draw(); }, "quiet small"))),
+    btn("Leave out", () => { d.picks = d.picks.filter((x) => x !== k); if (!d.picks.length && !d.left.length) state.draft = state.fill = null; draw(); }, "quiet small"))),
   d.left.map((k) => place(k.id) && el("li", {}, el("div", { class: "grow muted" }, el("b", { text: nameOf(place(k.id)) }), el("div", { class: "small-text", text: `Didn't fit: ${WHY[k.why]}` }))))),
-  el("div", { class: "row-end" }, btn("Discard", () => { state.draft = null; draw(); }, "quiet"), d.picks.length ? btn(`Put ${plural(d.picks.length, "trip")} on the calendar`, async () => {
+  el("div", { class: "row-end" }, btn("Discard", () => { state.draft = state.fill = null; draw(); }, "quiet"), d.picks.length ? btn(`Put ${plural(d.picks.length, "trip")} on the calendar`, async () => {
     const picks = d.picks;
-    state.draft = null;
+    state.draft = state.fill = null;
     for (const k of picks) await change(k.id, (x) => { x.trip = { start: k.start, end: k.end }; });
     toast("On the calendar.");
   }) : null));
@@ -652,20 +734,25 @@ function yearCard(y, cal, t) {
   const starts = trips.filter((p) => yearOf(p.trip.start) === y);
   const leave = starts.reduce((a, p) => a + tripCost(cal, p.trip.start, p.trip.end).leave, 0);
   const cost = t.years.get(y) || 0, over = state.settings.yearBudget && cost > state.settings.yearBudget;
+  const filling = state.fill?.year === y ? state.fill : null, picks = filling ? filling.slots.filter((s) => s.pick).map((s) => s.pick) : [];
+  const canFill = !filling && ahead().some((p) => p.plan && !p.trip) && `${y}-12-01` > horizon().from;
   const now = yearOf(today()) === y ? el("i", { class: "now", style: span(today(), today()), title: "Today" }) : null;
   return el("section", { class: "card year" },
-    el("div", { class: "card-head" }, el("h2", { text: String(y) }), el("span", { class: `muted${over ? " over" : ""}`, text: starts.length ? `${cost ? about(cost) : "no estimate"}${over ? " (over budget)" : ""} · ${plural(leave, "day")} of leave` : "nothing planned" })),
+    el("div", { class: "card-head" }, el("h2", { class: "grow", text: String(y) }), canFill ? btn(`✨ Fill ${y}`, () => fillOut(y), "ghost small") : null, el("span", { class: `muted${over ? " over" : ""}`, text: starts.length ? `${cost ? about(cost) : "no estimate"}${over ? " (over budget)" : ""} · ${plural(leave, "day")} of leave` : "nothing planned" })),
     el("div", { class: "strip" }, el("div", { class: "cols", "aria-hidden": "true" }, MONTHS.map((m) => el("span", { text: m[0] }))),
       el("div", { class: "lane" }, here.filter((e) => e.kind === "school").map((e) => el("i", { class: `school${e.typical ? " typical" : ""}`, style: span(e.start, e.end), title: `${e.name}, ${niceRange(e.start, e.end)}${e.typical ? " (typical dates)" : ""}` })),
         here.filter((e) => e.kind === "home").map((e) => el("i", { class: "home", style: span(e.start, e.end), title: `${e.name}, ${niceRange(e.start, e.end)} (home)` })),
         here.filter((e) => e.kind === "holiday").map((e) => el("i", { class: "holiday", style: span(e.start, e.end), title: `${e.name}, ${niceDate(e.start)}` })), now,
-        trips.map((p) => el("a", { class: `trip${p.status === "booked" ? " booked" : ""}`, href: `#/place/${p.id}`, style: span(p.trip.start, p.trip.end), title: `${nameOf(p)}, ${niceRange(p.trip.start, p.trip.end)}`, "aria-label": nameOf(p) }, p.plan?.emoji || "🧭")))),
-    starts.length ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(costOf(p).mid) : "—" })))) : null);
+        trips.map((p) => el("a", { class: `trip${p.status === "booked" ? " booked" : ""}`, href: `#/place/${p.id}`, style: span(p.trip.start, p.trip.end), title: `${nameOf(p)}, ${niceRange(p.trip.start, p.trip.end)}`, "aria-label": nameOf(p) }, p.plan?.emoji || "🧭")),
+        picks.map((k) => el("i", { class: "trip maybe", style: span(k.start, k.end), title: `${nameOf(place(k.id))}, ${niceRange(k.start, k.end)} (not on the calendar yet)` }, place(k.id).plan.emoji)))),
+    filling ? fillCard(cal) : null,
+    starts.length ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(costOf(p).mid) : "—" })))) : null,
+    !filling && leave ? leaveList(cal, y) : null);
 }
 
 function daysCard(cal) {
   const s = state.settings;
-  const box = el("textarea", { rows: 2, maxlength: 2000, "aria-label": "Holidays, school breaks or dates at home to add", placeholder: "Our school district's breaks for the next two years, or: grandma visits July 3 to 20" });
+  const box = el("textarea", { rows: 2, id: "own-days", maxlength: 2000, "aria-label": "Holidays, school breaks or dates at home to add", placeholder: "Our school district's breaks for the next two years, or: grandma visits July 3 to 20" });
   const go = el("button", { type: "submit", class: "ghost", disabled: state.busy === "days" }, state.busy === "days" ? "Looking them up…" : "Look up and check");
   const found = state.foundDays;
   const soon = cal.events.filter((e) => e.end >= today()).slice(0, 14);
@@ -696,17 +783,17 @@ function daysCard(cal) {
         try {
           state.days = await journal.changeDays((list) => [...list.filter((x) => !found.days.some((d) => d.name === x.name && d.start === x.start)), ...found.days.map((d) => ({ ...d, id: newId() }))]);
           state.foundDays = null;
-          state.draft = null;
+          state.draft = state.fill = null;
           draw();
         } catch (err) { toast(`Couldn't save: ${err.message}`); }
       }) : null)) : null,
     state.days.length ? el("details", {}, el("summary", { text: `Dates you've added (${state.days.length})` }), el("ul", { class: "plain" }, [...state.days].sort((a, b) => a.start.localeCompare(b.start)).map((d) => el("li", { class: "row" }, el("span", { class: "grow", text: `${d.name}: ${niceRange(d.start, d.end)}` }), btn("Remove", async () => {
-      try { state.days = await journal.changeDays((list) => list.filter((x) => x.id !== d.id)); state.draft = null; draw(); } catch (err) { toast(err.message); }
+      try { state.days = await journal.changeDays((list) => list.filter((x) => x.id !== d.id)); state.draft = state.fill = null; draw(); } catch (err) { toast(err.message); }
     }, "quiet small"))))) : null,
     el("details", {}, el("summary", { text: "Which holidays count" }), el("div", { class: "stack checks" },
-      check("US public holidays", s.us, (on) => { state.draft = null; changeSettings((x) => { x.us = on; }); }),
-      s.us ? US_HOLIDAY_NAMES.map((n) => check(n, !s.skip.includes(n), (on) => { state.draft = null; changeSettings((x) => { x.skip = on ? x.skip.filter((k) => k !== n) : [...x.skip, n]; }); }, "sub")) : null,
-      check("Plan around school", s.school, (on) => { state.draft = null; changeSettings((x) => { x.school = on; }); }))));
+      check("US public holidays", s.us, (on) => { state.draft = state.fill = null; changeSettings((x) => { x.us = on; }); }),
+      s.us ? US_HOLIDAY_NAMES.map((n) => check(n, !s.skip.includes(n), (on) => { state.draft = state.fill = null; changeSettings((x) => { x.skip = on ? x.skip.filter((k) => k !== n) : [...x.skip, n]; }); }, "sub")) : null,
+      check("Plan around school", s.school, (on) => { state.draft = state.fill = null; changeSettings((x) => { x.school = on; }); }))));
 }
 const check = (label, on, set, cls = "") => el("label", { class: `check ${cls}` }, el("input", { type: "checkbox", checked: on, onchange: (e) => { const v = e.target.checked; e.target.blur(); set(v); } }), label);
 
@@ -744,6 +831,11 @@ function usView(v) {
 async function refresh() {
   const data = await journal.load();
   Object.assign(state, data);
+  // Someone else changed a trip we were counting on, so that fill is out of date.
+  if (state.fill) {
+    const f = state.fill, on = dated().map((p) => `${p.id}${p.trip.start}${p.trip.end}`).join(), was = f.fixed.map((t) => `${t.id}${t.start}${t.end}`).join();
+    if (on !== was || f.slots.some((s) => s.choices.some((c) => !place(c.id)?.plan))) { state.fill = null; toast("The calendar changed on another device. Fill the year again."); }
+  }
 }
 
 async function start() {

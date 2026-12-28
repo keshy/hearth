@@ -15,6 +15,7 @@ const at = (now) => ({ now, running: [] });
 const only = (data, now = T) => { const { asks } = next(data, at(now)); assert.equal(asks.length, 1, asks.map((a) => a.id).join()); return asks[0]; };
 // Stored values go through JSON on the way in and out.
 const done = (data, job, reply, now = T) => { const { save } = JSON.parse(JSON.stringify(finish(job, reply, structuredClone(data), at(now)))); Object.assign(data, save); return save; };
+const AWAY = { home: "Springfield", hours: 14, extra: 1 };
 const json = (v) => ({ text: JSON.stringify(v) });
 const page = (n) => ({ name: n, url: `https://maps.google.com/maps?cid=${n.length}` });
 
@@ -27,6 +28,8 @@ test("a wish becomes a plan, then a poster and Maps ratings, with nobody there",
   const p = () => data["p-k1"];
   assert.equal(p().plan.name, "Kyoto");
   assert.ok(!wantsPlan(p()) && wantsLook(p()));
+  assert.deepEqual(next(data, at(T)).asks.map((a) => a.id), ["away", "look:k1"]);
+  p().plan.away = AWAY;
 
   const look = only(data);
   assert.deepEqual([look.id, look.note.missed], ["look:k1", [0, 1, 2]]);
@@ -80,7 +83,7 @@ const sheet = {
   from: ["SFO"], to: ["KIX"], adults: 2, ages: [], stays: [{ title: "Old Inn", area: "Gion", in: "2027-04-02", out: "2027-04-08" }],
   days: [{ date: "2027-04-01", title: "Fly" }, { date: "2027-04-02", title: "Land" }], tasks: [{ title: "Check passports", by: "2027-02-01" }],
 };
-const planned = () => { const data = books(wish()); done(data, only(data), json(plan)); data["p-k1"].plan.looked = T; return data; };
+const planned = () => { const data = books(wish()); done(data, only(data), json(plan)); Object.assign(data["p-k1"].plan, { looked: T, away: AWAY }); return data; };
 
 test("a locked trip gets its sheet and its prices watched", () => {
   const data = planned(), p = () => data["p-k1"];
@@ -125,4 +128,29 @@ test("what they wrote about themselves is read, for the words as they are now", 
   assert.deepEqual([data.settings.taste.read.food, data.settings.leave, data.settings.taste.failed], [["vegetarian"], 9, undefined]);
   assert.equal(next(data, at(T)).asks.length, 0);
   assert.deepEqual(next({}, at(T)), { asks: [], paint: [] });
+});
+
+test("how long it takes to get there is found for every place together, for the home they have", () => {
+  const data = books(wish(), wish({ id: "k2", ask: "Osaka" })), trip = (n, more) => ({ n, hours: 14, arrive: 1, nights: 7, back: 0, ...more });
+  for (const a of next(data, at(T)).asks) done(data, a, json({ ...plan, away: undefined }));
+  const away = (now = T) => next(data, at(now)).asks.find((a) => a.id === "away");
+  const job = away();
+  assert.deepEqual(job.note.of.map((x) => x.p), ["k1", "k2"]);
+  assert.match(job.ask.system, /Springfield/);
+  // An 8 day plan with 7 nights there, and an overnight flight before them.
+  // The second's numbers make no sense, so only it is asked for again, later.
+  done(data, job, json({ trips: [trip(2, { nights: 40 }), trip(1)] }));
+  assert.deepEqual(data["p-k1"].plan.away, { hours: 14, extra: 1, home: "Springfield" });
+  assert.ok(!data["p-k2"].plan.away && data["p-k2"].failed.away && !away());
+  assert.deepEqual(away(T + 2 * MIN).note.of.map((x) => x.p), ["k2"]);
+  done(data, away(T + 2 * MIN), json({ trips: [trip(1, { arrive: 2, back: 1 })] }));
+  assert.equal(data["p-k2"].plan.away.extra, 3);
+  assert.ok(!data["p-k2"].failed && !away());
+  // Moving house means asking again, and an answer for the old home is dropped.
+  data.settings = { ...settings, home: "Shelbyville" };
+  assert.equal(away().note.of.length, 2);
+  assert.deepEqual(done(data, job, json({ trips: [trip(1), trip(2)] })), {});
+  // It waits while other plans are on their way, to ask once for them all.
+  ask(data["p-k1"], "plan", T);
+  assert.ok(!away());
 });

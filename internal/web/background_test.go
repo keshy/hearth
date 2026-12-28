@@ -207,6 +207,8 @@ func TestPayanamWorksUnattended(t *testing.T) {
 				"days":[{"date":"%s","title":"Fly"},{"date":"%s","title":"Land"}],"tasks":[{"title":"Check passports","by":"%s"}]}`, day(101), day(107), day(100), day(101), day(20)), nil
 		case strings.Contains(prompt, "on Google Maps"):
 			return "", errors.New("maps is down")
+		case strings.Contains(system, "door to door"):
+			return `{"trips":[{"n":1,"hours":14,"arrive":1,"nights":7,"back":0}]}`, nil
 		}
 		return "```json\n" + `{"name":"Kyoto","country":"Japan","months":` + months + `,"days":{"min":5,"ideal":8,"max":9},"todo":[{"title":"Walk"}],
 			"eat":[{"title":"Cafe"}],"stay":[{"title":"Old Inn"}],"budget":[{"item":"Flights","low":1000,"high":2000}]}` + "\n```", nil
@@ -241,7 +243,7 @@ func TestPayanamWorksUnattended(t *testing.T) {
 		t.Errorf("watch: %+v %v", w, err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if n := model.count(); n != 3 {
-		t.Errorf("%d prompts, want a plan, a lookup and a sheet: %q", n, model.asked)
+	if n := model.count(); n != 4 {
+		t.Errorf("%d prompts, want a plan, a lookup, a travel time and a sheet: %q", n, model.asked)
 	}
 }

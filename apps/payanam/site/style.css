@@ -150,6 +150,13 @@ i.holiday { background: var(--s3); }
 i.home { background: color-mix(in srgb, var(--danger) 38%, transparent); }
 .trip { position: absolute; top: 11px; height: 28px; min-width: 24px; z-index: 3; display: grid; place-items: center; border-radius: 7px; background: var(--accent); text-decoration: none; font-size: 15px; box-shadow: var(--shadow-1); }
 .trip.booked { outline: 2px solid var(--fg); outline-offset: -2px; }
+.trip.maybe { inset-block: 11px auto; height: 28px; background: color-mix(in srgb, var(--accent) 28%, var(--bg)); outline: 2px dashed var(--accent); outline-offset: -2px; font-style: normal; }
+.fill { border-top: 1px solid var(--line); padding-top: 12px; scroll-margin-top: 80px; }
+.fill p { margin: 0; }
+.swap { width: auto !important; max-width: 220px; flex: none; }
+.leave { border-top: 1px solid var(--line); padding-top: 12px; }
+.leave h3 { margin: 0; }
+.leave .plain { gap: 6px; }
 .trip-row { display: grid; color: var(--fg); text-decoration: none; min-height: 44px; align-content: center; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -168,6 +175,9 @@ i.home { background: color-mix(in srgb, var(--danger) 38%, transparent); }
   .top .tabs a span { display: none; }
   .add { flex-direction: column; }
   .place-head { grid-template-columns: minmax(0, 1fr); }
+  .fill-row { flex-wrap: wrap; }
+  .fill-row .grow { flex: 1 0 100%; }
+  .swap { max-width: 100%; width: 100% !important; }
   .place-head .poster { width: min(260px, 80%); margin: 0 auto; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .facts dd { margin-bottom: 10px; }

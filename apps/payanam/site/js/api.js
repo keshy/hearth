@@ -5,6 +5,7 @@
 // marks the place and Hearth writes it afterwards (js/worker.js).
 
 import { addDays, bestWindows, buildCalendar, daysBetween, isDate, localToday, tripCost, yearOf } from "./calendar.js";
+import { daysAway } from "./fill.js";
 import { MAX_TRIP, allBooked, bookedStay, costOf, fliesHome, flightPicks, flightVerdict, flightsLink, needsRelock, partySize, pricesOf, readiness, record, roomsLink, stayVerdict, watchOf } from "./lock.js";
 import { ask, gaveUp, wantsPlan, wantsSheet } from "./worker.js";
 
@@ -91,8 +92,8 @@ function calendarOf(data, today) {
 export function goodDates({ id }, data, now = new Date()) {
   const p = find(data, id), today = localToday(now);
   if (!p.plan) refuse("its plan isn't written yet");
-  const wins = bestWindows(calendarOf(data, today), { days: p.plan.days.ideal, months: p.plan.months, timed: p.plan.timed }, addDays(today, 42), `${yearOf(today) + YEARS_AHEAD}-12-31`);
-  return { id, name: p.plan.name, idealDays: p.plan.days.ideal, best: p.plan.best, dates: wins.map((w) => ({ start: w.start, end: w.end, season: ["avoid", "possible", "good", "best"][Math.round(w.season)], leaveDays: w.leave, schoolDaysMissed: w.missed, uses: w.around })) };
+  const wins = bestWindows(calendarOf(data, today), { days: daysAway(p.plan).ideal, months: p.plan.months, timed: p.plan.timed }, addDays(today, 42), `${yearOf(today) + YEARS_AHEAD}-12-31`);
+  return { id, name: p.plan.name, idealDays: p.plan.days.ideal, daysAwayFromHome: daysAway(p.plan).ideal, best: p.plan.best, dates: wins.map((w) => ({ start: w.start, end: w.end, season: ["avoid", "possible", "good", "best"][Math.round(w.season)], leaveDays: w.leave, schoolDaysMissed: w.missed, uses: w.around })) };
 }
 
 // ---------- actions ----------

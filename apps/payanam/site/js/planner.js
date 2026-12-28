@@ -253,6 +253,38 @@ Style: 1930s to 1950s travel poster, bold flat shapes, a limited palette of five
 Absolutely no words, letters, numbers, signs, logos, frames or borders. The picture fills the whole image to its edges.`;
 }
 
+// ---------- getting there ----------
+
+// awayAsk finds how long each trip takes from home. Some plans count the
+// flights in their days and some only the days there, and leave from work has
+// to cover both.
+export function awayAsk({ places, settings }) {
+  return {
+    system: `You check how long trips really take, door to door, for a family whose home is: ${settings.home || "not given; assume a big city in the United States"}. ${settings.taste?.read?.travellers?.length ? `Travelling: ${settings.taste.read.travellers.join(", ")}.` : ""}
+
+For each trip you get its plan. Work out:
+- "hours": the usual door-to-door time one way in economy, with the usual connections, in whole hours.
+- "arrive": how many calendar days after leaving home they get there, local time: 0 for the same day, 1 for an overnight flight, 2 if it's longer or crosses the date line.
+- "nights": how many nights the plan spends there, going by its outline and its reason for the length. Don't count nights on a plane.
+- "back": how many calendar days after leaving there they're home, local time at each end: 0 when flying west across the Atlantic or east across the Pacific by day, 1 if it runs overnight.
+Reply with JSON only: {"trips": [{"n": 1, "hours": 0, "arrive": 0, "nights": 0, "back": 0}]}, one for every trip.`,
+    prompt: places.map((p, i) => `${i + 1}. ${p.plan.name}, ${p.plan.country}: ${p.plan.days.ideal} days. ${p.plan.daysWhy}\n   ${p.plan.outline.map((o) => `Day ${o.days}: ${o.title}`).join("; ")}\n   Flights: ${p.plan.budget.filter((b) => /flight/i.test(b.item)).map((b) => b.note).join("; ") || "not in its budget"}`).join("\n"),
+    maxTokens: 8192, temperature: 0.1,
+  };
+}
+
+// readAway gives each place {hours, extra}: extra is the days to add to the
+// plan's own so it runs from leaving home to being back.
+export function readAway(v, places, home) {
+  return places.map((p, i) => {
+    const t = list(v?.trips, 60).find((x) => num(x?.n) === i + 1);
+    const hours = Math.round(num(t?.hours)), nights = Math.round(num(t?.nights));
+    if (!t || hours < 1 || hours > 80 || nights < 1 || nights > p.plan.days.ideal) return null;
+    const total = clamp(Math.round(num(t.arrive)), 0, 3) + nights + clamp(Math.round(num(t.back)), 0, 3) + 1;
+    return { hours, extra: clamp(total - p.plan.days.ideal, 0, 5), home };
+  });
+}
+
 // ---------- ideas ----------
 
 export function ideasAsk({ settings, places, today, hint }) {

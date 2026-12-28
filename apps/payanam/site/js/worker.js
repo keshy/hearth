@@ -6,24 +6,27 @@
 //   no plan yet, or p.writing     its plan is to be written
 //   p.lockAsked                   its trip sheet is to be written
 //   plan.looked is 0 or missing   its eats and stays are to be found on Maps
+//   no plan.away for our home     how long it takes to get there is to be found
 // p.look keeps a half finished Maps lookup, and p.failed what went wrong.
 // No DOM, fetch or crypto here.
 
 import { daysBetween, localToday } from "./calendar.js";
 import { jsonIn } from "./json.js";
 import { MAX_TRIP, watchOf } from "./lock.js";
-import { PLAN_VERSION, cleanPlan, cleanTaste, mapsAsk, picksAsk, planAsk, posterPrompt, readMaps, readPicks, tasteAsk } from "./planner.js";
+import { PLAN_VERSION, awayAsk, cleanPlan, cleanTaste, mapsAsk, picksAsk, planAsk, posterPrompt, readAway, readMaps, readPicks, tasteAsk } from "./planner.js";
 import { cleanSheet, sheetAsk } from "./sheet.js";
 
 // Minutes to wait after each failure; after that someone has to ask again.
 const WAITS = [1, 3, 15, 60, 240];
 const LOOKS = 3;
+const AWAY = 25; // places in one question about travel times
 
 export const gaveUp = (f) => Boolean(f && f.tries > WAITS.length);
 const resting = (f, now) => Boolean(f) && (gaveUp(f) || now - f.at < WAITS[f.tries - 1] * 60000);
 
 export const wantsPlan = (p) => p.status !== "been" && (!p.plan || Boolean(p.writing));
 export const wantsLook = (p) => p.status !== "been" && Boolean(p.plan) && !p.writing && !p.plan.looked;
+export const wantsAway = (p, s) => p.status !== "been" && Boolean(p.plan) && !p.writing && p.plan.away?.home !== (s?.home || "");
 export const wantsSheet = (p, today) => p.status !== "been" && Boolean(p.lockAsked && p.plan && !p.writing && p.trip) && p.trip.start > today && daysBetween(p.trip.start, p.trip.end) < MAX_TRIP;
 export const wantsTaste = (s) => Boolean(s?.taste?.text && !s.taste.read);
 
@@ -48,6 +51,10 @@ export function next(data, { now }) {
   const settings = withDefaults(data.settings), today = localToday(new Date(now));
   const asks = [], paint = [];
   if (wantsTaste(settings) && !resting(settings.taste.failed, now)) asks.push({ id: "taste", note: { at: settings.taste.at }, ask: tasteAsk(settings.taste.text) });
+  // Travel times are asked for together, once no more plans are on their way.
+  const planning = places(data).some((p) => wantsPlan(p) && !gaveUp(p.failed?.plan));
+  const far = planning ? [] : places(data).filter((p) => wantsAway(p, settings) && !resting(p.failed?.away, now)).slice(0, AWAY);
+  if (far.length) asks.push({ id: "away", note: { home: settings.home, of: far.map((p) => ({ p: p.id, at: p.plan.at })) }, ask: awayAsk({ places: far, settings }) });
   // A rewrite or a lock someone has just asked for goes ahead of a long list
   // of new wishes; then whatever has waited longest.
   const asked = (p) => p.writing || p.lockAsked || 0;
@@ -85,6 +92,19 @@ export function finish(job, reply, data, { now }) {
     const read = reply.error ? null : cleanTaste(jsonIn(reply.text));
     if (read) { t.read = read; delete t.failed; } else t.failed = again(t.failed, reply.error || "nothing came back", now);
     return { save: { settings: { ...data.settings, taste: t } } };
+  }
+
+  if (what === "away") {
+    // Only the places still as they were when we asked; numbers are theirs then.
+    const save = {}, v = reply.error ? null : jsonIn(reply.text);
+    note.of.forEach(({ p: id, at }, i) => {
+      const p = data[`p-${id}`];
+      if (!p || p.plan?.at !== at || !wantsAway(p, settings) || settings.home !== note.home) return;
+      const [away] = readAway({ trips: [{ ...(v?.trips || []).find?.((t) => Number(t?.n) === i + 1), n: 1 }] }, [p], note.home);
+      if (away) { p.plan.away = away; settle(p, "away"); } else fail(p, "away", reply.error || "the travel time came back incomplete", now);
+      save[`p-${id}`] = p;
+    });
+    return { save };
   }
 
   // The place as it is now, which may have changed since we asked.
