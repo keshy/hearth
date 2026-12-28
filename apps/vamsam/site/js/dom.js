@@ -22,8 +22,11 @@ export function toast(msg, ms = 4500) {
   const t = $("toast");
   t.textContent = msg;
   t.hidden = false;
+  // An open dialog covers the rest of the page; as a popover, shown afresh,
+  // the message is above it.
+  if (t.matches("[popover]") && t.showPopover) { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); }
   clearTimeout(timer);
-  timer = setTimeout(() => { t.hidden = true; }, ms);
+  timer = setTimeout(() => { t.hidden = true; if (t.showPopover) t.hidePopover(); }, ms);
 }
 
 export const button = (label, fn, cls = "", more = {}) => el("button", { type: "button", class: cls, onclick: fn, ...more }, label);

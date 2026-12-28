@@ -51,7 +51,8 @@ type Server struct {
 	connect     *connect.Hub
 	images      imageQueue
 	videos      videoQueue
-	voiceBase   string // ElevenLabs address, set by tests
+	voiceBase   string       // ElevenLabs address, set by tests
+	links       *http.Client // reaches only the internet; see link.go
 	rooms       roomStore
 	live        liveStore
 	keys        *apikeys.Store
@@ -75,7 +76,7 @@ func New(ctx context.Context, cfg config.Config, engine *deploy.Engine, health *
 		return nil, err
 	}
 	return &Server{ctx: ctx, cfg: cfg, engine: engine, health: health, builder: b, reload: reload, tmpl: t, log: logger,
-		keys: apikeys.Open(cfg.APIKeysPath())}, nil
+		keys: apikeys.Open(cfg.APIKeysPath()), links: newLinkClient()}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -140,6 +141,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /_api/video/files/{key}", s.clipGet)
 	api.HandleFunc("PUT /_api/video/files/{key}", s.clipPut)
 	api.HandleFunc("DELETE /_api/video/files/{key}", s.clipDelete)
+	api.HandleFunc("POST /_api/link", s.linkFetch)
+	api.HandleFunc("GET /_api/link/thumb", s.linkThumb)
 	api.HandleFunc("GET /_api/voice", s.voiceStatus)
 	api.HandleFunc("PUT /_api/voice/{key}", s.voiceMake)
 	api.HandleFunc("DELETE /_api/voice/{key}", s.voiceDelete)

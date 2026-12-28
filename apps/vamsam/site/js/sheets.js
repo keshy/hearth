@@ -7,6 +7,7 @@ import { kin } from "./kin.js";
 import { apartSteps, joinPlan, joinSteps } from "./match.js";
 import { tell } from "./ask.js";
 import { base64, canRecord, recorder, shrunk, speechOf } from "./media.js";
+import { linkField } from "./link.js";
 import { changeProfiles, changeTrees, saveSteps } from "./store.js";
 
 function open(title, ...body) {
@@ -32,7 +33,7 @@ export function tellSheet(app) {
   });
   const page = el("input", { type: "file", accept: "image/*", hidden: true, onchange: () => page.files[0] && busy(photo, "Reading it…", () => send({ picture: page.files[0] })) });
   const photo = button([icon("photo"), "Photo of a written tree"], () => page.click());
-  d.append(el("div", { class: "row wrap" }, go, talk || "", photo, page));
+  d.append(el("div", { class: "row wrap" }, go, talk || "", photo, page), linkField({ want: "picture", label: "Or paste a link to that photo", use: (picture, say) => { say("Reading it…"); return send({ picture }); } }));
   d.addEventListener("close", () => { mic?.cancel(); mic = null; }, { once: true });
   text.focus();
 

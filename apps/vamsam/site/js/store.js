@@ -68,6 +68,14 @@ const JSON_HEAD = { "Content-Type": "application/json" };
 
 export const putPhoto = async (key, blob) => ok(await fetch(`/_api/image/files/${key}.jpg`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob }), "couldn't keep the photo");
 export const putClip = async (key, blob) => ok(await fetch(`/_api/video/files/${key}`, { method: "PUT", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob }), "couldn't keep the recording");
+// openLink has the home server fetch what a link leads to, as the page itself
+// may not. want is "picture" or "recording". Returns the file, or an album's
+// {title, items: [{url, video}]} to choose from.
+export async function openLink(url, want) {
+  const res = await ok(await fetch("/_api/link", { method: "POST", headers: JSON_HEAD, body: JSON.stringify({ url, want }) }), "couldn't open that link");
+  return res.headers.get("Content-Type")?.startsWith("application/json") ? res.json() : res.blob();
+}
+export const linkThumb = (url) => `/_api/link/thumb?url=${encodeURIComponent(url)}`;
 export const dropPhoto = (key) => key && fetch(`/_api/image/files/${key}.jpg`, { method: "DELETE" }).catch(() => {});
 export const dropClip = (key) => key && fetch(`/_api/video/files/${key}`, { method: "DELETE" }).catch(() => {});
 

@@ -6,6 +6,7 @@ import { loopPrompt, notice, OIL } from "./ask.js";
 import { base64, canRecord, framesOf, openImage, portraits, recorder, speechOf, stillFor } from "./media.js";
 import { clipURL, dropClip, dropPhoto, dropVoice, makeVoice, paintPicture, photoURL, putClip, putPhoto, startLoop, voices } from "./store.js";
 import { portrait } from "./portrait.js";
+import { linkField } from "./link.js";
 
 const stamp = () => Date.now().toString(36);
 
@@ -26,7 +27,7 @@ export function studio(app, person, tab = "photo") {
     const drop = el("div", { class: "drop", ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"), ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) crop(e.dataTransfer.files[0]); } },
       p.photo ? portrait(app, p) : icon("photo"), button(p.photo ? "Choose another photo" : "Choose a photo", () => pick.click(), "primary"), pick,
       el("p", { class: "quiet", text: "An old print photographed with your phone is fine. A clear face, looking at the camera, moves best." }));
-    return [drop, p.photo && sure("Remove the photo", "Tap again to remove it", (b) => busy(b, "Removing…", async () => {
+    return [drop, linkField({ want: "picture", use: crop }), p.photo && sure("Remove the photo", "Tap again to remove it", (b) => busy(b, "Removing…", async () => {
       const { photo, loop } = get();
       await app.commit(p.all.map((id) => ({ id, set: { photo: null, loop: null } })));
       wipe(photo, loop);
@@ -116,7 +117,7 @@ export function studio(app, person, tab = "photo") {
       if (missed) toast(`It will move, but not while talking: ${missed}`, 7000);
       show("move");
     }), "primary");
-    return [portrait(app, p), st?.state === "error" && el("p", { class: "note", text: `Last time it wasn't made: ${st.error}` }), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), el("label", { class: "check" }, both, "Also one for when they're talking"), el("div", { class: "row end" }, cost, go)];
+    return [portrait(app, p), st?.state === "error" && el("p", { class: "note", text: `Last time it wasn't made: ${st.error}` }), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("label", { class: "check" }, both, "Also one for when they're talking"), el("div", { class: "row end" }, cost, go)];
   }
 
   // ---------- voice ----------
@@ -157,6 +158,7 @@ export function studio(app, person, tab = "photo") {
       clip && el("audio", { controls: true, preload: "metadata", src: clipURL(clip, p.voice.at) }),
       p.voice?.style && el("p", { class: "quiet", text: `Sounds: ${p.voice.style}` }),
       el("div", { class: "row wrap" }, up, file, rec || ""),
+      linkField({ want: "recording", label: "Or paste a link to a recording or video", use: (f, say) => { say("Listening…"); return keep(f); } }),
       clip && el("section", { class: "own-voice" }, el("h3", { text: "Let the portrait speak in it" }),
         child ? el("p", { class: "quiet", text: "Children's voices aren't copied. Their portrait uses a ready-made voice." })
           : !app.voice.ready ? el("p", { class: "quiet" }, "This uses ElevenLabs. Add your key once, under ", el("a", { href: app.voice.setup || "#", target: "_blank", rel: "noopener", text: "Family voices on the admin page" }), ". Until then the portrait speaks in the closest ready-made voice.")
