@@ -1,7 +1,7 @@
 // Reading what the models send back, and cutting speech into pieces.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { jsonIn, loopPrompt, lookUp, soFar } from "../site/js/ask.js";
+import { aloneIn, jsonIn, loopPrompt, lookUp, soFar, whyNot } from "../site/js/ask.js";
 import { build } from "../site/js/model.js";
 import { pieces } from "../site/js/speak.js";
 
@@ -35,4 +35,20 @@ test("children are never looked up", async () => {
 test("a loop is told how the person moves", () => {
   assert.match(loopPrompt({ manner: "Raises one eyebrow." }, "idle", "photo"), /Raises one eyebrow\..*returns to the opening pose/s);
   assert.match(loopPrompt({}, "talk", "oil"), /oil painting.*lips move/s);
+});
+
+test("a child in the notes never reaches the video model", () => {
+  assert.equal(aloneIn("Walks slowly, carrying a child on his back. Glances over his shoulder with an easy smile."), "Glances over his shoulder with an easy smile.");
+  for (const s of ["Holds the baby close.", "Laughs with her grandchildren", "Winks at the little one!", "Has a boyish grin."]) assert.equal(aloneIn(s), "", s);
+  assert.equal(aloneIn("Smiles at the person beside her. Reasons with her hands."), "Smiles at the person beside her. Reasons with her hands.");
+  const all = loopPrompt({ manner: "Sways, holding a baby. Looks at the child and smiles." }, "idle", "photo");
+  assert.doesNotMatch(all, /baby|child/i);
+  assert.match(all, /Breathes gently/);
+});
+
+test("a refusal is put in plain words", () => {
+  assert.match(whyNot("the video model declined: 1 videos were filtered out. Support codes: 17301594"), /thought there was a child/);
+  assert.match(whyNot("the video model declined: Support codes: 15236754"), /famous/);
+  assert.match(whyNot("the video model declined: Support codes: 64151117"), /turned it down/);
+  assert.equal(whyNot("no video came back"), "no video came back");
 });

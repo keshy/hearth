@@ -133,16 +133,31 @@ export const stockVoice = (p) => (p.voice?.stock && [...STOCK.f, ...STOCK.m].inc
 export async function notice(p, { frames = [], speech = null, words = "" }) {
   const media = [...frames.map((data) => ({ mime: "image/jpeg", data })), ...(speech ? [{ mime: "audio/wav", data: speech }] : [])].slice(0, 8);
   const system = `You study a home recording of someone so an artist can make a moving portrait of them. ${frames.length ? "The pictures are stills from one video, in order. " : ""}Reply with JSON only:
-{"manner": "how they hold themselves and move, their expressions and typical gestures, in at most 50 words, present tense, starting with a verb", "style": "how they speak, as direction to a voice actor, at most 20 words: pace, pitch, warmth, accent", "stock": "the closest of ${[...STOCK.f, ...STOCK.m].join(", ")}"}
-${STOCK.f.join(", ")} are women's voices; ${STOCK.m.join(", ")} are men's. Describe only what you see and hear, kindly. Don't guess at health, religion or origin. Leave a field empty if there's nothing to go on.`;
+{"manner": "how their face, head and shoulders move: expressions, glances, small gestures, in at most 50 words, present tense, starting with a verb", "style": "how they speak, as direction to a voice actor, at most 20 words: pace, pitch, warmth, accent", "stock": "the closest of ${[...STOCK.f, ...STOCK.m].join(", ")}"}
+${STOCK.f.join(", ")} are women's voices; ${STOCK.m.join(", ")} are men's. Describe only what you see and hear, kindly. The portrait shows this one person alone, from the shoulders up, so manner is about their own habits and never what's happening in the video: no other people, no children or babies, nothing they carry or hold, no walking, no places. Don't guess at health, religion or origin. Leave a field empty if there's nothing to go on.`;
   const { text } = await call({ system, prompt: `This is ${p.name}.${words ? ` The family says: ${words}` : ""}`, media, maxTokens: 1500, temperature: 0.3 });
   const v = jsonIn(text) || {};
   return { manner: str(v.manner, 500), style: str(v.style, 180), stock: [...STOCK.f, ...STOCK.m].includes(v.stock) ? v.stock : "" };
 }
 
+// The video model refuses anything with a child in it, even one only spoken
+// of ("holds a baby and smiles"), so those sentences aren't passed on.
+const YOUNG = /\b(?:(?:grand|god)?(?:child|children|sons?|daughters?|kids?|bab(?:y|ies))|child(?:like|ish)|bab(?:y's|yish)|boy(?:s|ish)?|girl(?:s|ish)?|toddlers?|infants?|newborns?|teen(?:s|ager|agers|age)?|little ones?)\b/i;
+export const aloneIn = (manner) => (String(manner || "").match(/[^.!?\n]+[.!?]*/g) || []).map((s) => s.trim()).filter((s) => s && !YOUNG.test(s)).join(" ");
+
+// whyNot puts a refusal by the video model in plain words. The codes are
+// Google's: cloud.google.com/vertex-ai/generative-ai/docs/video/responsible-ai-and-usage-guidelines
+export function whyNot(error) {
+  const e = String(error || "");
+  if (/\b(58061214|17301594)\b/.test(e)) return "Google's video model thought there was a child in it, and it won't animate children. If this is a grown-up on their own, try again; if someone young is in the photo, crop closer or choose another. You weren't charged.";
+  if (/\b(29310472|15236754)\b/.test(e)) return "Google's video model took them for someone famous, and it won't animate famous people. Another photo may work. You weren't charged.";
+  if (/video model declined/.test(e)) return "Google's video model turned it down. Change the words about how they move, or try another photo. You weren't charged.";
+  return e;
+}
+
 // loopPrompt directs the video model. The clip ends on the picture it began with.
 export function loopPrompt(p, kind, look) {
-  const manner = p.manner || "Breathes gently, blinks, tilts the head a little and gives the beginning of a warm smile.";
+  const manner = aloneIn(p.manner) || "Breathes gently, blinks, tilts the head a little and gives the beginning of a warm smile.";
   const act = kind === "talk"
     ? "They are speaking kindly to someone just in front of them: the lips move naturally in conversation, with small nods and expressive eyes. "
     : "They notice someone looking at them, meet their eyes, and settle again. The mouth stays closed. ";

@@ -170,6 +170,8 @@ button.tree-row { display: grid; justify-items: start; gap: 3px; padding: 12px 1
 .tabs { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: var(--pane-2); }
 button.tab { flex: 1; border-color: transparent; background: none; }
 button.tab[aria-selected="true"] { background: var(--pane); border-color: var(--edge); color: var(--gold); }
+.not-made { flex-wrap: wrap; justify-content: flex-end; }
+.not-made p { flex: 1 1 220px; }
 .drop { display: grid; justify-items: center; gap: 14px; padding: 24px; border-radius: 22px; border: 1.5px dashed var(--edge); text-align: center; }
 .drop > .i { width: 44px; height: 44px; color: var(--gold); }
 .drop.over { border-color: var(--gold); background: var(--pane-2); }

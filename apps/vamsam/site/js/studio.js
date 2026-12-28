@@ -2,13 +2,25 @@
 // whoever wants them.
 import { $, busy, button, el, icon, sure, toast } from "./dom.js";
 import { isChild, isDead } from "./model.js";
-import { loopPrompt, notice, OIL } from "./ask.js";
+import { loopPrompt, notice, OIL, whyNot } from "./ask.js";
 import { base64, canRecord, framesOf, openImage, portraits, recorder, speechOf, stillFor } from "./media.js";
 import { clipURL, dropClip, dropPhoto, dropVoice, makeVoice, paintPicture, photoURL, putClip, putPhoto, startLoop, voices } from "./store.js";
 import { portrait } from "./portrait.js";
 import { linkField } from "./link.js";
 
 const stamp = () => Date.now().toString(36);
+
+// notMade says why a loop is missing, and makes just the ones that failed again.
+export function notMade(app, p, done = () => {}) {
+  const failed = ["idle", "talk"].filter((k) => app.loops[p.loop?.[k]]?.state === "error");
+  if (!failed.length) return null;
+  const again = p.photo?.still && !isChild(p) && button("Try again", () => busy(again, "Starting…", async () => {
+    for (const k of failed) await startLoop(p.loop[k], p.photo.still, loopPrompt(p, k, p.photo.oil ? "oil" : "photo"));
+    await app.refresh();
+    done();
+  }));
+  return el("div", { class: "note not-made" }, el("p", { text: `${failed.includes("idle") ? "The moving portrait" : "The talking part"} wasn't made. ${whyNot(app.loops[p.loop[failed[0]]].error)}` }), again);
+}
 
 export function studio(app, person, tab = "photo") {
   const d = $("sheet"), get = () => app.g.get(person.id), body = el("div", { class: "studio" });
@@ -117,7 +129,7 @@ export function studio(app, person, tab = "photo") {
       if (missed) toast(`It will move, but not while talking: ${missed}`, 7000);
       show("move");
     }), "primary");
-    return [portrait(app, p), st?.state === "error" && el("p", { class: "note", text: `Last time it wasn't made: ${st.error}` }), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("label", { class: "check" }, both, "Also one for when they're talking"), el("div", { class: "row end" }, cost, go)];
+    return [portrait(app, p), notMade(app, p, () => show("move")), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("label", { class: "check" }, both, "Also one for when they're talking"), el("div", { class: "row end" }, cost, go)];
   }
 
   // ---------- voice ----------

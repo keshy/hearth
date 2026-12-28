@@ -6,7 +6,7 @@ import { addRelative, goodDate, isChild, isDead, linkRelative, PLAIN, RELATIVES,
 import { nameMatch, partSteps } from "./match.js";
 import { lookUp, writeStory } from "./ask.js";
 import { portrait } from "./portrait.js";
-import { studio } from "./studio.js";
+import { notMade, studio } from "./studio.js";
 import { clipURL, dropClip, dropPhoto, dropVoice } from "./store.js";
 
 const paragraphs = (t) => String(t).split(/\n+/).filter(Boolean).map((x) => el("p", { text: x }));
@@ -22,7 +22,7 @@ export function renderPerson(app, p) {
     p.aka && el("p", { class: "aka", text: `“${p.aka}”` }),
     el("p", { class: "facts-line", text: [years(p), line].filter(Boolean).join("  ·  ") }),
     making && el("p", { class: "making" }, el("span", { class: "spin" }), "Coming to life. It takes a minute or two, and you can close this."),
-    st?.state === "error" && el("p", { class: "note", text: `The moving portrait wasn't made: ${st.error}` }),
+    notMade(app, p),
     p.name && el("div", { class: "actions" },
       button([icon("talk"), "Talk"], () => app.go(`talk/${p.id}`), "primary"),
       button([icon("wand"), app.loop(p) ? "Portrait" : "Bring to life"], () => studio(app, p, p.photo ? "move" : "photo")),
