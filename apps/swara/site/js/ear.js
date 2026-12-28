@@ -81,7 +81,7 @@ export class Ear {
       if (t.follow.done && !was) t.doneAt = f.t;
       if (t.follow.i !== i) t.onStep?.(t.follow.i);
     }
-    t.onFrame?.(f.t, at);
+    t.onFrame?.(f.t, at, fresh);
   }
 
   down(midi, from = "screen") {
@@ -98,7 +98,7 @@ export class Ear {
       if (t.follow.done) t.doneAt ??= now;
       if (t.follow.i !== i || t.presses.length === 1) t.onStep?.(t.follow.i);
     }
-    t.onFrame?.(now, midi - t.sa);
+    t.onFrame?.(now, midi - t.sa, true);
   }
 
   up(midi) {

@@ -287,6 +287,23 @@ Answer with a phrase of ${little ? "4 to 6" : "6 to 10"} notes, using only ${lad
   return { say: typeof out.say === "string" ? out.say : "", notes };
 }
 
+// coach says how a whole song went, from what was heard. lines is [{n, words,
+// notes, r}], r being each note's {result, cents, heard}. It returns {say,
+// line}: line is the one to work on, or 0.
+export async function coach({ player, song, how, mode, tempo, late, lines }) {
+  const one = (l) => {
+    const slips = l.r.map((x, i) => (x.result === "good" ? "" : `${name(l.notes[i])}${i ? ` after ${name(l.notes[i - 1])}` : " at the start"}: ${x.result === "missed" ? "not heard" : Math.abs(x.cents) < 95 ? `too ${x.cents < 0 ? "low" : "high"} by ${Math.abs(x.cents)} cents` : `heard ${x.heard ? name(x.heard) : "another note"} instead`}`)).filter(Boolean);
+    return `Line ${l.n} ("${l.words}"): ${l.r.filter((x) => x.result === "good").length} of ${l.r.length} right${slips.length ? `; ${slips.slice(0, 6).join("; ")}` : ""}`;
+  };
+  const out = await llm({
+    system: `You are a warm, exact music teacher who has just listened to somebody ${how} the song "${song.name}". You get exact measurements, so trust them and never invent anything else. Say what went well, then the one thing that would help most, and how to practise it (a move between two notes, one line, breath, slower). If most notes are off the same way, say so: their Sa may be set too high or low. If hardly anything was heard, say to come closer to the microphone. ${player.kind === "little" ? "They are about 4 to 7: at most 14 very simple words." : "At most 30 words, two short sentences, plain. No scores or percentages, and no gushing."} Reply as JSON: {"say": "...", "line": the number of the line to practise next, or 0}`,
+    prompt: `${player.name}, ${mode === "wait" ? "step by step, where each note waits until it's right, so a slip means it wasn't right first time" : `in time with a beat, at ${Math.round(tempo * 100)}% speed${late > 0.2 ? `, usually ${late.toFixed(1)} seconds behind it` : ""}`}.\n${lines.map(one).join("\n")}`,
+    temperature: 0.5, maxTokens: 500,
+  }, 12000);
+  if (typeof out.say !== "string" || !out.say.trim()) throw new Error("nothing said");
+  return { say: out.say.trim().slice(0, 420), line: Number.isInteger(out.line) ? out.line : 0 };
+}
+
 // ask answers any question about music, with things to hear and see.
 // about is a raga they came from reading about, with what its page says.
 export async function ask({ player, question, chat, step, about = null }) {

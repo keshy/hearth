@@ -82,7 +82,7 @@ export function staff(raga, given, o = {}) {
   const high = Math.max(10, ...steps.map((s) => s.step)), low = Math.min(2, ...steps.map((s) => s.step));
   const topPad = 22 + Math.max(0, high - 10) * 5 + (notes.some((n) => n.g === "shake") ? 8 : 0);
   const lowPad = 16 + Math.max(0, 2 - low) * 5;
-  const names = (script === "none" ? 4 : kid ? 60 : 26) + (o.letters ? 14 : 0) + (o.full ? 13 : 0), words = names + (o.words ? 26 : 0);
+  const names = (script === "none" ? 4 : kid ? 60 : 26) + (o.letters ? 14 : 0) + (o.full ? 13 : 0), words = names + (o.words ? (o.letters ? 30 : 26) : 0);
   const tall = topPad + 40 + lowPad + words + 6;
   const widths = rows.map((r) => left + r.reduce((t, i) => t + width(i), 0) + 14);
   const W = Math.max(...widths);
@@ -171,7 +171,7 @@ export function staff(raga, given, o = {}) {
       }
       if (o.letters && o.hide !== "swaras" && !n.held) g += `<text class="west" x="${kid ? px + 8 : hx}" y="${line + names - 2}">${s.name}</text>`;
       const w = n.held ? -1 : o.words?.findIndex((x) => x.at === n.i) ?? -1;
-      if (w >= 0) g += `<text class="sy ${o.words[w].res ? `r-${o.words[w].res}` : ""}" data-s="${w}" x="${px - 3}" y="${line + names + 17}">${esc(o.words[w].text)}</text>`;
+      if (w >= 0) g += `<text class="sy ${o.words[w].res ? `r-${o.words[w].res}` : ""}" data-s="${w}" x="${px - 3}" y="${line + names + (o.letters ? 21 : 17)}">${esc(o.words[w].text)}</text>`;
       out += `<g class="n ${res ? `r-${res.result}` : ""} ${o.tap ? "tap" : ""}" data-i="${n.i}" data-r="${r}">${g}</g>`;
     }
   });

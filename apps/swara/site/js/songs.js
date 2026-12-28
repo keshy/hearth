@@ -236,8 +236,9 @@ export const SONGS = [
     ], order: [0, 1, 2, 3, 0, 1, 4, 5, 6, 7, 0, 1] },
 ];
 
-// Each line gets its notes, and for every syllable which of them are its own.
-for (const s of SONGS) {
+// dress gives each line its notes, and for every syllable which of them are
+// its own.
+export function dress(s) {
   s.order ||= s.lines.map((_, i) => i);
   for (const l of s.lines) {
     l.notes = [];
@@ -251,5 +252,7 @@ for (const s of SONGS) {
     l.groups = groups.length;
     l.beats = l.notes.reduce((t, n) => t + n.d, 0);
   }
+  return s;
 }
+SONGS.forEach(dress);
 export const songById = (id) => SONGS.find((s) => s.id === id);
