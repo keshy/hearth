@@ -109,10 +109,11 @@ func ResolveProject(cfg config.Config) string {
 }
 
 type gemini struct {
-	client *genai.Client
-	model  string
-	fast   string
-	tts    string
+	client  *genai.Client
+	project string
+	model   string
+	fast    string
+	tts     string
 }
 
 // NewGemini uses Vertex AI with Application Default Credentials
@@ -130,7 +131,7 @@ func NewGemini(ctx context.Context, cfg config.Config) (Generator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &gemini{client: client, model: cfg.GeminiModel, fast: cfg.FastModel, tts: cfg.TTSModel}, nil
+	return &gemini{client: client, project: project, model: cfg.GeminiModel, fast: cfg.FastModel, tts: cfg.TTSModel}, nil
 }
 
 var outputSchema = &genai.Schema{

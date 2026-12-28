@@ -1,0 +1,18 @@
+# The family stays out of git. Photos, recordings, names and exports live in
+# the app's data on the home server, never here. So this ignores everything,
+# then lets in only the kinds of file the app is written in: a photo or a
+# spreadsheet dropped in this folder can't be committed by accident, whatever
+# it's called. test/private.test.mjs checks what git has.
+*
+!*/
+!/.gitignore
+!/app.yaml
+!/site/index.html
+!/site/style.css
+!/site/icon.svg
+!/site/app.js
+!/site/js/*.js
+!/site/vendor/**/*.js
+!/site/vendor/**/*.woff2
+!/site/vendor/**/*.LICENSE.txt
+!/test/*.test.mjs

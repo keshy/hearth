@@ -1,0 +1,20 @@
+title: Vamsam · வம்சம்
+description: Our family tree, alive. Add people by just telling it about them, and their portraits move, remember and talk, like the ones at Hogwarts. Two people's trees become one when they share a relative.
+kind: static
+icon: /icon.svg
+tags: [family, history]
+# Only site/ is published; test/ holds checks for the tree, joining and privacy.
+# Nobody's name, photo or voice belongs in this folder: they live in the app's
+# data on the home server (see .gitignore and test/private.test.mjs).
+output: site
+# No API key can be given this app, so nothing outside the house reads it.
+home_only: true
+# llm understands what people tell it, looks ancestors up and speaks for the
+# portraits; image keeps photos and paints oils; video brings them to life and
+# keeps recordings; voice and speech give them a voice.
+capabilities: [llm, image, video, voice, speech]
+llm_per_10_minutes: 60
+# Oil portraits a day. Five times as many photos can be added.
+image_per_day: 40
+# Moving portraits a day; each is about 64 cents at Google's list price.
+video_per_day: 6

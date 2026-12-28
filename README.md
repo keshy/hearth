@@ -299,6 +299,52 @@ per day, 8 KB prompts. When Vertex says the model is busy (429), a picture
 waits and tries again for up to about ten minutes; a `high` picture that stays
 limited is painted with the regular model instead.
 
+### Moving pictures and recordings
+
+An app with `capabilities: [image, video]` can bring one of its pictures to
+life as a short silent loop, made by Veo on Vertex AI, and keep recordings
+(video or sound, up to 80 MB each). As with pictures, `video_per_day` (up to
+20) lets anyone using the app do both without the admin password.
+
+```js
+await fetch("/_api/video/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ key: "loop-1", still: "photo-1", prompt: "They smile a little ...", aspect: "9:16", seconds: 8 }) });
+await fetch("/_api/video/jobs?keys=loop-1");               // {videos: {key: {state, version, error}}}
+// <video src="/_api/video/files/loop-1?v=VERSION" muted loop playsinline>
+await fetch("/_api/video/files/voice-1", { method: "PUT", headers: { "Content-Type": "audio/wav" }, body: wavBlob });
+```
+
+The clip starts and ends on the same picture, so it loops without a jump. It
+takes a minute or two and carries on if the page closes. An 8-second loop
+costs about 64 cents with the default model (`video_model` and
+`video_location` in `config.json`). Veo doesn't animate pictures of children.
+Clips are stored in `<data>/appdata/<app>/clips/`.
+
+### Speaking in someone's own voice
+
+`capabilities: [image, video, voice]` adds voices made from the app's
+recordings by [ElevenLabs](https://elevenlabs.io). The key is typed in on
+**admin.apps.home → API access → Family voices**, tried once, and kept in
+`<data>/voice.json`; no page, app or API key can read it.
+
+```js
+await fetch("/_api/voice");                                 // {ready, setup, voices: {key: ...}}
+await fetch("/_api/voice/gran", { method: "PUT", headers, body: JSON.stringify({ clips: ["voice-1"], consent: "..." }) });
+const mp3 = await fetch("/_api/voice/gran/say", { method: "POST", headers, body: JSON.stringify({ text: "Come, sit." }) });
+await fetch("/_api/voice/gran", { method: "DELETE" });      // at ElevenLabs too
+```
+
+`consent` is required and kept with the voice: who agreed, in words. A
+recording needs at least 10 seconds of speech; a minute or two is better. The
+model is `voice_model` in `config.json`. Apps should fall back to
+`/_api/speech` when there's no key or voice.
+
+### Apps that never leave the house
+
+`home_only: true` in `app.yaml` keeps an app out of the API gateway: it can't
+be granted to a key and can't have an `api:` section, so nothing outside the
+house can read its data.
+
 ### Game rooms for playing together
 
 An app with `capabilities: [rooms]` can host shared rooms that anyone on the
@@ -499,6 +545,7 @@ Limits: 60 requests a minute per key. An address that sends 10 bad keys in
 | `strike` | Strike Force: a tactical team shooter played like Counter-Strike, in the browser with keyboard and mouse, or with thumbs on a tablet or phone (move stick, drag to look, buttons, aim assist that can be turned off, lighter graphics). Counter-terrorists are a real special forces unit from the country you pick (15 countries: Navy SEALs, SAS, NSG Black Cats, GIGN, GSG 9, Alpha Group…) against made-up insurgent groups. Six original maps: Sandstorm (bomb defusal), Embassy (hostage rescue), and Harbor, Jungle, Hospital and Cargo Ship (both), in day, dusk, night, snow, storm or blackout depending on the map. Each comes full size (about 130 × 110 m, for up to 32 players, the two sides any size from 1 to 24, so 3v10 works too) or small (for 5v5 or less); hostages are ordinary people who fit the place — office staff, doctors, dock workers. The host picks the starting money. Counter-Strike's rules and numbers: movement and jumping, 26 weapons with their damage, armour penetration, spread and recoil patterns, wallbangs through crates, the economy, buy time and menu, a 40-second bomb with kits, hostages to lead out, grenades (HE, flash, smoke), halftime, and picking up a dead player's gun. M (or tapping the radar) opens the whole map. Reloads take half Counter-Strike's time, spare ammo is for sale at the spawn all round, and walking over a gun of the same kind takes its ammo. Bots (easy, normal, hard) fill the teams, each name with a character of its own (`js/sim/characters.js`: rusher, sniper, lurker, wingman…, shown on the scoreboard); to play together one person hosts from the lobby and others in the house join over the rooms live channel (the host's browser runs the match; everyone else predicts their own movement). Free assets: three.js, Poly Haven textures and skies, a Mixamo-rigged soldier dressed per unit, Microsoft Rocketbox civilians; guns are built from parts, sounds are synthesized. |
 | `payanam` | Our travel journal and planner. Add a place in plain words ("Kyoto in cherry blossom season") and Gemini, with Google Search, writes a plan kept under three themes: things to do (with food and stays), when to go and for how long, and a rough budget by line; the image model paints it a travel poster. How the family travels (food, stays, pace, who's coming) is described once in their own words and shapes every plan; when it changes, plans can be rewritten, and the last three versions of each are kept. Each of the two of them hearts what they want most. The Years page sets trips against US public holidays, school breaks (typical ones until the real calendar is looked up or typed in) and dates they need to be home. It suggests dates from the season, days of leave and school missed, within a yearly number of trips, leave and budget, and works out what to put aside each month so every trip is paid for in time. **Fill our year** matches places to the holiday weekends and school breaks of one year (`js/fill.js`), counting the flights, within their leave and budget; each break can be swapped or left at home, and it lists the days to ask for at work. The dates and sums are plain code (`js/calendar.js`, `js/money.js`), not the model. Locking a plan turns it into a trip sheet: airports to compare, somewhere to sleep every night, a dated plan for each day and a checklist with deadlines, checked in code (`js/sheet.js`). From then on Hearth watches flight and room prices for the exact dates and family (see `fares` above), and the page says whether to book or wait, shows the cheapest flight next to an easier one, and swaps real prices into the budget (`js/lock.js`). It never books or pays: they book through the links and note what they paid. API keys can read the journal and, with action access, add places, set dates, ask for changes, lock a trip, tick tasks and record bookings. Plans, travel times, Maps ratings, posters and trip sheets are written by the server (`js/worker.js`, see `background` above), so nobody has to keep the app open. Places, preferences and journal notes live in the app's data on the server, never in this repository; like every app here, anyone on the home network can open it. |
 | `swara` | Learn music by call and response, for ages 4 to 99: a guru sings or plays a phrase, you answer by voice, on a real keyboard (through the microphone, or MIDI where the browser has it) or on the screen's keys, and it hears what you did and makes the next one. Every phrase is shown as sheet music (the Bravura font) and as South Indian swaras. A path of 18 lessons and tunes goes from Sa Ri Ga through Twinkle Twinkle and Ode to Joy to Sarali Varisai, a geetham, seven ragas and gamakas. Everyone has a profile with their own stage, weak spots, Sa and way of answering; small children get colours, animals and spoken help instead of reading, and their grown-up gets turns too. Pitch tracking, marking and the adapting all run in the browser (`js/pitch.js`, `js/judge.js`, `js/guru.js`), so lessons work without the AI; Gemini writes phrases and comments from the measurements, answers made-up phrases, and takes questions with examples to hear. The singing voice is seven recorded syllables moved to pitch (`js/singer.js`). **Bhajans** has sixteen traditional songs to sing along with (the staff, the swaras and the words in Latin letters, Devanagari or Tamil light up together, over a drum and tanpura) or learn a line at a time; the voice sings their words from recorded syllables, which `tools/make-words.mjs` makes from the notation in `js/songs.js`. **Explore** has 955 ragas, searchable by name however it's spelled, notes, composer, song or mood: each has its way up and down, how to play it (one note at a time, waiting for you), where it comes from, who made it if anyone's known, songs and relatives. Scales and songs come from Wikipedia through `tools/ragas.py`; the stories of the 117 best known are written in `js/stories.js`. **Songs** is for singing or playing along from the staff, swaras and words: step by step (it waits for each note) or with the beat, by voice, instrument (transposing ones too) or the screen's keys, marked in the browser and then summed up by Gemini. It has 22 songs (`js/tunes.js`) and the bhajans, and finds others: Gemini works out which song is meant, asking if it must, and writes the tune twice so lines the two disagree on can be marked (`js/seek.js`); those are kept for the whole house and can be corrected. |
+| `vamsam` | The family tree, alive. Everyone stands in the air as a framed portrait, generation above generation, joined by threads of light (three.js on WebGPU, or WebGL 2), with a slider that grows the family year by year. Add people with a tap and a name, or by telling it about them in any language, aloud or from a photo of a written tree; Gemini works out who's who and you check it. Everyone starts with one profile and can keep several trees; when the same person turns up in two trees it offers to join them, and both sides can then add to the whole (they can be parted again). A photo is enough, but a portrait can also move (Veo), be painted in oils, speak in the person's own voice (ElevenLabs, from a recording and with consent) and talk, using only what the family has said about them. Gemini with Google Search looks ancestors up; nothing is kept until someone says it's them, and children are never looked up. **Names, photos and recordings are never in this repo:** they stay in `<data>/appdata/vamsam/`, the app is `home_only`, its `.gitignore` lets in only code, and `test/private.test.mjs` checks. |
 | `builder` | The App Builder: build, change, preview, troubleshoot and roll back apps. |
 | `router` | A link to the router's admin page. |
 
@@ -645,7 +692,8 @@ never need a release; they deploy from `main`.
 Data lives in `/opt/homebrew/var/apps-home` (`config.json`, `state.json`,
 `releases/`, `live/`, `appdata/`, `caddy/`, `logs/`). Build logs are in
 `logs/builds/<app>.log` and on the admin page. For nightly backups to Cloud
-Storage, run the installer with `APPS_HOME_BACKUP_BUCKET=your-bucket`.
+Storage, run the installer with `APPS_HOME_BACKUP_BUCKET=your-bucket`. They
+include every app's data, so also the photos and recordings in `vamsam`.
 
 ## Troubleshooting
 

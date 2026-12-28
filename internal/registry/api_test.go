@@ -208,6 +208,24 @@ func TestImagePerDay(t *testing.T) {
 	}
 }
 
+func TestVideoVoiceAndHomeOnly(t *testing.T) {
+	a, err := loadManifest(t, "title: X\nkind: static\ncapabilities: [image, video, voice]\nvideo_per_day: 6\nhome_only: true\n")
+	if err != nil || a.VideoPerDay != 6 || !a.HomeOnly || a.Grantable() {
+		t.Fatalf("got %+v, %v", a, err)
+	}
+	for name, y := range map[string]string{
+		"video without image":   "title: X\nkind: static\ncapabilities: [video]\n",
+		"voice without video":   "title: X\nkind: static\ncapabilities: [image, voice]\n",
+		"limit without video":   "title: X\nkind: static\ncapabilities: [image]\nvideo_per_day: 2\n",
+		"too many loops":        "title: X\nkind: static\ncapabilities: [image, video]\nvideo_per_day: 21\n",
+		"an api from home only": "title: X\nkind: static\nhome_only: true\napi:\n  summary: Everyone in the family.\n",
+	} {
+		if _, err := loadManifest(t, y); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
 func TestActionManifests(t *testing.T) {
 	good := func() APIAction {
 		return APIAction{Does: "add things", Description: "Adds.", Module: "/js/api.js", Data: []string{"items", "r-*"}, Body: map[string]any{"type": "object"}}

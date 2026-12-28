@@ -292,9 +292,9 @@ func (api *API) Lookup(key string) (string, APIData, bool) {
 }
 
 // Grantable reports whether an API key may be given access to this app.
-// Private apps (the builder) and links never can.
+// Private apps (the builder), home-only apps and links never can.
 func (a App) Grantable() bool {
-	return !a.Private && a.Kind != KindLink
+	return !a.Private && !a.HomeOnly && a.Kind != KindLink
 }
 
 // OffersRooms reports whether a grant includes the app's game rooms.

@@ -49,6 +49,12 @@ const (
 	// CapFares has the platform watch flight and hotel prices for trips the
 	// app stores (/_api/fares).
 	CapFares = "fares"
+	// CapVideo lets an app keep recordings and have pictures brought to life
+	// as short loops (/_api/video).
+	CapVideo = "video"
+	// CapVoice lets an app make voices from its recordings and speak with
+	// them, through ElevenLabs (/_api/voice).
+	CapVoice = "voice"
 )
 
 // LLMRateDefault and LLMRateMax bound prompts per app per 10 minutes.
@@ -56,6 +62,7 @@ const (
 	LLMRateDefault = 20
 	LLMRateMax     = 120
 	ImagePerDayMax = 100
+	VideoPerDayMax = 20
 )
 
 type App struct {
@@ -92,6 +99,13 @@ type App struct {
 	// Apps with image that set this may paint (and upload pictures) without
 	// the admin password, up to this many pictures a day (at most 100).
 	ImagePerDay int `yaml:"image_per_day,omitempty" json:"image_per_day,omitempty"`
+
+	// Apps with video that set this may make loops and keep recordings
+	// without the admin password, up to this many loops a day (at most 20).
+	VideoPerDay int `yaml:"video_per_day,omitempty" json:"video_per_day,omitempty"`
+	// HomeOnly apps hold things that never leave the house: no API key can
+	// be given them, so nothing outside can read their data.
+	HomeOnly bool `yaml:"home_only,omitempty" json:"home_only,omitempty"`
 
 	// Optional: how the API gateway describes, narrows or adds to what keys
 	// granted this app can read. See API.
@@ -275,7 +289,7 @@ func (a *App) Clean() error {
 		return errors.New("generated apps can't request capabilities")
 	}
 	for _, c := range a.Capabilities {
-		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms && c != CapSpeech && c != CapFares {
+		if c != CapBuilder && c != CapLLM && c != CapConnect && c != CapImage && c != CapRooms && c != CapSpeech && c != CapFares && c != CapVideo && c != CapVoice {
 			return fmt.Errorf("unknown capability %q", c)
 		}
 	}
@@ -284,6 +298,15 @@ func (a *App) Clean() error {
 	}
 	if a.ImagePerDay != 0 && (!a.Has(CapImage) || a.ImagePerDay < 1 || a.ImagePerDay > ImagePerDayMax) {
 		return fmt.Errorf("image_per_day needs the image capability and is 1 to %d", ImagePerDayMax)
+	}
+	if a.VideoPerDay != 0 && (!a.Has(CapVideo) || a.VideoPerDay < 1 || a.VideoPerDay > VideoPerDayMax) {
+		return fmt.Errorf("video_per_day needs the video capability and is 1 to %d", VideoPerDayMax)
+	}
+	if a.Has(CapVideo) && !a.Has(CapImage) {
+		return errors.New("video needs the image capability too: loops are made from the app's pictures")
+	}
+	if a.Has(CapVoice) && !a.Has(CapVideo) {
+		return errors.New("voice needs the video capability too: voices are made from the app's recordings")
 	}
 	if a.Icon != "" && !validIcon(a.Icon) {
 		return errors.New("icon must be a path like /icon.svg or an http(s) URL")
@@ -307,8 +330,8 @@ func (a *App) Clean() error {
 		}
 	}
 	if a.API != nil {
-		if a.Private || a.Kind == KindLink {
-			return errors.New("private and link apps can't offer an api")
+		if a.Private || a.HomeOnly || a.Kind == KindLink {
+			return errors.New("private, home_only and link apps can't offer an api")
 		}
 		if a.Generated && len(a.API.Actions) > 0 {
 			return errors.New("generated apps can't offer actions")

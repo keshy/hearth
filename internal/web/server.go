@@ -50,6 +50,8 @@ type Server struct {
 	fbOnce      sync.Once
 	connect     *connect.Hub
 	images      imageQueue
+	videos      videoQueue
+	voiceBase   string // ElevenLabs address, set by tests
 	rooms       roomStore
 	live        liveStore
 	keys        *apikeys.Store
@@ -100,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("GET /api-access", s.apiAccess)
 	admin.HandleFunc("POST /api-access/settings", s.apiAccessSettings)
 	admin.HandleFunc("POST /api-access/fares", s.apiAccessFares)
+	admin.HandleFunc("POST /api-access/voice", s.apiAccessVoice)
 	admin.HandleFunc("POST /api-access/keys", s.apiAccessCreate)
 	admin.HandleFunc("POST /api-access/keys/{id}/revoke", s.apiAccessRevoke)
 	admin.HandleFunc("POST /api-access/keys/{id}/grants", s.apiAccessGrants)
@@ -132,6 +135,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /_api/image/files/{key}", s.imageFile)
 	api.HandleFunc("PUT /_api/image/files/{key}", s.imageUpload)
 	api.HandleFunc("DELETE /_api/image/files/{key}", s.imageDelete)
+	api.HandleFunc("GET /_api/video/jobs", s.videoJobs)
+	api.HandleFunc("POST /_api/video/jobs", s.videoStart)
+	api.HandleFunc("GET /_api/video/files/{key}", s.clipGet)
+	api.HandleFunc("PUT /_api/video/files/{key}", s.clipPut)
+	api.HandleFunc("DELETE /_api/video/files/{key}", s.clipDelete)
+	api.HandleFunc("GET /_api/voice", s.voiceStatus)
+	api.HandleFunc("PUT /_api/voice/{key}", s.voiceMake)
+	api.HandleFunc("DELETE /_api/voice/{key}", s.voiceDelete)
+	api.HandleFunc("POST /_api/voice/{key}/say", s.voiceSay)
 	api.HandleFunc("GET /_api/rooms", s.roomList)
 	api.HandleFunc("POST /_api/rooms", s.roomCreate)
 	api.HandleFunc("GET /_api/rooms/{id}", s.roomGet)

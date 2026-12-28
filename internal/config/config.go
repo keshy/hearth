@@ -50,6 +50,11 @@ type Config struct {
 	// gemini_model), and the text-to-speech model for apps with speech.
 	FastModel string `json:"fast_model,omitempty"`
 	TTSModel  string `json:"tts_model"`
+	// The model that brings pictures to life for apps with video, and the
+	// region it's served from; and the ElevenLabs model for apps with voice.
+	VideoModel    string `json:"video_model"`
+	VideoLocation string `json:"video_location"`
+	VoiceModel    string `json:"voice_model"`
 
 	AdminPasswordHash string `json:"admin_password_hash,omitempty"`
 
@@ -73,6 +78,9 @@ func Defaults(dataDir string) Config {
 		ImageModel:     "gemini-3.1-flash-image",
 		ImageModelHigh: "gemini-3-pro-image",
 		TTSModel:       "gemini-2.5-flash-tts",
+		VideoModel:     "veo-3.1-fast-generate-001",
+		VideoLocation:  "us-central1",
+		VoiceModel:     "eleven_v4_turbo",
 		DataDir:        dataDir,
 	}
 }
@@ -139,6 +147,15 @@ func Load(dataDir string) (Config, error) {
 	}
 	if c.ImageModelHigh == "" {
 		c.ImageModelHigh = d.ImageModelHigh
+	}
+	if c.VideoModel == "" {
+		c.VideoModel = d.VideoModel
+	}
+	if c.VideoLocation == "" {
+		c.VideoLocation = d.VideoLocation
+	}
+	if c.VoiceModel == "" {
+		c.VoiceModel = d.VoiceModel
 	}
 	return c, c.Validate()
 }

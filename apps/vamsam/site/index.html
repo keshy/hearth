@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Vamsam</title>
+  <meta name="description" content="Our family tree, alive.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0a0b1c">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="/_hearth/theme.css">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    { "imports": { "three/webgpu": "./vendor/three.webgpu.js", "three/tsl": "./vendor/three.tsl.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body class="opening">
+  <canvas id="sky" aria-label="The family tree. Use Find to reach everyone from the keyboard."></canvas>
+
+  <header class="bar glass">
+    <a class="back" href="/">← All apps</a>
+    <button type="button" class="tree-name" id="tree-menu" aria-haspopup="dialog"><span id="tree-title">Vamsam</span></button>
+    <div class="grow"></div>
+    <button type="button" class="primary" id="tell"></button>
+    <button type="button" class="round" id="find" aria-label="Find someone" title="Find someone"></button>
+    <button type="button" class="round" id="home" aria-label="See everyone" title="See everyone"></button>
+    <button class="theme-toggle" data-hearth-theme-toggle></button>
+  </header>
+
+  <aside class="panel glass" id="panel" hidden aria-live="polite"></aside>
+
+  <div class="time glass" id="time" hidden>
+    <button type="button" class="round" id="time-play" aria-label="Watch the family grow"></button>
+    <input type="range" id="time-range" aria-label="Year">
+    <output id="time-year"></output>
+  </div>
+
+  <section class="welcome" id="welcome" hidden></section>
+  <section class="talk" id="talk" hidden aria-label="Talking with a portrait"></section>
+  <dialog id="sheet" class="sheet"></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <noscript>Vamsam needs JavaScript.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
