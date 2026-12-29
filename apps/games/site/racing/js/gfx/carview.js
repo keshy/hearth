@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mat, drawn } from "./gfx.js";
+import { BodyDamage } from "./body-damage.js";
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const cache = new Map();
@@ -77,8 +78,9 @@ function ends(m, side) {
 }
 
 export class CarView {
-  constructor(spec, geo, paint) {
+  constructor(spec, geo, paint, { damage = false } = {}) {
     this.spec = spec; this.geo = geo; this.paint = paint || spec.paint;
+    this.bodyDamage = damage ? new BodyDamage(geo) : null;
     this.g = new THREE.Group(); this.g.rotation.order = "YXZ";
     this.sets = {};
     this.brake = 0; this.beam = 0;
@@ -90,23 +92,33 @@ export class CarView {
   async load(lo, base = "./") {
     const src = await carModel(this.spec.id, lo, base);
     if (this.sets[lo ? "lo" : "hi"]) return;
-    const set = { root: new THREE.Group(), wheels: [], hubs: [], mats: new Map() };
+    const set = { root: new THREE.Group(), wheels: [], hubs: [], mats: new Map(), depth: [] };
     const W = {};
     for (const k of ["fl", "fr", "rl", "rr"]) {
       const [x, y, z] = this.geo.wheels[k], h = new THREE.Group(), w = new THREE.Group(); h.position.set(x, y, z); h.add(w); set.root.add(h); W[k] = [h, w]; set.hubs.push(h); set.wheels.push(w);
     }
     const add = (m, part, key, geo) => {
-      let mt = set.mats.get(key); if (!mt) set.mats.set(key, (mt = makeMat(key, m.material, { paint: this.paint })));
+      const q = part.match(/^(wheel|hub)_(\w\w)/);
+      const panels = q ? null : this.bodyDamage;
+      // Each mesh has its own glTF quantisation transform. Keep a separate
+      // material uniform for it while sharing the compiled shader program.
+      const matKey = panels ? `${key}:${m.id}` : key;
+      let mt = set.mats.get(matKey);
+      if (!mt) set.mats.set(matKey, (mt = makeMat(key, m.material, { paint: this.paint })));
       const o = new THREE.Mesh(geo, mt); o.applyMatrix4(m.matrixWorld); o.castShadow = !/glass|lens/.test(key); o.receiveShadow = true;
       if (/^(glass|lens)/.test(key)) o.renderOrder = key.startsWith("lens") ? 4 : 3;
-      const q = part.match(/^(wheel|hub)_(\w\w)/);
+      if (panels) {
+        const wear = !/^(glass|lens|headlight|taillight|indicator|interior)/.test(key);
+        const depth = panels.attach(o, wear);
+        if (depth) set.depth.push(depth);
+      }
       if (q) (q[1] === "wheel" ? W[q[2]][1] : W[q[2]][0]).add(o); else set.root.add(o);
     };
     src.updateMatrixWorld(true);
     src.traverse((m) => {
       if (!m.isMesh) return;
       const nm = (m.name.includes("|") ? m.name : m.parent.name) || "body", part = nm.split("|")[0], key = m.material.name;
-const body = part === "body" || !/^(wheel|hub)/.test(part), { lo: L, hi: H } = this.geo;
+      const body = part === "body" || !/^(wheel|hub)/.test(part), { lo: L, hi: H } = this.geo;
       if (/^(head|tail)light/.test(key)) { const t = key[0] === "t", [o, f, r] = ends(m, (y, z) => (z < 0 ? 2 : t && y < 0.5 ? 0 : 1)); if (o) add(m, part, "gloss:000000", o); if (r) add(m, part, t ? key : "taillight:" + key, r); if (f) add(m, part, t ? "headlight:" + key : key, f); }
       else if (key.startsWith("glass") && body) { const [w, f, r] = ends(m, (y, z) => (y > Math.max(0.9, H[1] * 0.64) || this.spec.id === "punto" ? 0 : z > H[2] - 0.95 ? 1 : z < L[2] + 0.55 ? 2 : 0)); if (w) add(m, part, key, w); if (f) add(m, part, "lens", f); if (r) add(m, part, "taillight:glass", r); }
       else add(m, part, key, m.geometry);
@@ -122,6 +134,8 @@ const body = part === "body" || !/^(wheel|hub)/.test(part), { lo: L, hi: H } = t
   }
 
   recolour(c) { this.paint = c; for (const s of Object.values(this.sets)) for (const [k, m] of s.mats) if (k.startsWith("paint") && !m.map) { m.color.set(c); const l = m.color.getHSL({}).l; m.metalness = l > 0.75 ? 0.05 : 0.42; m.roughness = l > 0.75 ? 0.45 : 0.36; } }
+
+  setDamage(values) { this.bodyDamage?.set(values); }
 
   // steer in radians (+ left), spin per wheel, lift per wheel (suspension).
   pose(steer, spin, lift) {
@@ -140,7 +154,13 @@ const body = part === "body" || !/^(wheel|hub)/.test(part), { lo: L, hi: H } = t
     }
   }
 
-  dispose() { for (const s of Object.values(this.sets)) for (const m of s.mats.values()) m.dispose(); this.g.removeFromParent(); }
+  dispose() {
+    for (const s of Object.values(this.sets)) {
+      for (const m of s.mats.values()) m.dispose();
+      for (const m of s.depth) m.dispose();
+    }
+    this.g.removeFromParent();
+  }
 }
 
 export class Mirror {

@@ -9,6 +9,9 @@ const G = 9.81, RHO = 1.2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const WHEELS = ["fl", "fr", "rl", "rr"];
+export const PANEL = Object.freeze({ front: 0, rear: 1, left: 2, right: 3, roof: 4 });
+export const cleanPanels = () => [0, 0, 0, 0, 0];
+const collisionWear = (strength) => 0.015 + strength ** 1.4 * 0.95;
 
 // Everything worked out once per car model.
 export function carSpec(c, geo) {
@@ -67,6 +70,10 @@ export class Car {
     this.gear = 1; this.rpm = spec.idle; this.shift = 0; this.auto = true; this.boost = 0; this.steer = 0; this.draft = 1; this.fuelCut = 0;
     this.in = { steer: 0, gas: 0, brake: 0, hand: 0, up: 0, down: 0 };
     this.hits = []; // [strength, x, y, z, kind] since last read
+    this.damage = cleanPanels();
+    this.damageTicks = 0;
+    this.lastDamage = this.damage.map(() => -Infinity);
+    this.impactPeak = cleanPanels();
     this.air = 0; this.upside = 0; this.grip = 1; this.wetT = 0;
     this.o = { h: 0, surf: null };
     this.frozen = false;
@@ -121,7 +128,33 @@ export class Car {
     return true;
   }
 
+  // The collision normal points away from the object the car hit.
+  panelAgainst(nx, nz) {
+    const m = this.m, across = nx * m[0] + nz * m[6], along = nx * m[2] + nz * m[8];
+    if (Math.abs(across) > Math.abs(along)) return across < 0 ? PANEL.left : PANEL.right;
+    return along < 0 ? PANEL.front : PANEL.rear;
+  }
+
+  damagePanel(panel, amount) {
+    if (this.frozen || !(amount > 0)) return;
+    // A scrape can produce a contact every physics step. Count the strongest
+    // contact in each short burst so brushing a wall does not total the car.
+    const repeat = this.damageTicks - this.lastDamage[panel] < 30;
+    const add = repeat ? Math.max(0, amount - this.impactPeak[panel]) : amount;
+    if (!repeat) this.lastDamage[panel] = this.damageTicks;
+    this.impactPeak[panel] = repeat ? Math.max(amount, this.impactPeak[panel]) : amount;
+    const old = this.damage[panel];
+    this.damage[panel] = Math.min(1, old + add * (1 - old * 0.45));
+  }
+
+  impact(strength, x, y, z, kind, panel) {
+    this.hits.push([strength, x, y, z, kind]);
+    const amount = kind === "land" ? Math.max(0, strength - 0.4) * 1.15 : collisionWear(strength);
+    this.damagePanel(panel, amount);
+  }
+
   step() {
+    this.damageTicks++;
     const S = this.S, m = this.m, p = this.p, v = this.v, w = this.w, A = this.A, inp = this.in;
     this.mat();
     const lx = m[0], ly = m[3], lz = m[6], ux = m[1], uy = m[4], uz = m[7], fx = m[2], fy = m[5], fz = m[8];
@@ -197,7 +230,7 @@ export class Car {
       let c = (o.h + W.r - y) * q.ny / up;
       const was = q.on;
       q.on = c > -0.09 && uy > 0.1;
-      if (q.on && !was && this.air > 0.25) this.hits.push([clamp(-v[1] / 8, 0.05, 1), x, o.h, z, "land"]);
+      if (q.on && !was && this.air > 0.25) this.impact(clamp(-v[1] / 8, 0.05, 1), x, o.h, z, "land", i < 2 ? PANEL.front : PANEL.rear);
       if (!q.on) { q.c = Math.max(-0.09, c); q.N = 0; continue; }
       on++;
       const cc = clamp(c, -0.09, 0.16);
@@ -343,7 +376,7 @@ export class Car {
       const q = this.wh[0];
       const hit = this.bounce(rx, ry, rz, (q.nx || 0) * 0.6, 1, (q.nz || 0) * 0.6, 0.1, k & 2 ? 0.45 : 0.2);
       p[1] += Math.min(d * 0.3, 0.05);
-      if (hit > 1.8) this.hits.push([clamp(hit / 9, 0.05, 1), p[0] + rx, o.h, p[2] + rz, "scrape"]);
+      if (hit > 1.8) this.impact(clamp(hit / 9, 0.05, 1), p[0] + rx, o.h, p[2] + rz, "scrape", k & 2 ? PANEL.roof : k & 4 ? PANEL.front : PANEL.rear);
     }
   }
 
@@ -367,7 +400,7 @@ export class Car {
           if (pen <= 0) continue;
           p[0] += nx * Math.min(pen, 0.3); p[2] += nz * Math.min(pen, 0.3);
           const h = this.bounce(rx, 0, rz, nx, 0, nz, 0.18, 0.16);
-          if (h > 0.4) this.hits.push([clamp(h / 12, 0.03, 1), p[0] + rx, p[1], p[2] + rz, kind === 2 ? "wall" : "rail"]);
+          if (h > 0.4) this.impact(clamp(h / 12, 0.03, 1), p[0] + rx, p[1], p[2] + rz, kind === 2 ? "wall" : "rail", this.panelAgainst(nx, nz));
           this.scrape = Math.min(1, (this.scrape || 0) + 0.02);
         }
       }
@@ -385,7 +418,7 @@ export class Car {
         nx /= d; nz /= d;
         p[0] += nx * 0.03; p[2] += nz * 0.03;
         const h = this.bounce(rx, 0, rz, nx, 0, nz, 0.1, 0.25);
-        if (h > 0.6) this.hits.push([clamp(h / 12, 0.03, 1), wx, p[1], wz, "rock"]);
+        if (h > 0.6) this.impact(clamp(h / 12, 0.03, 1), wx, p[1], wz, "rock", this.panelAgainst(nx, nz));
       }
     }
     // Solids: three circles along the car.
@@ -415,7 +448,7 @@ export class Car {
   hitAt(nx, nz, pen, rx, rz, R, kind) {
     this.p[0] += nx * Math.min(pen, 0.25); this.p[2] += nz * Math.min(pen, 0.25);
     const h = this.bounce(rx - nx * R, 0, rz - nz * R, nx, 0, nz, 0.15, 0.3);
-    if (h > 0.4) this.hits.push([clamp(h / 12, 0.03, 1), this.p[0] + rx - nx * R, this.p[1], this.p[2] + rz - nz * R, kind]);
+    if (h > 0.4) this.impact(clamp(h / 12, 0.03, 1), this.p[0] + rx - nx * R, this.p[1], this.p[2] + rz - nz * R, kind, this.panelAgainst(nx, nz));
   }
 }
 
@@ -444,7 +477,9 @@ export function collide(a, b, bothOurs) {
     a.push(nx * j0, 0, nz * j0, rx, 0, rz);
     if (bothOurs) b.push(-nx * j0, 0, -nz * j0, qx, 0, qz);
     hard = Math.max(hard, -vn);
-    a.hits.push([clamp(-vn / 10, 0.05, 1), a.p[0] + rx, a.p[1], a.p[2] + rz, "car"]);
+    const strength = clamp(-vn / 10, 0.05, 1);
+    a.impact(strength, a.p[0] + rx, a.p[1], a.p[2] + rz, "car", a.panelAgainst(nx, nz));
+    if (bothOurs) b.damagePanel(b.panelAgainst(-nx, -nz), collisionWear(strength));
   }
   return hard;
 }

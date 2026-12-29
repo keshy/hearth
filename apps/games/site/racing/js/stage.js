@@ -7,6 +7,7 @@ import { CarView, carGeo } from "./gfx/carview.js";
 import { drawn, mat } from "./gfx/gfx.js";
 import { loadTrack } from "./core/track.js";
 import { CAR } from "./core/cars.js";
+import { PANEL } from "./core/physics.js";
 import { LIGHT } from "./core/places.js";
 import { slipOf } from "./core/race.js";
 
@@ -39,7 +40,7 @@ export class Stage {
     this.wipe(); this.race = race; this.cut = true; const S = this.world.scene, low = this.gfx.quality === "low";
     say("Rolling out the cars");
     await Promise.all(race.all.map(async (e) => {
-      const v = new CarView(CAR[e.car], await carGeo(e.car), e.paint || undefined); this.views.set(e.id, v); v.head = []; v.tail = [];
+      const v = new CarView(CAR[e.car], await carGeo(e.car), e.paint || undefined, { damage: true }); this.views.set(e.id, v); v.head = []; v.tail = [];
       const mine = e === race.me; if (mine) await v.load(false); else { await v.load(true); if (!low && this.gfx.quality !== "medium") await v.load(false); v.show("lo"); }
       const g = v.geo, w = (g.hi[0] - g.lo[0]) / 2 - 0.3;
       for (const [arr, z, c] of [[v.head, g.hi[2] + 0.04, 0xcfe0ff], [v.tail, g.lo[2] - 0.04, 0xff1a0c]]) for (const x of [-w, w]) { const s = new THREE.Sprite(mat(new THREE.SpriteMaterial({ map: glowTex(), color: c, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }), null, "glow")); s.position.set(x, g.hi[1] * 0.5, z); s.visible = false; s.renderOrder = 7; v.g.add(s); arr.push(s); }
@@ -81,12 +82,14 @@ export class Stage {
       const v = this.views.get(e.id), c = e.c; if (!v) continue; v.g.visible = !e.off; if (e.off) continue;
       const p = c.origin(v.o3 ||= [0, 0, 0]), k = c.remote ? 0 : X; v.g.position.set(p[0] + c.v[0] * k, p[1] + c.v[1] * k, p[2] + c.v[2] * k); v.g.quaternion.set(c.q[0], c.q[1], c.q[2], c.q[3]);
       const d = v.g.position.distanceTo(near); v.d = d; if (e !== R.me && v.sets.hi) { const w = v.which === "hi" ? (d < 17 ? "hi" : "lo") : d < 13 ? "hi" : "lo"; if (w !== v.which) v.show(w); }
+      v.setDamage(c.damage);
       if (!paused) for (let i = 0; i < 4; i++) v.spin[i] += (c.wh[i].om || 0) * dt;
       v.pose(c.steer * 1.0, v.spin, (v.lift ||= [0, 0, 0, 0], c.wh.forEach((w, i) => { v.lift[i] = clamp(w.c || 0, -0.09, 0.06); }), v.lift));
       const br = c.in.brake > 0.05 || c.frozen ? 1 : 0, bm = c.lamp ? 1 : 0; v.lamps(br, bm);
       const fx = c.m[2], fz = c.m[8], dx = near.x - p[0], dz = near.z - p[2], face = (dx * fx + dz * fz) / Math.max(1, Math.hypot(dx, dz));
-      for (const s of v.head) { s.visible = bm && face > 0.1 && (e !== R.me || tv); s.scale.setScalar((0.5 + d * 0.022) * clamp(face, 0, 1) * (W.dark ? 1.4 : 0.7)); s.material.opacity = W.dark ? 0.9 : 0.5; }
-      for (const s of v.tail) { s.visible = (br || (bm && W.dark)) && face < -0.1; s.scale.setScalar((br ? 0.75 : 0.42) + d * (br ? 0.013 : 0.008)); s.material.opacity = (W.dark ? 0.75 : 0.32) * (br ? 1 : 0.5); }
+      const frontGlow = 1 - 0.85 * c.damage[PANEL.front], rearGlow = 1 - 0.85 * c.damage[PANEL.rear];
+      for (const s of v.head) { s.visible = bm && face > 0.1 && (e !== R.me || tv); s.scale.setScalar((0.5 + d * 0.022) * clamp(face, 0, 1) * (W.dark ? 1.4 : 0.7)); s.material.opacity = (W.dark ? 0.9 : 0.5) * frontGlow; }
+      for (const s of v.tail) { s.visible = (br || (bm && W.dark)) && face < -0.1; s.scale.setScalar((br ? 0.75 : 0.42) + d * (br ? 0.013 : 0.008)); s.material.opacity = (W.dark ? 0.75 : 0.32) * (br ? 1 : 0.5) * rearGlow; }
       v.blob.visible = c.wh.some((w) => w.on); if (e.ghost > 0 && e !== R.me) v.g.visible = Math.sin(R.now * 34) > -0.2;
       if (!paused) this.effects(e, c, d, dt);
     }

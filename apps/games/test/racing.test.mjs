@@ -6,8 +6,10 @@ import zlib from "node:zlib";
 import { Track } from "../site/racing/js/core/track.js";
 import { PLACES } from "../site/racing/js/core/places.js";
 import { CARS, CAR } from "../site/racing/js/core/cars.js";
-import { Car, carSpec, H, ASSISTS } from "../site/racing/js/core/physics.js";
+import { Car, carSpec, collide, H, ASSISTS, PANEL } from "../site/racing/js/core/physics.js";
 import { Driver } from "../site/racing/js/core/driver.js";
+import { pack, Race, Remote } from "../site/racing/js/core/race.js";
+import { Input } from "../site/racing/js/input.js";
 
 const site = new URL("../site/racing/", import.meta.url);
 const open = (p) => fs.readFileSync(new URL(p, site));
@@ -88,6 +90,73 @@ test("the brake stops in both directions, and only a deliberate shift selects re
     step(2);
     assert.ok(car.vf > 1, `${id} drives forward again`);
   }
+});
+
+test("steering builds quickly into a corner and eases small or high-speed corrections", () => {
+  const input = Object.assign(Object.create(Input.prototype), { set: { sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
+  const steer = (request, speed, frames, digital = true) => {
+    for (let i = 0; i < frames; i++) input.steerTo(request, speed, 1 / 60, digital);
+    return input.steer;
+  };
+  input.show(true);
+  assert.ok(steer(1, 16, 4) < 0.18, "a brief tap is a nudge");
+  steer(0, 16, 3);
+  assert.ok(steer(-1, 16, 18) < -0.95, "holding the key reaches full lock around town speeds");
+  assert.ok(steer(1, 16, 18) > 0.45, "the steering can switch sides on a series of bends");
+  input.show(true);
+  assert.ok(steer(1, 50, 60) <= 0.5, "a held key at 180 km/h remains limited");
+  input.show(true);
+  assert.ok(steer(1, 20, 10, false) > 0.9, "a full analog turn gets a quick response");
+});
+
+test("light scrapes and hard crashes damage only the panels involved", () => {
+  const car = new Car(spec("gt3"), flat), other = new Car(car.S, flat);
+  car.place(100);
+  for (let i = 0; i < 40; i++) {
+    car.v[0] = 2;
+    car.hitAt(-1, 0, 0.05, car.S.halfW, 0, 0.18, "rail");
+  }
+  assert.ok(car.damage[PANEL.left] > 0.03 && car.damage[PANEL.left] < 0.2, "consecutive contacts in one scrape leave light marks");
+  assert.equal(car.damage[PANEL.right], 0);
+  car.place(100, 0, 12);
+  other.place(100 + car.S.lenF + car.S.lenR - 0.2);
+  assert.ok(collide(car, other, true) > 10);
+  assert.ok(car.damage[PANEL.front] > 0.8);
+  assert.ok(other.damage[PANEL.rear] > 0.8);
+  assert.equal(other.damage[PANEL.front], 0);
+});
+
+test("a hard landing damages the car and recovery preserves it for the rest of the run", () => {
+  const car = new Car(spec("gt3"), flat);
+  car.place(100);
+  for (let i = 0; i < 240; i++) car.step();
+  assert.ok(car.damage.every((value) => value === 0), "settling on the road causes no damage");
+  car.p[1] += 5;
+  for (let i = 0; i < 480; i++) car.step();
+  assert.ok(car.hits.some(([strength, , , , kind]) => kind === "land" && strength > 0.8));
+  assert.ok(car.damage[PANEL.front] > 0.5 && car.damage[PANEL.rear] > 0.5);
+
+  const newRun = () => new Race(track("stelvio"), { mode: "free" }, [{ id: "me", car: "gt3", kind: "me" }], { gt3: JSON.parse(open("cars/gt3.json")) });
+  const race = newRun(), recovered = race.me.c;
+  recovered.damage[PANEL.front] = car.damage[PANEL.front];
+  recovered.upside = 2;
+  race.reset(race.me);
+  assert.equal(recovered.damage[PANEL.front], car.damage[PANEL.front]);
+  assert.ok(recovered.damage[PANEL.roof] >= 0.6);
+  assert.ok(newRun().me.c.damage.every((value) => value === 0));
+});
+
+test("network snapshots carry damage across recovery and support older clients", () => {
+  const car = new Car(spec("gt3"), flat), remote = new Remote(car.S, flat);
+  car.place(100);
+  car.damagePanel(PANEL.rear, 0.6);
+  const snapshot = pack(car);
+  remote.hear(snapshot.slice(0, 20), 1);
+  assert.equal(remote.damage[PANEL.rear], 0);
+  remote.hear(snapshot, 2);
+  assert.equal(remote.damage[PANEL.rear], 0.6);
+  remote.hear(snapshot.slice(0, 20), 3);
+  assert.equal(remote.damage[PANEL.rear], 0.6);
 });
 
 test("a parked car stays put", () => {

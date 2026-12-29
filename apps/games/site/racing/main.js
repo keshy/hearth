@@ -11,7 +11,7 @@ import { SONGS } from "./js/audio/songs.js";
 import { Input } from "./js/input.js";
 import { Hud, clock } from "./js/hud.js";
 import { Online } from "./js/net.js";
-import { Race, rivals, Recorder, Ghost } from "./js/core/race.js";
+import { Race, rivals, Recorder, Ghost, restoreDamage } from "./js/core/race.js";
 import { ASSISTS } from "./js/core/physics.js";
 import { CARS, CAR, TIERS, PAINTS, rating } from "./js/core/cars.js";
 import { PLACES, PLACE } from "./js/core/places.js";
@@ -332,6 +332,7 @@ async function startOnline() {
     if (position?.s && race.t > 2) {
       const car = me.c, track = race.T;
       car.place(track.locate(position.s[0], position.s[2]).s, 0, 0);
+      restoreDamage(car, position.s);
       track.locate(car.p[0], car.p[2], -1, car.loc);
       me.prog = position.prog;
       me.lap = position.lap;

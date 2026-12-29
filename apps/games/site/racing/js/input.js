@@ -26,7 +26,7 @@ export class Input {
     this.kind = kind;
     this.pad.hidden = !(this.active && kind === "touch");
   }
-  show(v) { this.active = v; this.k = {}; this.steer = this.gas = this.brake = 0; Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 }); this.pad.hidden = !(v && this.kind === "touch"); }
+  show(v) { this.active = v; this.k = {}; this.steer = this.gas = this.brake = 0; this.turnDir = this.turnHeld = 0; Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 }); this.pad.hidden = !(v && this.kind === "touch"); }
 
   buildTouch() {
     const p = (this.pad = document.createElement("div")); p.className = "touch"; p.hidden = true;
@@ -57,13 +57,20 @@ export class Input {
     this.pauseHeld = pressed;
   }
 
-  // Let steering build up smoothly, with less travel and slower response at speed.
+  // Keep a short tap gentle. A held turn or a large stick movement can reach
+  // full lock quickly at cornering speeds, with less travel on a fast straight.
   steerTo(request, speed, dt, digital = false) {
-    const fast = clamp((speed - 8) / 38, 0, 1);
+    const blend = clamp((speed - 18) / 31, 0, 1);
+    const fast = blend * blend * (3 - 2 * blend);
     const target = request * (1 - fast * (digital ? 0.52 : 0.28));
     const sens = clamp(this.set.sens ?? 1, 0.35, 1.6);
+    const dir = Math.sign(request);
+    this.turnHeld = digital && dir ? (dir === this.turnDir ? this.turnHeld : 0) + dt : 0;
+    this.turnDir = dir;
+    const extra = digital ? 4.15 * clamp((this.turnHeld - 0.065) / 0.14, 0, 1) : 2.2 * Math.abs(request);
+    const response = ((digital ? 2.55 : 4.65) + extra * (1 - fast)) * (1 - fast * 0.5) * sens;
     const aim = this.steer * target < 0 ? 0 : target;
-    const rate = Math.abs(aim) > Math.abs(this.steer) ? (digital ? 2.55 : 4.65) * (1 - fast * 0.5) * sens : 5.2;
+    const rate = Math.abs(aim) > Math.abs(this.steer) ? response : 5.2 + (1 - fast) * 1.8;
     this.steer += clamp(aim - this.steer, -dt * rate, dt * rate);
     return this.steer;
   }

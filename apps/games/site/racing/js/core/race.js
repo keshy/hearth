@@ -2,7 +2,7 @@
 // clock says. Runs the same with or without graphics.
 
 import { CAR } from "./cars.js";
-import { Car, carSpec, collide, ASSISTS, H } from "./physics.js";
+import { Car, carSpec, cleanPanels, collide, ASSISTS, H, PANEL } from "./physics.js";
 import { Driver, DRIVERS } from "./driver.js";
 import { rng } from "./track.js";
 
@@ -14,6 +14,7 @@ export class Remote {
   constructor(spec, track) {
     this.S = spec; this.T = track; this.p = [0, 0, 0]; this.v = [0, 0, 0]; this.q = [0, 0, 0, 1]; this.w = [0, 0, 0]; this.m = new Float64Array(9);
     this.loc = {}; this.speed = 0; this.vf = 0; this.steer = 0; this.in = { steer: 0, gas: 0, brake: 0, hand: 0 }; this.rpm = spec.idle; this.gear = 1; this.boost = 0; this.hits = [];
+    this.damage = cleanPanels();
     this.wh = spec.wheels.map(() => ({ c: 0, om: 0, spin: 0, slip: 0, on: true, surf: null, x: 0, y: 0, z: 0, N: 0 }));
     this.remote = true; this.seen = false; this.at = 0; this.slip = 0; this.o = [0, 0, 0]; this.s = null; this.scrape = 0;
   }
@@ -22,6 +23,7 @@ export class Remote {
     this.s = d; this.at = t; this.last = 0;
     if (!this.seen || Math.hypot(d[0] - this.p[0], d[1] - this.p[1], d[2] - this.p[2]) > 14) { this.p = d.slice(0, 3); this.q = d.slice(3, 7); this.seen = true; }
     this.v = d.slice(7, 10); this.w = d.slice(10, 13); this.steer = d[13]; this.in.gas = d[14]; this.in.brake = d[15]; this.rpm = d[16]; this.gear = d[17]; this.slip = d[18]; this.lamp = d[19];
+    restoreDamage(this, d);
   }
   step(dt, now) {
     if (!this.s) return;
@@ -45,8 +47,15 @@ export class Remote {
 }
 
 const r3 = (v) => Math.round(v * 1000) / 1000, r2 = (v) => Math.round(v * 100) / 100;
+const DAMAGE_OFFSET = 20;
 export function pack(c) {
-  return [r2(c.p[0]), r3(c.p[1]), r2(c.p[2]), ...c.q.map((v) => Math.round(v * 1e4) / 1e4), ...c.v.map(r2), ...c.w.map(r2), r3(c.steer), r2(c.in.gas), r2(c.in.brake), Math.round(c.rpm), c.gear, r2(slipOf(c)), c.lamp ? 1 : 0];
+  return [r2(c.p[0]), r3(c.p[1]), r2(c.p[2]), ...c.q.map((v) => Math.round(v * 1e4) / 1e4), ...c.v.map(r2), ...c.w.map(r2), r3(c.steer), r2(c.in.gas), r2(c.in.brake), Math.round(c.rpm), c.gear, r2(slipOf(c)), c.lamp ? 1 : 0, ...c.damage.map(r2)];
+}
+export function restoreDamage(car, snapshot) {
+  for (let i = 0; i < car.damage.length; i++) {
+    const value = snapshot[DAMAGE_OFFSET + i];
+    if (Number.isFinite(value)) car.damage[i] = Math.max(car.damage[i], clamp(value, 0, 1));
+  }
 }
 export const slipOf = (c) => { let s = 0; for (const w of c.wh) if (w.on) s = Math.max(s, w.slip || 0); return s; };
 
@@ -171,6 +180,11 @@ export class Race {
   // everyone's way for a moment.
   reset(e, s = e.c.loc.s ?? e.last) {
     const T = this.T, c = e.c; if (c.remote) return;
+    if (c.upside > 1.5) c.damagePanel(PANEL.roof, 0.6);
+    if (c.wetT > 1.3 || c.broken) {
+      c.damagePanel(PANEL.front, 0.45);
+      c.damagePanel(PANEL.rear, 0.35);
+    }
     if (!T.loop) s = clamp(s, 4, T.length - 12);
     c.place(s, clamp(c.loc.lat || 0, -1.5, 1.5), 0); T.locate(c.p[0], c.p[2], -1, c.loc);
     e.last = c.loc.s; e.ghost = 3; c.lost = c.broken = false; c.side = null; if (e.d) { e.d.fails = e.d.stuck = e.d.back = 0; }
@@ -180,6 +194,7 @@ export class Race {
   // Taking over someone's computer cars when their device goes away.
   adopt(e) {
     const r = e.c, c = new Car(r.S, this.T); c.place(r.loc.s ?? 10, r.loc.lat || 0, Math.min(30, r.speed)); c.lamp = r.lamp; this.T.locate(c.p[0], c.p[2], -1, c.loc);
+    c.damage = r.damage.slice();
     e.c = c; e.kind = "bot"; e.last = c.loc.s; e.d = new Driver(c, this.T, this.cfg.skill, e.i + 3); e.lap = Math.max(0, Math.floor(e.prog / (this.T.loop ? this.T.length : this.T.runM)));
   }
 
