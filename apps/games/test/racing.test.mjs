@@ -92,6 +92,54 @@ test("the brake stops in both directions, and only a deliberate shift selects re
   }
 });
 
+test("keyboard and touch throttle let powerful cars creep before building speed", () => {
+  for (const kind of ["keys", "touch"]) {
+    const car = new Car(spec("gt3"), flat);
+    const input = Object.assign(Object.create(Input.prototype), { set: { assist: "easy" }, pad: {}, touch: {}, kind });
+    input.show(true);
+    car.place(100);
+    input.k.gas = input.touch.gas = 1;
+    for (let frame = 1; frame <= 180; frame++) {
+      input.read(1 / 60, car, null);
+      for (let i = 0; i < 4; i++) car.step();
+      if (frame === 30) assert.ok(car.speed > 0.25 && car.speed < 1.1, `${kind} makes a half-second press a small movement`);
+    }
+    assert.ok(car.speed > 6 && car.speed < 10, `${kind} builds speed when held`);
+    assert.equal(car.in.gas, 1);
+  }
+});
+
+test("the car holds on a hill in drive and stops when reverse throttle is released", () => {
+  const T = track("stelvio"), car = new Car(spec("gt3"), T);
+  const advance = (seconds) => { for (let i = 0; i < seconds / H; i++) car.step(); };
+  car.place(T.startAt + 6, -1.4);
+  const start = car.p[2];
+  const x = car.p[0];
+  advance(10);
+  assert.ok(Math.hypot(car.p[0] - x, car.p[2] - start) < 0.02);
+  assert.ok(car.speed < 0.05);
+  assert.equal(car.selectReverse(true), true);
+  advance(2);
+  assert.ok(Math.hypot(car.p[0] - x, car.p[2] - start) < 0.02, "selecting reverse does not move the car");
+  car.in.gas = 0.5;
+  advance(1.5);
+  assert.ok(car.vf < -1, "pressing the accelerator backs up");
+  car.in.gas = 0;
+  advance(1);
+  assert.ok(car.speed < 0.05, "releasing the accelerator stops reverse travel");
+  const [stoppedX, , stoppedZ] = car.p;
+  advance(5);
+  assert.ok(Math.hypot(car.p[0] - stoppedX, car.p[2] - stoppedZ) < 0.02);
+  assert.equal(car.gear, -1);
+});
+
+test("engine braking opposes motion when a car is rolling against its selected gear", () => {
+  const car = new Car(spec("gt3"), flat);
+  car.place(100, 0, -12);
+  for (let i = 0; i < 240; i++) car.step();
+  assert.ok(car.vf > -11.7 && car.vf < -2, "coasting backwards in drive loses speed");
+});
+
 test("steering builds quickly into a corner and eases small or high-speed corrections", () => {
   const input = Object.assign(Object.create(Input.prototype), { set: { sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
   const steer = (request, speed, frames, digital = true) => {

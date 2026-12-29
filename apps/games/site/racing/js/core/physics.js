@@ -175,8 +175,9 @@ export class Car {
     this.steer += clamp(want - this.steer, -H * 5.5, H * 5.5);
 
     // Engine and gearbox.
-    const brake = this.frozen ? 1 : inp.brake, gas = inp.gas * (1 - brake);
-    const rev = this.gear < 0, ratio = rev ? S.rev : S.ratios[this.gear - 1];
+    const rev = this.gear < 0, sg = rev ? -1 : 1, ratio = rev ? S.rev : S.ratios[this.gear - 1];
+    const idleBrake = inp.gas < 0.015 && (rev || sp < 1.2);
+    const brake = this.frozen ? 1 : Math.max(inp.brake, idleBrake ? 0.85 : 0), gas = inp.gas * (1 - brake);
     const F = S.drive === "fwd", D4 = S.drive === "awd", a0 = F || D4 ? 0 : 2, a1 = F ? 2 : 4, nd = a1 - a0;
     let om = 0; for (let i = a0; i < a1; i++) om += this.wh[i].om; om /= nd;
     let rpmW = (Math.abs(om) * ratio * 30) / Math.PI;
@@ -194,7 +195,6 @@ export class Car {
     }
     if (this.shift > 0) this.shift -= H;
     this.rpm += (rpm - this.rpm) * Math.min(1, H * (this.shift > 0 ? 18 : 40));
-    const sg = rev ? -1 : 1;
     let tq = 0;
     if (this.shift <= 0 && !this.frozen) {
       const spool = S.snd.turbo && !S.snd.whine ? S.snd.turbo : 0;
@@ -202,11 +202,15 @@ export class Car {
       const lag = 1 - spool * 0.3 * (1 - this.boost);
       if (rpmW > S.red) this.fuelCut = 0.045;
       if (this.fuelCut > 0) this.fuelCut -= H;
-      const t = this.fuelCut > 0 ? 0 : torque(S, Math.min(rpm, S.red)) * gas * lag;
+      const gearing = ratio * 0.9;
+      const limit = (inp.accelLimit ?? Infinity) * S.kg * S.r;
+      const available = torque(S, Math.min(rpm, S.red)) * gearing * lag;
+      const highSpeed = clamp((sp - 25) / 20, 0, 1);
+      let drive = this.fuelCut > 0 ? 0 : lerp(Math.min(available, limit), available, highSpeed) * gas;
+      if (rev) drive *= clamp((5.6 + vf) / 1.6, 0, 1);
       const drag = S.ev ? S.nm * 0.12 * (1 - gas) * clamp(rpmW / 600, 0, 1) : S.nm * 0.13 * (1 - gas) * clamp((rpmW - S.idle) / S.red, 0, 1) * 1.6;
-      tq = (t - drag) * ratio * 0.9 * sg;
+      tq = drive * sg - drag * gearing * Math.sign(om);
       if (Math.abs(vf) > S.limit && tq * vf > 0) tq *= Math.max(0, 1 - (Math.abs(vf) - S.limit) * 0.8);
-      if (rev && tq < 0) tq *= clamp((5.6 + vf) / 1.6, 0, 1);
     }
 
     // Wheels: springs first.
@@ -309,6 +313,11 @@ export class Car {
     Fy -= S.kg * G;
 
     v[0] += (Fx / S.kg) * H; v[1] += (Fy / S.kg) * H; v[2] += (Fz / S.kg) * H;
+    // Locked tyres still need a little slip to produce a force in this model.
+    // Hold the last bit of creep once the brakes have almost stopped the car.
+    if ((idleBrake || this.frozen) && on >= 3 && uy > 0.7 && v[0] ** 2 + v[2] ** 2 < 0.3 ** 2) {
+      v[0] = v[2] = 0;
+    }
     // Turn: torques in the car's own frame.
     const t0 = (Tx * lx + Ty * ly + Tz * lz) / S.I[0], t1 = (Tx * ux + Ty * uy + Tz * uz) / S.I[1], t2 = (Tx * fx + Ty * fy + Tz * fz) / S.I[2];
     w[0] += (lx * t0 + ux * t1 + fx * t2) * H; w[1] += (ly * t0 + uy * t1 + fy * t2) * H; w[2] += (lz * t0 + uz * t1 + fz * t2) * H;

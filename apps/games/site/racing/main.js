@@ -412,7 +412,8 @@ function settings() {
     field("Names over cars", chips([["On", true], ["Off", false]], set.names, (v) => { set.names = v; save(); })),
     phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
     h("div.keys", null, h("h3", null, "Driving controls"),
-      h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Accelerate to back up. Use the same brake to stop in either gear."),
+      h("p", null, "Full driving help softens acceleration. The car holds its position when stopped, including on hills."),
+      h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Hold the accelerator to back up and release it to stop."),
       h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R resets to the road, and Esc opens the menu."),
       h("p", null, "On a gamepad, use the triggers and left stick to drive, B for handbrake, Y for camera, and Start for the menu.")));
   const c = s.close; s.close = () => { c(); if (q0 !== set.quality && !game && screen_ === "home") { garage.enter(); } };

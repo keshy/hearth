@@ -6,6 +6,7 @@ const KEYS = {
   KeyE: "up", KeyX: "up", KeyQ: "down", KeyZ: "down", KeyG: "direction", KeyC: "cam", KeyV: "cam", KeyR: "reset", KeyB: "back", KeyH: "horn", KeyL: "lights", KeyM: "music", KeyP: "pause", Tab: "board",
 };
 const PAD_ACTIONS = { 0: "up", 2: "down", 3: "cam", 8: "reset", 5: "up", 4: "down", 12: "cam", 10: "horn", 13: "lights", 14: "direction" };
+const ACCEL_LIMIT = { easy: 3.6, sport: 5.25 }; // metres per second squared of engine thrust
 
 export class Input {
   constructor(root, settings) {
@@ -16,7 +17,7 @@ export class Input {
       const a = KEYS[e.code]; if (!a) return; e.preventDefault(); this.use("keys"); if (!e.repeat) { this.k[a] = 1; this.fire(a); }
     });
     addEventListener("keyup", (e) => { const a = KEYS[e.code]; if (a) this.k[a] = 0; });
-    addEventListener("blur", () => { this.k = {}; });
+    addEventListener("blur", () => { this.k = {}; this.gas = this.touch.gas = 0; });
     this.buildTouch();
   }
 
@@ -75,26 +76,34 @@ export class Input {
     return this.steer;
   }
 
-  // Fills a car's controls. Keys are eased so a tap is a nudge, not a lurch.
+  digitalPedals(controls, gas, brake, dt) {
+    this.gas += clamp((brake ? 0 : gas) - this.gas, -dt * 12, dt * 1.65);
+    this.brake += clamp(brake - this.brake, -dt * 12, dt * 5.5);
+    controls.gas = this.gas * (0.68 + 0.32 * this.gas);
+    controls.brake = this.brake;
+  }
+
   read(dt, car, g = this.gamepad()) {
     const k = this.k, I = car.in;
+    I.accelLimit = ACCEL_LIMIT[this.set.assist ?? "easy"];
     if (g) {
       const b = (i) => g.buttons[i]?.pressed;
       const used = Math.abs(g.axes[0]) > 0.14 || g.buttons.some((x) => x.pressed); if (used) this.use("pad");
       for (const i in PAD_ACTIONS) { const v = b(+i); if (v && !this.pads[i]) this.fire(PAD_ACTIONS[i]); this.pads[i] = v; }
       if (this.kind === "pad") {
         const x = g.axes[0], dz = 0.09, v = Math.abs(x) < dz ? 0 : (Math.sign(x) * (Math.abs(x) - dz)) / (1 - dz), want = Math.sign(v) * Math.abs(v) ** 1.5;
-        I.steer = this.steerTo(want, car.speed, dt); I.gas = g.buttons[7]?.value || 0; I.brake = g.buttons[6]?.value || 0; I.hand = b(1) ? 1 : 0; this.back = Math.abs(g.axes[3] || 0) > 0.6 && g.axes[3] > 0 || b(11); return;
+        const trigger = g.buttons[7]?.value || 0;
+        I.steer = this.steerTo(want, car.speed, dt); I.gas = Math.max(0, (trigger - 0.025) / 0.975); I.brake = g.buttons[6]?.value || 0; I.hand = b(1) ? 1 : 0; this.back = Math.abs(g.axes[3] || 0) > 0.6 && g.axes[3] > 0 || b(11); return;
       }
     }
     if (this.kind === "touch") {
       const t = this.touch; I.steer = this.steerTo(t.steer, car.speed, dt);
       const auto = this.set.autoGas && car.gear > 0 && !t.brake ? 1 : 0;
-      this.gas += clamp(Math.max(t.gas, auto) - this.gas, -dt * 8, dt * 5); this.brake += clamp(t.brake - this.brake, -dt * 10, dt * 6); I.gas = this.gas; I.brake = this.brake; I.hand = t.hand; this.back = 0; return;
+      this.digitalPedals(I, Math.max(t.gas, auto), t.brake, dt); I.hand = t.hand; this.back = 0; return;
     }
     const want = (k.right ? 1 : 0) - (k.left ? 1 : 0);
     I.steer = this.steerTo(want, car.speed, dt, true);
-    this.gas += clamp((k.gas ? 1 : 0) - this.gas, -dt * 9, dt * 6); this.brake += clamp((k.brake ? 1 : 0) - this.brake, -dt * 12, dt * 5.5); I.gas = this.gas; I.brake = this.brake; I.hand = k.hand ? 1 : 0; this.back = k.back;
+    this.digitalPedals(I, k.gas ? 1 : 0, k.brake ? 1 : 0, dt); I.hand = k.hand ? 1 : 0; this.back = k.back;
   }
 
   rumble(s, ms) { const a = this.gamepad()?.vibrationActuator; if (a && this.kind === "pad") a.playEffect?.("dual-rumble", { duration: ms, strongMagnitude: clamp(s, 0, 1), weakMagnitude: clamp(s * 0.7, 0, 1) }).catch(() => {}); else if (this.kind === "touch" && s > 0.3) navigator.vibrate?.(ms * 0.4); }
