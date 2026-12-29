@@ -154,6 +154,15 @@ i.home { background: color-mix(in srgb, var(--danger) 38%, transparent); }
 .fill { border-top: 1px solid var(--line); padding-top: 12px; scroll-margin-top: 80px; }
 .fill p { margin: 0; }
 .swap { width: auto !important; max-width: 220px; flex: none; }
+.tell { padding: 14px; border-radius: var(--radius-sm); background: var(--bg-2); }
+.say { display: flex; gap: 10px; align-items: flex-end; }
+.say textarea { flex: 1; min-width: 0; }
+.talk { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.said { display: flex; gap: 8px; align-items: flex-end; justify-self: start; max-width: 88%; }
+.said p { padding: 8px 12px; border-radius: 12px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.said.me { justify-self: end; }
+.said.me p { background: var(--accent); color: var(--accent-fg); }
+.said.error p { color: var(--danger); }
 .leave { border-top: 1px solid var(--line); padding-top: 12px; }
 .leave h3 { margin: 0; }
 .leave .plain { gap: 6px; }
@@ -176,6 +185,7 @@ i.home { background: color-mix(in srgb, var(--danger) 38%, transparent); }
   .add { flex-direction: column; }
   .place-head { grid-template-columns: minmax(0, 1fr); }
   .fill-row { flex-wrap: wrap; }
+  .say { flex-direction: column; align-items: stretch; }
   .fill-row .grow { flex: 1 0 100%; }
   .swap { max-width: 100%; width: 100% !important; }
   .place-head .poster { width: min(260px, 80%); margin: 0 auto; }

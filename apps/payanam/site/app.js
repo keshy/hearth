@@ -1,11 +1,12 @@
 import { DEFAULTS, addPhoto, checkPrices, forgetPicture, journal, newId, paint, pictureStates, pictureURL, pricesReady, underway } from "./js/store.js";
 import { US_HOLIDAY_NAMES, addDays, bestWindows, buildCalendar, catches, daysBetween, fitTrips, isDate, localToday, season, tripCost, yearOf } from "./js/calendar.js";
-import { daysAway, fillYear, leaveDays, optionsFor, slotsOf, used } from "./js/fill.js";
+import { NO_RULES, daysAway, fillYear, leaveDays, optionsFor, slotsOf, used } from "./js/fill.js";
 import { budgetOf, money, monthlySaving, rough, totals } from "./js/money.js";
 import { TASTE_LABELS, cleanDays, cleanIdeas, daysAsk, ideasAsk, isStale, mapsLink, posterPrompt, stageOf } from "./js/planner.js";
 import { callLLM, jsonIn } from "./js/llm.js";
 import { costOf as costWith, record, watchOf } from "./js/lock.js";
 import { sheetStage } from "./js/sheet.js";
+import { assistAsk, chips, outcome, readAssist, starters } from "./js/assist.js";
 import { ask, gaveUp, wantsAway, wantsLook, wantsPlan, wantsSheet, wantsTaste } from "./js/worker.js";
 import { lockedView, planNow, tripStrip } from "./js/lockview.js";
 
@@ -39,7 +40,7 @@ const state = {
   prices: {},           // place id -> the flight and hotel prices found for it
   checking: new Set(),  // place ids whose prices are being looked up from this page
   fares: { ready: false, setup: "" },
-  ideas: null, draft: null, fill: null, foundDays: null, busy: "",
+  ideas: null, draft: null, fill: null, talk: [], telling: "", foundDays: null, busy: "",
   me: Number(localStorage.getItem("payanam.me") || 0),
 };
 
@@ -256,6 +257,8 @@ function draw(force = false) {
   const y = window.scrollY;
   render();
   window.scrollTo(0, y);
+  const talk = document.querySelector(".talk"); // its newest message is what they want to see
+  if (talk) talk.scrollTop = talk.scrollHeight;
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pending) draw(); }, 150));
 
@@ -613,7 +616,7 @@ function yearsView(v) {
     changeSettings((x) => { x[key] = n; });
   } }));
   page.append(el("section", { class: "card stack" }, el("h2", { text: "Fit our list into the calendar" }),
-    el("p", { class: "muted", text: "Fill a year and we'll match places to its long weekends and school breaks, and list the days to ask for at work." }),
+    el("p", { class: "muted", text: "Fill a year and we'll match places to its long weekends and school breaks, and list the days to ask for at work. Then say what you'd change, in your own words." }),
     el("div", { class: "form4" }, num("Trips a year", "trips", { max: 12, placeholder: "0" }), num("Leave days a year", "leave", { max: 200, placeholder: "0" }), num(`Budget a year (${cur()})`, "yearBudget", { placeholder: "No limit" }), num(`Saved so far (${cur()})`, "saved", { placeholder: "0" })),
     el("div", { class: "row wrap" }, waiting.length ? btn(`✨ Fill our ${firstOpen(cal)}`, () => fillOut(firstOpen(cal))) : null,
       waiting.length ? btn(`Spread ${plural(waiting.length, "place")} over the years`, () => { state.fill = null; suggestDates(cal, waiting); draw(true); }, "ghost") : null,
@@ -640,17 +643,126 @@ const firstOpen = (cal) => {
   return lastYear();
 };
 
-function fillOut(year) {
-  const s = state.settings, cost = (p) => (p.plan?.currency === cur() ? costOf(p).mid : 0);
+// arrange works a year out from the rules they've given for it. Trips with
+// dates stay where they are unless a rule says otherwise, and always if
+// they're locked or booked.
+function arrange(year, rules, prev = null) {
+  const s = state.settings, cost = (p) => (p.plan?.currency === cur() ? costOf(p).mid : 0), { from } = horizon();
+  const home = (rules.home || (s.us ? "United States" : "")).toLowerCase(), abroad = (p) => Boolean(home && p.plan?.country && p.plan.country.toLowerCase() !== home);
+  const planned = dated(), named = (p) => rules.put.some((x) => x.id === p.id) || rules.move.includes(p.id) || (rules.leaveOut.includes(p.id) && yearOf(p.trip.start) === year);
+  const held = planned.filter((p) => named(p) && (!p.plan || p.lock || p.lockAsked || p.status !== "wish"));
+  let loose = planned.filter((p) => named(p) && !held.includes(p)), unmet = held.map((p) => ({ id: p.id, why: "held" }));
   const open = ahead().filter((p) => p.plan && !p.trip && !planJob(p)), ready = open.filter((p) => !wantsAway(p, s));
-  const places = ready.map((p) => ({ id: p.id, days: daysAway(p.plan), months: p.plan.months, timed: p.plan.timed, want: want(p), cost: cost(p) }));
-  const { from } = horizon();
+  const shape = (p) => ({ id: p.id, days: daysAway(p.plan), months: p.plan.months, timed: p.plan.timed, want: want(p), cost: cost(p), abroad: abroad(p) });
+  for (;;) {
+    // One that may move has to land somewhere, near where it was if it can.
+    const put = [...rules.put, ...loose.filter((p) => !rules.put.some((x) => x.id === p.id) && !rules.leaveOut.includes(p.id)).map((p) => ({ id: p.id, slot: "" }))];
+    const before = [...(prev?.slots || []), ...loose.filter((p) => !(prev?.slots || []).some((x) => x.pick?.id === p.id)).map((p) => ({ pick: { id: p.id, ...p.trip } }))];
+    const f = fillYear(calendar(), [...ready, ...loose].map(shape), planned.filter((p) => !loose.includes(p)).map((p) => ({ id: p.id, ...p.trip, cost: cost(p), abroad: abroad(p) })),
+      { year, from, leave: s.leave, budget: s.yearBudget, rules: { ...rules, put }, prev: { slots: before } });
+    // If a dated trip can't go where they'd like, it stays where it is.
+    const stuck = loose.filter((p) => f.unmet.some((x) => x.id === p.id));
+    unmet = [...unmet, ...f.unmet].filter((x, i, l) => l.findIndex((y) => y.id === x.id) === i);
+    if (!stuck.length) {
+      return { ...f, rules, unmet, loose: loose.map((p) => p.id), costs: Object.fromEntries(ahead().map((p) => [p.id, cost(p)])), knowsHome: Boolean(home), calendar: calendarKey(),
+        unready: ahead().filter((p) => !p.trip && !ready.includes(p) && p.status === "wish" && !planJob(p)?.error).map((p) => p.id) };
+    }
+    loose = loose.filter((p) => !stuck.includes(p));
+  }
+}
+const calendarKey = () => dated().map((p) => `${p.id}${p.trip.start}${p.trip.end}`).join();
+
+// The rules for a year are kept with where they put each trip, so either of
+// them can pick it up again later and find it as it was left.
+const rulesFor = (year) => {
+  const r = { ...NO_RULES, ...state.settings.fillRules?.[year] }, here = (id) => Boolean(place(id));
+  return { ...r, put: r.put.filter((x) => here(x.id) && (!x.start || x.start >= horizon().from)), leaveOut: r.leaveOut.filter(here), move: r.move.filter(here) };
+};
+const keepRules = (year, rules) => {
+  const was = state.fill.slots.filter((s) => s.pick).map(({ pick }) => ({ id: pick.id, start: pick.start, end: pick.end }));
+  return changeSettings((x) => { x.fillRules = { ...x.fillRules, [year]: rules }; x.fillWas = { ...x.fillWas, [year]: was }; });
+};
+
+function fillOut(year) {
   state.draft = null;
-  state.fill = { ...fillYear(calendar(), places, dated().map((p) => ({ id: p.id, ...p.trip, cost: cost(p) })), { year, from, leave: s.leave, budget: s.yearBudget }), late: from, unready: open.filter((p) => wantsAway(p, s)).map((p) => p.id) };
+  state.talk = [];
+  state.telling = "";
+  const was = state.settings.fillWas?.[year];
+  state.fill = arrange(year, rulesFor(year), was ? { slots: was.map((pick) => ({ pick })) } : null);
   // Places whose travel time couldn't be found get another go.
-  for (const p of open) if (gaveUp(p.failed?.away)) change(p.id, (x) => ask(x, "away", Date.now())).then(() => watchWork());
+  for (const p of ahead()) if (gaveUp(p.failed?.away)) change(p.id, (x) => ask(x, "away", Date.now())).then(() => watchWork());
   draw(true);
   $("fill")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// reworked puts new rules in place, and says what that changed.
+function reworked(rules, say = "", near = true) {
+  const before = state.fill;
+  state.fill = arrange(before.year, rules, near ? before : null);
+  state.talk.push({ who: "it", text: outcome(before, state.fill, { name: placeName, range: (a, b) => niceRange(a, b), say }), before });
+  keepRules(before.year, rules);
+}
+const placeName = (id) => { const p = place(id); return p ? nameOf(p) : ""; };
+
+// tell takes something they've said about the year and rearranges it.
+async function tell(message) {
+  const f = state.fill, places = ahead().filter((p) => p.plan && !wantsAway(p, state.settings));
+  if (state.busy === "assist" || !f || !message) return;
+  const talk = state.talk.map(({ who, text }) => ({ who, text }));
+  state.talk.push({ who: "me", text: message });
+  state.busy = "assist";
+  draw(true);
+  let problem = "";
+  try {
+    const { text } = await callLLM(assistAsk({ message, talk, places, fill: f, settings: state.settings, today: today() }));
+    const got = readAssist(jsonIn(text), { places, fill: f });
+    if (state.fill !== f) return; // closed, or changed elsewhere, meanwhile
+    if (!got) throw new Error("that didn't come back in a way we could use");
+    const rules = { ...got.rules, home: got.home || f.rules.home };
+    if (JSON.stringify({ ...rules, home: 0 }) !== JSON.stringify({ ...f.rules, home: 0 })) reworked(rules, got.say);
+    else state.talk.push({ who: "it", text: got.say || "Nothing to change." });
+    if (got.add.length) await addWish(got.add.join("\n"));
+  } catch (e) {
+    problem = e.message;
+  } finally {
+    state.busy = "";
+    if (problem && state.fill === f) state.talk.push({ who: "it", text: `Couldn't do that: ${problem}. Try again?`, error: true });
+    // They may be typing what comes next; the reply shows without disturbing it.
+    const box = $("tell"), at = document.activeElement === box && box ? box.selectionStart : -1;
+    if (at >= 0) { draw(true); $("tell")?.focus({ preventScroll: true }); $("tell")?.setSelectionRange(at, at); } else draw();
+  }
+}
+
+function assistant() {
+  const f = state.fill, busy = state.busy === "assist";
+  const box = el("textarea", { id: "tell", rows: 2, maxlength: 1000, "aria-label": "What to change about this year", placeholder: "Only 2 international trips, and Sydney at Christmas", value: state.telling, oninput: (e) => { state.telling = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } } });
+  const go = (text) => { state.telling = ""; document.activeElement?.blur(); tell(text); };
+  const asked = chips(f.rules, { name: placeName, money: fmt, range: (a, b) => niceRange(a, b), unmet: f.unmet }), last = state.talk.length - 1;
+  return el("section", { class: "tell stack", "aria-label": "Rearrange the year" },
+    el("b", { text: "💬 Tell us what to change" }),
+    state.talk.length ? el("div", { class: "talk", role: "log" }, state.talk.slice(-8).map((t) => el("div", { class: `said ${t.who}${t.error ? " error" : ""}` }, el("p", { text: t.text }),
+      t.before && t === state.talk[last] ? btn("Undo", () => { state.fill = t.before; state.talk = state.talk.slice(0, last); state.talk.push({ who: "it", text: "Put back as it was." }); keepRules(f.year, t.before.rules); draw(true); }, "quiet small") : null)),
+    busy ? el("div", { class: "said it" }, el("p", { class: "working", text: "Rearranging…" })) : null) : null,
+    el("form", { class: "say", onsubmit: (e) => { e.preventDefault(); const text = box.value.trim(); if (text && !busy) go(text); } }, box, el("button", { type: "submit", disabled: busy }, "Rearrange")),
+    state.talk.length ? null : el("div", { class: "row wrap" }, starters(f, state.settings).map((t) => btn(t, () => go(t), "ghost small"))),
+    asked.length ? el("div", { class: "row wrap asks" }, el("span", { class: "muted small-text", text: "Keeping to:" }), asked.map((c) => el("span", { class: "chip" }, c.text, el("button", { type: "button", class: "x", disabled: busy, "aria-label": `Drop “${c.text}”`, onclick: () => { const r = structuredClone(f.rules); c.undo(r); reworked(r); draw(true); } }, "×"))),
+      asked.length > 1 && !busy ? btn("Clear all", () => { reworked({ ...NO_RULES, home: f.rules.home }, "", false); draw(true); }, "quiet small") : null) : null);
+}
+
+// chose is a slot changed by hand: a rule too, so rearranging respects it.
+function chose(slot, option) {
+  const f = state.fill, r = structuredClone(f.rules), id = option?.id;
+  r.put = r.put.filter((x) => x.slot !== slot.name && x.id !== id && !(slot.own && x.id === slot.pick?.id));
+  r.stay = r.stay.filter((x) => x !== slot.name);
+  if (option) { r.put.push({ id, slot: slot.name, days: null }); r.leaveOut = r.leaveOut.filter((x) => x !== id); } else if (!slot.own) r.stay.push(slot.name);
+  // A trip that was on the calendar already has to go back on it.
+  const was = slot.pick?.id;
+  if (was && f.loose.includes(was) && was !== id) { r.leaveOut = [...new Set([...r.leaveOut, was])]; r.move = r.move.filter((x) => x !== was); }
+  if (slot.own && !option) f.slots = f.slots.filter((s) => s !== slot);
+  Object.assign(slot, { pick: option, stay: !option });
+  f.rules = r;
+  keepRules(f.year, r);
+  draw(true);
 }
 
 const longDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -659,48 +771,58 @@ const daysIn = (a, b) => daysBetween(a, b) + 1;
 
 const EMPTY = {
   none: "Nothing on our list suits this time of year and length", close: "Too close to another trip", used: "What fits here is already going somewhere else this year",
-  leave: "Not enough leave left", money: "It would go over the yearly budget",
+  leave: "Not enough leave left", money: "It would go over the yearly budget", trips: "That's all the trips you wanted this year", abroad: "What fits here is abroad, and you've had enough of those",
 };
 
 function fillCard(cal) {
-  const f = state.fill, { trips, leave, cost } = used(f), picks = f.slots.filter((s) => s.pick);
+  const f = state.fill, { trips, abroad, leave, cost } = used(f), picks = f.slots.filter((s) => s.pick);
   const typical = f.slots.some((s) => s.typical);
   const row = (slot, i) => {
-    const { options, why } = optionsFor(f, i), k = slot.pick, planned = slot.planned.map(place).filter(Boolean);
+    const { options, why } = optionsFor(f, i), k = slot.pick;
+    if (k && !options.some((o) => o.id === k.id)) options.unshift(k);
+    const planned = slot.planned.map(place).filter(Boolean);
     const label = `${slot.name}, ${niceRange(slot.start, slot.end)}`;
     const head = el("div", { class: "muted small-text", text: `${label}${slot.typical ? " (typical dates)" : ""}` });
     if (!k && !options.length) return el("li", {}, el("div", { class: "grow" }, head, planned.length ? planned.map((p) => el("div", {}, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), ` ${niceRange(p.trip.start, p.trip.end)}, already on the calendar`)) : el("div", { class: "muted", text: `${EMPTY[why]}.` })));
-    const swap = el("select", { class: "swap", "aria-label": `Where to go for ${label}`, onchange: (e) => { slot.pick = options.find((o) => o.id === e.target.value) || null; e.target.blur(); draw(true); } },
+    const swap = el("select", { class: "swap", "aria-label": `Where to go for ${label}`, onchange: (e) => { const to = options.find((o) => o.id === e.target.value) || null; e.target.blur(); chose(slot, to); } },
       el("option", { value: "", selected: !k }, "Stay home"), options.map((o) => el("option", { value: o.id, selected: o.id === k?.id }, `${place(o.id)?.plan.flag || ""} ${nameOf(place(o.id) || { ask: "" })}`)));
     const ideal = k && daysAway(place(k.id).plan).ideal;
     return el("li", { class: "fill-row" }, el("div", { class: "grow" }, head, planned.map((p) => el("div", { class: "small-text", text: `${nameOf(p)} is already on the calendar, ${niceRange(p.trip.start, p.trip.end)}` })),
       k ? [el("div", {}, el("b", { text: longRange(k.start, k.end) }), ` · ${plural(k.days, "day")}${k.days < ideal ? ` (${ideal} would be ideal)` : ""}`),
         el("div", { class: "muted small-text", text: `${SEASONS[Math.round(k.season)]} time of year, ${costLine(k)}${k.cost ? `, ${about(k.cost)}` : ""}` })] : el("div", { class: "muted", text: "Staying home" })), swap);
   };
+  // What pressing the button would do to the calendar.
+  const news = picks.map((x) => x.pick).filter((k) => { const t = place(k.id)?.trip; return !t || t.start !== k.start || t.end !== k.end; });
+  const moved = news.filter((k) => f.loose.includes(k.id)), off = f.loose.filter((id) => !picks.some((x) => x.pick.id === id));
+  const label = moved.length || off.length ? "Update the calendar" : `Put ${plural(news.length, "trip")} on the calendar`;
   return el("div", { class: "stack fill", id: "fill" },
-    el("p", {}, el("b", { text: `${plural(trips, "trip")}, ${leave} of ${plural(f.limits.leave, "day")} of leave each${cost ? `, about ${about(cost)}` : ""}.` }),
-      ` ${f.fixed.some((t) => yearOf(t.start) === f.year) ? "That counts what's already on the calendar. " : ""}This is as full as the year gets${trips > state.settings.trips ? `, past your ${plural(state.settings.trips, "trip")} a year` : ""}, so stay home for any that are too much. Breaks are peak season, so real prices may be higher.`),
+    el("p", {}, el("b", { text: `${plural(trips, "trip")}${f.knowsHome && trips ? ` (${abroad || "none"} abroad)` : ""}, ${leave} of ${plural(f.limits.leave, "day")} of leave each${cost ? `, about ${about(cost)}` : ""}.` }),
+      ` ${f.fixed.some((t) => yearOf(t.start) === f.year) ? "That counts what's already on the calendar. " : ""}${state.talk.length || f.rules.trips !== null ? "" : `This is as full as the year gets${trips > state.settings.trips ? `, past your ${plural(state.settings.trips, "trip")} a year` : ""}. `}Breaks are peak season, so real prices may be higher.`),
     typical ? el("div", { class: "notice warn nudge" }, el("span", { text: "Some school breaks here are typical dates, not your school's. Add the real ones before you ask for leave." }), btn("Add our school's dates", () => { const box = $("own-days"); box?.scrollIntoView({ behavior: "smooth", block: "center" }); box?.focus({ preventScroll: true }); }, "small")) : null,
-    f.unready.length ? el("p", { class: "muted small-text", text: `Not included yet, while we work out how long it takes to get there: ${f.unready.map((id) => nameOf(place(id) || { ask: "" })).join(", ")}. Fill the year again in a minute.` }) : null,
+    assistant(),
+    f.unready.length ? el("div", { class: "row wrap" }, el("span", { class: "muted small-text grow", text: `Still being researched, so not included yet: ${f.unready.map(placeName).filter(Boolean).join(", ")}.` }), btn("Look again", () => { state.fill = arrange(f.year, f.rules, f); draw(true); }, "quiet small")) : null,
     el("ul", { class: "list" }, f.slots.map(row)),
     f.slots.length ? null : el("p", { class: "muted", text: "No holidays or breaks left in this year with six weeks to book." }),
-    picks.length ? leaveList(cal, f.year, picks.map((s) => s.pick)) : null,
-    el("div", { class: "row-end" }, btn("Discard", () => { state.fill = null; draw(); }, "quiet"), picks.length ? btn(`Put ${plural(picks.length, "trip")} on the calendar`, async (e) => {
+    leaveList(cal, f.year, picks.map((x) => x.pick), f.loose),
+    moved.length || off.length ? el("p", { class: "small-text" }, [...moved.map((k) => `Moves ${placeName(k.id)} from ${niceRange(place(k.id).trip.start, place(k.id).trip.end)} to ${niceRange(k.start, k.end)}. `), ...off.map((id) => `Takes ${placeName(id)} off the calendar. `)]) : null,
+    el("div", { class: "row-end" }, btn("Close", () => { state.fill = null; draw(); }, "quiet"), news.length || off.length ? btn(label, async (e) => {
       e.target.disabled = true;
+      const loose = f.loose, movable = (x) => !x.lock && !x.lockAsked && x.status === "wish";
       state.fill = null;
       let n = 0;
-      for (const { pick } of picks) if (await change(pick.id, (x) => { if (!x.trip) x.trip = { start: pick.start, end: pick.end }; })) n++;
-      if (n) toast(`${plural(n, "trip")} on the calendar.`);
+      for (const id of off) if (await change(id, (x) => { if (movable(x)) x.trip = null; })) n++;
+      for (const k of news) if (await change(k.id, (x) => { if (!x.trip || (loose.includes(k.id) && movable(x))) x.trip = { start: k.start, end: k.end }; })) n++;
+      if (n) toast(moved.length || off.length ? "The calendar is up to date." : `${plural(n, "trip")} on the calendar.`);
     }) : null));
 }
 
 // leaveList is what to ask for at work: every working day the year's trips
 // take, those already on the calendar included.
-function leaveList(cal, year, more = []) {
-  const trips = [...dated().filter((p) => yearOf(p.trip.start) === year && p.trip.end >= today()).map((p) => ({ id: p.id, ...p.trip })), ...more].sort((a, b) => a.start.localeCompare(b.start))
+function leaveList(cal, year, more = [], skip = []) {
+  const trips = [...dated().filter((p) => !skip.includes(p.id) && yearOf(p.trip.start) === year && p.trip.end >= today()).map((p) => ({ id: p.id, ...p.trip })), ...more].sort((a, b) => a.start.localeCompare(b.start))
     .map((t) => ({ ...t, name: nameOf(place(t.id)), runs: leaveDays(cal, t.start, t.end) }));
   const asks = trips.flatMap((t) => t.runs.map((r) => ({ ...r, name: t.name, days: daysIn(r.start, r.end) }))), total = asks.reduce((a, r) => a + r.days, 0);
-  if (!asks.length) return el("p", { class: "muted", text: "No leave needed for these trips." });
+  if (!asks.length) return trips.length ? el("p", { class: "muted", text: "No leave needed for these trips." }) : null;
   const text = [`Leave to ask for in ${year} (${plural(total, "day")} each)`, ...asks.map((r) => `${longRange(r.start, r.end)}: ${plural(r.days, "day")}, ${r.name}`), "", "Trips", ...trips.map((t) => `${t.name}: ${longRange(t.start, t.end)}`)].join("\n");
   return el("div", { class: "leave" }, el("div", { class: "card-head" }, el("h3", { text: `📝 Leave to ask for at work: ${plural(total, "day")} each` }), btn("Copy list", () => copy(text), "ghost small")),
     el("ul", { class: "plain" }, asks.map((r) => el("li", {}, el("b", { text: longRange(r.start, r.end) }), el("span", { class: "muted", text: ` · ${plural(r.days, "day")} · ${r.name}` })))));
@@ -735,7 +857,7 @@ function yearCard(y, cal, t) {
   const leave = starts.reduce((a, p) => a + tripCost(cal, p.trip.start, p.trip.end).leave, 0);
   const cost = t.years.get(y) || 0, over = state.settings.yearBudget && cost > state.settings.yearBudget;
   const filling = state.fill?.year === y ? state.fill : null, picks = filling ? filling.slots.filter((s) => s.pick).map((s) => s.pick) : [];
-  const canFill = !filling && ahead().some((p) => p.plan && !p.trip) && `${y}-12-01` > horizon().from;
+  const canFill = !filling && ahead().some((p) => p.plan) && `${y}-12-01` > horizon().from;
   const now = yearOf(today()) === y ? el("i", { class: "now", style: span(today(), today()), title: "Today" }) : null;
   return el("section", { class: "card year" },
     el("div", { class: "card-head" }, el("h2", { class: "grow", text: String(y) }), canFill ? btn(`✨ Fill ${y}`, () => fillOut(y), "ghost small") : null, el("span", { class: `muted${over ? " over" : ""}`, text: starts.length ? `${cost ? about(cost) : "no estimate"}${over ? " (over budget)" : ""} · ${plural(leave, "day")} of leave` : "nothing planned" })),
@@ -743,10 +865,10 @@ function yearCard(y, cal, t) {
       el("div", { class: "lane" }, here.filter((e) => e.kind === "school").map((e) => el("i", { class: `school${e.typical ? " typical" : ""}`, style: span(e.start, e.end), title: `${e.name}, ${niceRange(e.start, e.end)}${e.typical ? " (typical dates)" : ""}` })),
         here.filter((e) => e.kind === "home").map((e) => el("i", { class: "home", style: span(e.start, e.end), title: `${e.name}, ${niceRange(e.start, e.end)} (home)` })),
         here.filter((e) => e.kind === "holiday").map((e) => el("i", { class: "holiday", style: span(e.start, e.end), title: `${e.name}, ${niceDate(e.start)}` })), now,
-        trips.map((p) => el("a", { class: `trip${p.status === "booked" ? " booked" : ""}`, href: `#/place/${p.id}`, style: span(p.trip.start, p.trip.end), title: `${nameOf(p)}, ${niceRange(p.trip.start, p.trip.end)}`, "aria-label": nameOf(p) }, p.plan?.emoji || "🧭")),
+        trips.filter((p) => !filling?.loose.includes(p.id)).map((p) => el("a", { class: `trip${p.status === "booked" ? " booked" : ""}`, href: `#/place/${p.id}`, style: span(p.trip.start, p.trip.end), title: `${nameOf(p)}, ${niceRange(p.trip.start, p.trip.end)}`, "aria-label": nameOf(p) }, p.plan?.emoji || "🧭")),
         picks.map((k) => el("i", { class: "trip maybe", style: span(k.start, k.end), title: `${nameOf(place(k.id))}, ${niceRange(k.start, k.end)} (not on the calendar yet)` }, place(k.id).plan.emoji)))),
     filling ? fillCard(cal) : null,
-    starts.length ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(costOf(p).mid) : "—" })))) : null,
+    starts.length && !filling ? el("ul", { class: "list" }, starts.map((p) => el("li", {}, el("a", { class: "grow trip-row", href: `#/place/${p.id}` }, el("b", { text: `${p.plan?.flag || ""} ${nameOf(p)}` }), el("span", { class: "muted small-text", text: `${niceRange(p.trip.start, p.trip.end)}${p.status === "booked" ? " · booked" : ""}` })), el("span", { text: p.plan?.currency === cur() ? about(costOf(p).mid) : "—" })))) : null,
     !filling && leave ? leaveList(cal, y) : null);
 }
 
@@ -833,8 +955,8 @@ async function refresh() {
   Object.assign(state, data);
   // Someone else changed a trip we were counting on, so that fill is out of date.
   if (state.fill) {
-    const f = state.fill, on = dated().map((p) => `${p.id}${p.trip.start}${p.trip.end}`).join(), was = f.fixed.map((t) => `${t.id}${t.start}${t.end}`).join();
-    if (on !== was || f.slots.some((s) => s.choices.some((c) => !place(c.id)?.plan))) { state.fill = null; toast("The calendar changed on another device. Fill the year again."); }
+    const f = state.fill;
+    if (calendarKey() !== f.calendar || f.slots.some((s) => s.choices.some((c) => !place(c.id)?.plan))) { state.fill = null; toast("The calendar changed on another device. Fill the year again."); }
   }
 }
 
