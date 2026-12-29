@@ -14,7 +14,7 @@ const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 const SOLO = [
   { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1–2 players · vs computer or online", room: (id) => `cricket/#online/${id}`, blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
   { id: "hoops", name: "Hardwood", emoji: "🏀", href: "hoops/", players: "1–2 players · vs computer", blurb: "Five-on-five basketball with a league of 30 teams: quick games, a full season and shooting practice." },
-  { id: "racing", name: "Redline", emoji: "🏎️", href: "racing/", players: "1–8 people · bots fill the grid", blurb: "Race a grid of cars on world-famous roads, alone or with everyone at home." },
+  { id: "racing", name: "Redline", emoji: "🏎️", href: "racing/", players: "1–8 people · bots fill the grid", room: (id) => `racing/#room/${id}`, blurb: "Race a grid of cars on world-famous roads, alone or with everyone at home." },
   // Its matches run in the host's browser, so one whose host has gone can't be joined.
   { id: "strike", name: "Strike Force", emoji: "🎯", href: "strike/", players: "1–8 people · bots fill the teams", room: () => "strike/", hostRuns: true, blurb: "Tactical team shooter: defuse bombs and rescue hostages, with bots or everyone in the house." },
 ];
@@ -77,7 +77,7 @@ function profileView() {
 
 // ---------- lobby ----------
 
-const STATUS = { waiting: "Waiting for players", playing: "Playing", over: "Game over" };
+const STATUS = { waiting: "Waiting for players", playing: "Playing", over: "Game over", lobby: "In the lobby", racing: "Racing now" };
 
 function lobby() {
   const rooms = el("div", { class: "rooms" }, el("p", { class: "muted" }, "Looking for games…"));
@@ -107,18 +107,19 @@ function lobby() {
   const refresh = async () => {
     try {
       const list = await api.list();
-      if (!list.length) { rooms.replaceChildren(el("p", { class: "empty" }, "No games yet. Start one and tell everyone the code!")); return; }
-      rooms.replaceChildren(...list.map((r) => {
+      const rows = list.map((r) => {
         const g = GAME[r.game] || SOLO.find((s) => s.id === r.game && s.room);
         if (!g || (g.hostRuns && !r.players.some((p) => p.id === r.host && p.online))) return null;
-        const open = r.status === "waiting" && r.players.length < r.max;
+        if (r.game === "racing" && !r.players.some((p) => p.online)) return null;
+        const open = (r.status === "waiting" || r.status === "lobby") && r.players.length < r.max;
         return el("a", { class: "room-row", href: g.room ? g.room(r.id) : `#/r/${r.id}` },
           el("span", { class: "room-emoji" }, g.emoji),
           el("div", { class: "grow" },
             el("strong", {}, `${g.name} `), el("code", {}, r.id),
             el("div", { class: "who" }, r.players.map((p) => el("span", { class: "who-chip" + (p.online ? "" : " away") }, p.name)))),
           el("span", { class: `pill ${r.status}` }, open ? "Join!" : STATUS[r.status] || r.status));
-      }).filter(Boolean));
+      }).filter(Boolean);
+      rooms.replaceChildren(...(rows.length ? rows : [el("p", { class: "empty" }, "No games yet. Start one and tell everyone the code!")]));
     } catch (e) {
       rooms.replaceChildren(el("p", { class: "notice" }, e.message));
     }

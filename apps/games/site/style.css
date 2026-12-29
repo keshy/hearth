@@ -59,6 +59,7 @@ button.big { min-height: 52px; font-size: 1.15rem; padding: 0 26px; border-radiu
 a.tile { text-decoration: none; }
 .tile.t-cricket { background: linear-gradient(135deg, #1b4332, #40916c 55%, #b5651d); }
 .tile.t-hoops { background: linear-gradient(135deg, #17181f, #7a3414 50%, #e07a35); }
+.tile.t-racing { background: linear-gradient(135deg, #23191b, #822923 55%, #b74127); }
 .tile.t-strike { background: linear-gradient(135deg, #14181c, #3a4a3f 55%, #a8641e); }
 
 .rooms { display: grid; gap: 8px; }

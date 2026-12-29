@@ -64,7 +64,9 @@ export class Stage {
 
   async ghost(g) { // a see-through car
     this.ghostV?.dispose(); this.ghostV = null; if (!g) return;
+    const race = this.race;
     const v = new CarView(CAR[g.car], await carGeo(g.car), "#8fd8ff"); await v.load(true); v.blob.visible = false;
+    if (this.race !== race) { v.dispose(); return; }
     for (const m of v.sets.lo.mats.values()) { m.transparent = true; m.opacity = 0.2; m.depthWrite = false; if (m.emissive) { m.emissive.set(0x2a6a90); m.emissiveIntensity = 0.5; } } v.set.root.traverse((o) => { o.castShadow = false; });
     this.world.scene.add(v.g); this.ghostV = v; v.o = { p: [0, 0, 0], q: [0, 0, 0, 1], steer: 0 };
   }

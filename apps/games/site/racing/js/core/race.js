@@ -76,7 +76,7 @@ export class Race {
   line(e, i) {
     const T = this.T, row = Math.floor(i / 2), side = i % 2 ? 1 : -1, half = T.at(T.startAt).half, lat = this.mode === "race" ? side * Math.min(1.9, half - 1.5) : this.mode === "free" ? side * 1.4 : 0;
     const s = this.mode === "race" ? T.startAt - 4.5 - row * (T.loop ? 9 : 8.5) - (i % 2) * (T.loop ? 3.5 : 2.5) : this.mode === "trial" ? T.startAt - 5 : T.startAt + 6 + row * 9;
-    const at = Math.max(3, T.loop ? s : s);
+    const at = T.loop ? s : Math.max(3, s);
     if (e.kind === "net") { const g = new Car(e.c.S, T); g.place(at, lat); e.c.hear(pack(g), -1); e.c.step(0.001, 0); e.c.s = null; e.c.seen = true; }
     else { e.c.place(at, lat); e.c.frozen = this.mode !== "free"; T.locate(e.c.p[0], e.c.p[2], -1, e.c.loc); }
     e.prog = at - T.startAt; e.last = at; e.lap = 0;

@@ -3,7 +3,7 @@
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const KEYS = {
   ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "gas", KeyW: "gas", ArrowDown: "brake", KeyS: "brake", Space: "hand",
-  KeyE: "up", KeyX: "up", KeyQ: "down", KeyZ: "down", KeyC: "cam", KeyV: "cam", KeyR: "reset", KeyB: "back", KeyH: "horn", KeyL: "lights", KeyM: "music", Escape: "pause", KeyP: "pause", Tab: "board",
+  KeyE: "up", KeyX: "up", KeyQ: "down", KeyZ: "down", KeyC: "cam", KeyV: "cam", KeyR: "reset", KeyB: "back", KeyH: "horn", KeyL: "lights", KeyM: "music", KeyP: "pause", Tab: "board",
 };
 
 export class Input {
