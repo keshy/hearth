@@ -13,7 +13,7 @@ const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 // Games with their own page instead of a shared room.
 const SOLO = [
   { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1–2 players · vs computer or online", room: (id) => `cricket/#online/${id}`, blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
-  { id: "hoops", name: "Hardwood", emoji: "🏀", href: "hoops/", players: "1–2 players · vs computer", blurb: "Five-on-five basketball with every NBA team: quick games, a full season and shooting practice." },
+  { id: "hoops", name: "Hardwood", emoji: "🏀", href: "hoops/", players: "1–2 players · vs computer", blurb: "Five-on-five basketball with a league of 30 teams: quick games, a full season and shooting practice." },
   // Its matches run in the host's browser, so one whose host has gone can't be joined.
   { id: "strike", name: "Strike Force", emoji: "🎯", href: "strike/", players: "1–8 people · bots fill the teams", room: () => "strike/", hostRuns: true, blurb: "Tactical team shooter: defuse bombs and rescue hostages, with bots or everyone in the house." },
 ];

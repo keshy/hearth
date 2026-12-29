@@ -1,9 +1,9 @@
-// Plays computer-only games and prints the averages next to real NBA ones: node balance.mjs [games] [minutes]
+// Plays computer-only games and prints the averages next to real NBA ones: node balance.mjs [games] [minutes] [league.json]
 import fs from "node:fs";
 import { Game, STEP } from "../../site/hoops/sim/game.js";
 
 const games = +(process.argv[2] ?? 40), minutes = +(process.argv[3] ?? 12);
-const { teams } = JSON.parse(fs.readFileSync(new URL("../../site/hoops/data/teams.json", import.meta.url), "utf8"));
+const { teams } = JSON.parse(fs.readFileSync(process.argv[4] ?? new URL("../../site/hoops/data/made-up.json", import.meta.url), "utf8"));
 const sum = {}, kinds = {}, faults = {};
 let stuck = 0, strong = 0, decided = 0, over = 0;
 const began = performance.now();

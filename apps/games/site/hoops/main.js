@@ -43,12 +43,20 @@ function applyRoster() {
   }
 }
 
+/** The house's own league if one is stored on the server, and otherwise the made-up one. */
+async function league() {
+  const own = await fetch("/_api/data/hoops-league").then((r) => (r.ok ? r.json() : null)).catch(() => null); if (own?.teams?.length === 30) return own;
+  const r = await fetch("data/made-up.json"); if (!r.ok) throw new Error("The team list didn't load."); return r.json();
+}
+
 async function begin() {
   show(el("div", { class: "load" }, el("i"), el("p", {}, "Lacing up…")));
   try {
     const canvas = document.createElement("canvas"); if (!(canvas.getContext("webgl2"))) throw new Error("This browser can't show 3D graphics (WebGL 2), which Hardwood needs.");
-    const [data, loaded] = await Promise.all([fetch("data/teams.json").then((r) => { if (!r.ok) throw new Error("The team list didn't load."); return r.json(); }), Stage.assets()]);
+    const [data, loaded] = await Promise.all([league(), Stage.assets()]);
     original = data.teams; listed = data.updated; assets = loaded; applyRoster();
+    // A choice or season saved with a different league.
+    if (!team(setup.home)) setup.home = teams[0].id; if (!team(setup.away) || setup.away === setup.home) setup.away = teams.find((t) => t.id !== setup.home).id; if (season && !team(season.mine)) season = null;
     stage = new Stage($("#court"), prefs.quality); stage.view = prefs.view; stage.onReplay = (on) => { hud.classList.toggle("replaying", on); };
     window.hoops = { get game() { return game; }, get stage() { return stage; }, input, STEP };
     home(); requestAnimationFrame(loop);
@@ -126,7 +134,7 @@ function settings(back) {
     el("div", { class: "field" }, "Camera", chips(prefs.view, [["auto", "Auto"], ["broadcast", "Sideline"], ["behind", "Behind the play"]], save("view", (v) => { stage.view = v; }))),
     el("div", { class: "field" }, "Replays", chips(prefs.replays, [[true, "On"], [false, "Off"]], save("replays"))),
     el("div", { class: "field" }, "Picture", chips(prefs.quality, [["auto", "Auto"], ["low", "Fast"], ["medium", "Balanced"], ["high", "Best"]], save("quality")), el("span", { class: "note" }, "A change here applies when you reopen Hardwood."))),
-  el("p", { class: "note" }, `Rosters as listed on ${listed}. Player movement uses motion capture from mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. Ratings, looks, kits and courts are our own. This is a private game for home, not connected with the NBA.`));
+  el("p", { class: "note" }, `${listed ? `Rosters as listed on ${listed}.` : "Teams and players are made up."} Player movement uses motion capture from mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. Ratings, looks, kits and courts are our own. This is a private game for home, not connected with the NBA.`));
 }
 
 // ---- Teams ----------------------------------------------------------------------------------------------------

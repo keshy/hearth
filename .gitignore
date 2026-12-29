@@ -2,3 +2,5 @@
 /.dev-data/
 .DS_Store
 /dist/
+# Rosters with real names: they live in the app's data on the Mac, never here.
+/apps/games/tools/hoops/private/

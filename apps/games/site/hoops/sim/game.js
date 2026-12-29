@@ -24,7 +24,7 @@ const newStats = () => ({ pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0
 
 export class Game {
   /**
-   * teams: [home, away] from teams.json. minutes: length of a quarter. humans: which teams a person
+   * teams: [home, away] from a league file. minutes: length of a quarter. humans: which teams a person
    * plays, e.g. [0]. level: computer skill against people, 0 (gentle) to 1 (tough).
    */
   constructor({ teams, seed = 1, minutes = 3, humans = [], level = 0.5, quarters = 4, practice = false }) {

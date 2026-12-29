@@ -4,9 +4,8 @@ import fs from "node:fs";
 import { Game, STEP } from "../site/hoops/sim/game.js";
 import { COURT, rimAt } from "../site/hoops/sim/court.js";
 
-const { teams } = JSON.parse(fs.readFileSync(new URL("../site/hoops/data/teams.json", import.meta.url), "utf8"));
-const team = (s) => teams.find((t) => t.short === s);
-const make = (o = {}) => new Game({ teams: [team("BOS"), team("LAL")], seed: 5, minutes: 2, ...o });
+const { teams } = JSON.parse(fs.readFileSync(new URL("../site/hoops/data/made-up.json", import.meta.url), "utf8"));
+const make = (o = {}) => new Game({ teams: [teams[1], teams[13]], seed: 5, minutes: 2, ...o });
 const play = (g, until, limit = 200000, inputs) => { const seen = []; for (let i = 0; i < limit && !until(g, seen); i++) { g.step(inputs?.(g) ?? [{}, {}]); seen.push(...g.drain()); } return seen; };
 const live = (g) => { play(g, () => g.phase === "live" && g.holder); return g; };
 
@@ -147,7 +146,7 @@ test("scoring, shooting and turnovers look like professional basketball", () => 
 });
 
 test("in practice the ball always comes back and the clock stands still", () => {
-  const g = new Game({ teams: [team("GSW"), team("BOS")], seed: 3, minutes: 2, humans: [0], practice: true });
+  const g = new Game({ teams: [teams[9], teams[1]], seed: 3, minutes: 2, humans: [0], practice: true });
   let shots = 0;
   for (let i = 0; i < 60 * 40; i++) { g.step([{ shoot: i % 240 < 37 }, {}]); shots += g.drain().filter((e) => e.type === "release").length; }
   assert.ok(shots >= 8, `${shots} shots`);
