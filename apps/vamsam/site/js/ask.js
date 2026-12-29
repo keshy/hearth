@@ -165,13 +165,12 @@ export function whyNot(error) {
 }
 
 // loopPrompt directs the video model. The clip ends on the picture it began
-// with, and the mouth stays closed: the page moves it when they talk (face.js).
+// with, and the mouth stays closed.
 export function loopPrompt(p, look) {
   const manner = aloneIn(p.manner) || "Breathes gently, blinks, tilts the head a little and gives the beginning of a warm smile.";
   return `A living portrait, like an enchanted ${look === "oil" ? "oil painting" : "photograph"} on a wall. The person in the picture comes gently to life. They notice someone looking at them, meet their eyes, and settle again. The mouth stays closed. How this person moves: ${manner} The face, age, hair, clothes and jewellery stay exactly as in the picture. The camera is locked off; the background, light, colours and grain do not change. Slow, subtle, natural movement that returns to the opening pose at the end. No cuts, no zoom, no text, no other people.`;
 }
-// actPrompt is for the clip that plays while they talk. The lips are left alone
-// here too, as the page moves them with the words.
+// actPrompt is for the expression clip that plays in Motion portrait mode.
 export function actPrompt(p, look) {
   const manner = aloneIn(p.manner);
   return `A living portrait, like an enchanted ${look === "oil" ? "oil painting" : "photograph"} on a wall. The person in the picture is in warm, lively company with someone just in front of them, and it shows in the eyes, eyebrows and head: they nod a few times, raise both eyebrows, tilt the head, glance aside as if remembering something, look back with bright eyes that crinkle at the corners, and give a small knowing nod. The lips stay gently together the whole time; they do not speak, and the teeth do not show more than in the picture.${manner ? ` How this person moves: ${manner}` : ""} The face, age, hair, clothes and jewellery stay exactly as in the picture. The head stays facing the viewer and in the same place in the frame, and the hands stay out of it. The camera is locked off; the background, light, colours and grain do not change. Clearly visible, natural, flowing movement that returns to the opening pose at the end. No cuts, no zoom, no text, no other people.`;

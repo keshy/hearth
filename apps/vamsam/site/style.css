@@ -102,12 +102,17 @@ button.chip.on { border-color: var(--gold); color: var(--gold); }
 .glass-pane img { animation: breath 6.5s ease-in-out infinite; transform-origin: 50% 65%; }
 .glass-pane .act { opacity: 0; }
 .glass-pane .mouth { animation: appear 0.5s; }
+.speaking-portrait .glass-pane img { animation: none; }
+.speaking-portrait .glass-pane .idle:not([data-playing]) { opacity: 0; }
 @keyframes appear { from { opacity: 0; } }
 @keyframes breath { 50% { transform: scale(1.018) translateY(-0.3%); } }
 @keyframes sheen { 0%, 60% { background-position: 130% 0; } 100% { background-position: -30% 0; } }
 .monogram { display: grid; place-items: center; font: 480 min(18cqw, 84px)/1 var(--font-display); color: #fff2d6; }
 .glass-pane { container-type: inline-size; }
 .monogram { font-size: 38cqw; }
+.portrait-controls { display: grid; justify-items: start; gap: 4px; }
+.portrait-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.portrait-modes button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
 
 /* ---------- someone ---------- */
 .panel { position: fixed; z-index: 6; top: calc(78px + env(safe-area-inset-top)); right: 12px; bottom: 12px; width: 392px; border-radius: 28px; padding: 14px 22px 28px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; animation: slide 0.5s cubic-bezier(0.2, 0.9, 0.3, 1); }
@@ -169,6 +174,7 @@ button.tree-row { display: grid; justify-items: start; gap: 3px; padding: 12px 1
 
 .studio { display: grid; gap: 14px; }
 .studio .portrait { width: 190px; }
+.studio .portrait-controls { justify-items: center; text-align: center; }
 .studio .row.end button { white-space: nowrap; flex: none; }
 .tabs { display: flex; gap: 6px; padding: 4px; border-radius: 999px; background: var(--pane-2); }
 button.tab { flex: 1; border-color: transparent; background: none; }
@@ -221,6 +227,7 @@ button.face-pick { display: grid; justify-items: center; gap: 8px; padding: 10px
 .talk-top { width: 100%; display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 .talk-top h2 { font-size: 24px; }
 .talk-top small::first-letter { text-transform: uppercase; }
+.talk-top .portrait-controls { margin-top: 8px; }
 .stage { position: relative; min-height: 0; height: 100%; display: grid; place-items: center; }
 .stage .portrait { height: min(100%, 560px, 112vw); max-width: 84vw; box-shadow: 0 0 calc(40px + var(--voice) * 90px) color-mix(in srgb, var(--rim) calc(28% + var(--voice) * 50%), transparent), 0 30px 80px rgba(0, 0, 0, 0.35); }
 .aura { position: absolute; width: 150%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--gold) 26%, transparent), transparent 62%); scale: calc(0.8 + var(--voice) * 0.35); opacity: calc(0.4 + var(--voice) * 0.6); transition: scale 0.12s, opacity 0.12s; }

@@ -6,7 +6,7 @@ import { actPrompt, loopPrompt, notice, OIL, whyNot } from "./ask.js";
 import { base64, canRecord, framesOf, openImage, portraits, recorder, speechOf, stillFor } from "./media.js";
 import { createSpeaker } from "./speak.js";
 import { clipURL, dropClip, dropPhoto, dropVoice, makeVoice, paintPicture, photoURL, putClip, putPhoto, startLoop, voices } from "./store.js";
-import { enliven, portrait } from "./portrait.js";
+import { portrait, speakingPortrait } from "./portrait.js";
 import { linkField } from "./link.js";
 
 const stamp = () => Date.now().toString(36);
@@ -187,7 +187,7 @@ export function studio(app, person, tab = "photo") {
       const was = [now.loop?.act, now.loop?.actWas].find((k) => app.loops[k]?.state === "done");
       await app.commit([{ id: p.id, set: { photo, loop: { ...now.loop, act: key, actWas: was }, manner } }]);
     }));
-    return [el("h3", { text: "When they talk" }), el("p", { class: "quiet", text: clip ? "They nod, raise their eyebrows and glance about as they speak." : "Nods, raised eyebrows and glances as they speak, with their lips following the words." }),
+    return [el("h3", { text: "When they talk" }), el("p", { class: "quiet", text: clip ? "Choose Motion portrait to see their expressions as they speak." : "Add nods, raised eyebrows and glances for Motion portrait." }),
       clip && button("Try in Voice", () => show("voice"), "text"),
       making && el("p", { class: "making", role: "status" }, el("span", { class: "spin" }), "Learning their expressions. It takes a minute or two; you can close this and it carries on."),
       error && el("p", { class: "note", role: "status", text: `Their expressions weren't made. ${error}` }),
@@ -198,15 +198,16 @@ export function studio(app, person, tab = "photo") {
   // A voice of their own is made from a sample straight away, and the sample
   // isn't kept: what stays is a voice that can say anything.
   function voiceTab() {
-    const p = get(), first = p.name.split(/\s+/)[0], made = app.voiceOf(p), old = p.voice?.clip, frame = portrait(app, p), speaker = createSpeaker({ onLevel: (l) => frame.style.setProperty("--voice", l.toFixed(3)) });
-    const still = enliven(frame, speaker, app.act(p));
+    const p = get(), first = p.name.split(/\s+/)[0], made = app.voiceOf(p), old = p.voice?.clip;
+    const speaker = createSpeaker({ onLevel: (l) => frame.style.setProperty("--voice", l.toFixed(3)) });
+    const { frame, controls, stop: stopPortrait } = speakingPortrait(app, p, speaker);
     let mic = null;
-    leave = () => { still(); speaker.stop(); mic?.cancel(); mic = null; };
+    leave = () => { stopPortrait(); speaker.stop(); mic?.cancel(); mic = null; };
 
     const words = el("input", { maxlength: 300, value: p.id === app.mine ? "Hello! This is my portrait talking." : `Hello, it's ${first}. Come and sit with me.`, "aria-label": `Something for ${first} to say` });
     const hear = (text) => speaker.speak(app.g.get(p.id), app.voice.ready && app.voiceOf(app.g.get(p.id)), text);
     const say = el("form", { class: "row", onsubmit: (e) => { e.preventDefault(); speaker.unlock(); if (words.value.trim()) hear(words.value.trim()); } }, words, el("button", { class: made ? "primary" : "", "aria-label": "Say it" }, icon("play"), "Say it"));
-    const out = [frame, made && el("p", { class: "good centre", text: `${p.id === app.mine ? "Your" : `${first}'s`} portrait speaks in ${p.id === app.mine ? "your" : "their"} own voice. Type anything.` }), say];
+    const out = [frame, controls, made && el("p", { class: "good centre", text: `${p.id === app.mine ? "Your" : `${first}'s`} portrait speaks in ${p.id === app.mine ? "your" : "their"} own voice. Type anything.` }), say];
 
     if (isChild(p)) return [...out, el("p", { class: "quiet", text: "Children's voices aren't copied, so this portrait uses a ready-made one." })];
     if (!app.voice.ready) return [...out, el("p", { class: "quiet" }, "This is a ready-made voice. To give them their own, add your ElevenLabs key once, under ", el("a", { href: app.voice.setup || "#", target: "_blank", rel: "noopener", text: "Family voices on the admin page" }), ".")];

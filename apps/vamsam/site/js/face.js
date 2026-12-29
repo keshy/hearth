@@ -1,8 +1,6 @@
-// A mouth that moves with what's being said. The face is found in the photo or
-// in each frame of its moving loop (MediaPipe, running here on the device), and
-// the part of the picture around the mouth is redrawn as it opens, widens and
-// closes. Nothing is sent anywhere, and nothing is generated or paid for.
-import { createReel } from "./reel.js";
+// A mouth that moves with what's being said. MediaPipe finds the face in the
+// still photo on the device, then the part of the picture around the mouth is
+// redrawn as it opens, widens and closes.
 
 const HOME = new URL("../vendor/face/", import.meta.url).href;
 
@@ -57,13 +55,10 @@ export function moved(i, q, f, { open, wide, shut = 0 }) {
 }
 
 const VS = `#version 300 es
-in vec2 at; in vec2 from; in vec3 more; uniform vec2 size; uniform vec4 pose; out vec2 uv; out vec3 m;
+in vec2 at; in vec2 from; in vec3 more; uniform vec2 size; out vec2 uv; out vec3 m;
 void main() {
   uv = from / size; m = more;
-  // The whole picture sways and breathes a little about the shoulders.
-  vec2 p = at - size * vec2(.5, .8); float c = cos(pose.z), s = sin(pose.z);
-  p = mat2(c, s, -s, c) * p * pose.w + size * (vec2(.5, .8) + pose.xy);
-  gl_Position = vec4(p.x / size.x * 2. - 1., 1. - p.y / size.y * 2., 0, 1);
+  gl_Position = vec4(at.x / size.x * 2. - 1., 1. - at.y / size.y * 2., 0, 1);
 }`;
 const FS_PICTURE = `#version 300 es
 precision highp float; in vec2 uv; in vec3 m; uniform sampler2D pic; out vec4 o;
@@ -105,50 +100,43 @@ function program(gl, fs) {
   return { p, u: (n) => (at[n] ??= gl.getUniformLocation(p, n)) };
 }
 
-// createFace draws source (an <img>, a playing <video> or a reel) onto a canvas with a
-// mouth that follows shape() → {open, wide, shut, energy}. Rejects if there's no
-// face to be found or the device can't draw it.
-export async function createFace(source, shape) {
-  const reel = source.paint ? source : createReel(source), { find, triangles } = await load();
-  await reel.load();
-  const [sw, sh] = reel.size(), k = Math.min(1, 1280 / Math.max(sw, sh)), W = Math.round(sw * k), H = Math.round(sh * k);
+// Only a still photo can feed lip sync. The motion mode never calls this.
+export async function createFace(photo, shape) {
+  if (photo.tagName !== "IMG") throw new Error("lip sync needs a photo");
+  await photo.decode();
+  const { find, triangles } = await load();
+  const sw = photo.naturalWidth, sh = photo.naturalHeight, k = Math.min(1, 1280 / Math.max(sw, sh));
+  const W = Math.round(sw * k), H = Math.round(sh * k);
+  const copy = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = copy.getContext("2d", { willReadFrequently: true });
+  g.drawImage(photo, 0, 0, W, H);
+  const points = find(copy);
+  if (!points) throw new Error("no face found");
+  const face = points.map((q) => [q.x * W, q.y * H]), f = frameOf(face);
+  if (f.unit < 12) throw new Error("the face is too small");
+
   const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H, className: "mouth" }), gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
   if (!gl) throw new Error("no WebGL 2");
-  // A copy the finder and the graphics card both read, so they see the same frame.
-  const copy = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = copy.getContext("2d", { willReadFrequently: true });
   const picture = program(gl, FS_PICTURE), inside = program(gl, FS_INSIDE);
   const buf = gl.createBuffer(), tex = gl.createTexture();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   [[0, 2, 0], [1, 2, 8], [2, 3, 16]].forEach(([i, n, off]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 28, off); });
   gl.bindTexture(gl.TEXTURE_2D, tex);
   for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, copy);
   gl.viewport(0, 0, W, H);
 
-  // Each frame of a loop is looked at once and remembered for the next time round.
-  const seen = new Map();
-  let face = null, f = null, lip = [0.4, 0.2, 0.2], skin = [0.7, 0.5, 0.4], gone = false, raf = 0, begun = false;
+  let gone = false, raf = 0;
   const colour = (x, y, r) => { const d = g.getImageData(clamp(Math.round(x - r), 0, W - 1), clamp(Math.round(y - r), 0, H - 1), Math.max(1, Math.round(2 * r)), Math.max(1, Math.round(2 * r))).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) s[j] += d[i + j]; return s.map((v) => v / (d.length / 4) / 255); };
-  function take() {
-    const key = reel.key();
-    reel.paint(g, W, H);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, copy);
-    let pts = key ? seen.get(key) : undefined;
-    if (pts === undefined) { const l = find(copy); pts = l && l.map((q) => [q.x * W, q.y * H]); if (key) seen.set(key, pts); }
-    if (!pts) { face = null; return; }
-    // Steady the points a little, or the mouth would shiver.
-    face = reel.moving && face ? pts.map((q, i) => [face[i][0] * 0.35 + q[0] * 0.65, face[i][1] * 0.35 + q[1] * 0.65]) : pts;
-    f = frameOf(face);
-    const r = f.unit * 0.05, tint = colour(...[17, 14].map((i) => face[i]).reduce((a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), r), cheek = [50, 280].map((i) => colour(...face[i], r * 2));
-    lip = lip.map((v, i) => v + (tint[i] - v) * (begun ? 0.2 : 1));
-    skin = skin.map((v, i) => v + (Math.max(cheek[0][i], cheek[1][i]) - v) * (begun ? 0.2 : 1));
-  }
+  const r = f.unit * 0.05, [lower, inner] = [face[17], face[14]];
+  const lip = colour((lower[0] + inner[0]) / 2, (lower[1] + inner[1]) / 2, r);
+  const [nearCheek, farCheek] = [50, 280].map((i) => colour(...face[i], r * 2));
+  const skin = nearCheek.map((v, i) => Math.max(v, farCheek[i]));
 
   const quad = [[0, 0], [W, 0], [0, H], [0, H], [W, 0], [W, H]].flatMap(([x, y]) => [x, y, x, y, 0, 0, 0]);
-  const now = { open: 0, wide: 0, shut: 0, energy: 0 };
-  function draw(verts, prog, pose) {
+  const now = { open: 0, wide: 0, shut: 0 };
+  function draw(verts, prog) {
     gl.useProgram(prog.p);
     gl.uniform2f(prog.u("size"), W, H);
-    gl.uniform4fv(prog.u("pose"), pose);
     if (prog === inside) { gl.uniform3fv(prog.u("lip"), lip); gl.uniform3fv(prog.u("skin"), skin); gl.uniform1f(prog.u("open"), now.open); gl.uniform2f(prog.u("downUV"), (f.down[0] * f.unit) / W, (f.down[1] * f.unit) / H); }
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.DYNAMIC_DRAW);
     gl.drawArrays(gl.TRIANGLES, 0, verts.length / 7);
@@ -158,14 +146,11 @@ export async function createFace(source, shape) {
     raf = requestAnimationFrame(render);
     const dt = Math.min(0.05, (t - (render.t || t)) / 1000), want = shape();
     render.t = t;
-    if (reel.step(dt)) take();
     // Lips close faster than they open.
     const to = (key, up, down) => { now[key] += (want[key] - now[key]) * (1 - Math.exp(-dt * (want[key] > now[key] ? up : down))); };
-    to("open", 26, 32); to("wide", 18, 18); to("shut", 24, 9); to("energy", 5, 3);
-    const live = 1 - 0.65 * reel.moving, s = t / 1000, e = now.energy;
-    const pose = [Math.sin(s * 0.7) * 0.0025 * live, (Math.sin(s * 1.1) * 0.002 + Math.sin(s * 3.1) * e * 0.0035) * live, (Math.sin(s * 0.53) * 0.004 + Math.sin(s * 2.3) * e * 0.008) * live, 1.022 + Math.sin(s * 0.95) * 0.004 * live];
-    draw(quad, picture, pose);
-    if (!face || (now.open < 0.012 && Math.abs(now.wide) < 0.02 && now.shut * f.gap < 0.01)) return;
+    to("open", 26, 32); to("wide", 18, 18); to("shut", 24, 9);
+    draw(quad, picture);
+    if (now.open < 0.012 && Math.abs(now.wide) < 0.02 && now.shut * f.gap < 0.01) return;
     const at = face.map((q, i) => (i < 468 ? moved(i, q, f, now) : q));
     // The gap between the lips first, then the face over it.
     const strip = [], corner = (i, low) => {
@@ -173,19 +158,15 @@ export async function createFace(source, shape) {
       return [...p, ...own, (i / 10) * 2 - 1, deep, had];
     };
     for (let i = 0; i < 10; i++) strip.push(...corner(i), ...corner(i + 1), ...corner(i, true), ...corner(i, true), ...corner(i + 1), ...corner(i + 1, true));
-    draw(strip, inside, pose);
+    draw(strip, inside);
     const mesh = [];
     for (let i = 0; i < triangles.length; i += 3) {
       const tri = [triangles[i], triangles[i + 1], triangles[i + 2]];
       if (tri.some((j) => Math.abs(at[j][0] - face[j][0]) + Math.abs(at[j][1] - face[j][1]) > 0.05)) for (const j of tri) mesh.push(...at[j], ...face[j], 0, 0, 0);
     }
-    if (mesh.length) draw(mesh, picture, pose);
+    if (mesh.length) draw(mesh, picture);
   }
 
-  take();
-  if (!face) throw new Error("no face found");
-  if (f.unit < 12) throw new Error("the face is too small");
-  begun = true;
   raf = requestAnimationFrame(render);
   return { canvas, stop() { gone = true; cancelAnimationFrame(raf); gl.getExtension("WEBGL_lose_context")?.loseContext(); canvas.remove(); } };
 }

@@ -1,11 +1,11 @@
 // Standing in front of a portrait and talking with it. Speak or type; it
-// answers aloud with its lips moving, and what it says appears underneath. The
-// conversation stays on this device.
+// answers aloud, and what it says appears underneath. The conversation stays
+// on this device.
 import { $, button, el, icon, toast } from "./dom.js";
 import { talk } from "./ask.js";
 import { base64, canRecord, noMic, recorder, speechOf } from "./media.js";
 import { createSpeaker } from "./speak.js";
-import { enliven, portrait } from "./portrait.js";
+import { speakingPortrait } from "./portrait.js";
 import { isDead } from "./model.js";
 
 let close = () => {}, speaker = null;
@@ -17,11 +17,12 @@ export function openTalk(app, p) {
   const stop = new AbortController();
   try { past = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* a fresh start */ }
 
-  const frame = portrait(app, p), says = el("p", { class: "says", "aria-live": "polite" }), heard = el("p", { class: "heard" }), ideas = el("div", { class: "chips ideas" });
+  const says = el("p", { class: "says", "aria-live": "polite" }), heard = el("p", { class: "heard" }), ideas = el("div", { class: "chips ideas" });
   const input = el("input", { maxlength: 1000, placeholder: `Say something to ${first}…`, "aria-label": `Say something to ${first}`, autocomplete: "off", enterkeyhint: "send" });
   const send = el("button", { class: "round", "aria-label": "Send" }, icon("send"));
   const micB = button(icon("mic"), () => (canRecord ? listen() : toast(noMic, 8000)), "mic", { "aria-label": `Talk to ${first}` });
   speaker ||= createSpeaker({ onLevel: (l) => $("talk").style.setProperty("--voice", l.toFixed(3)), onState: (on) => $("talk").classList.toggle("speaking", on) });
+  const { frame, controls, stop: stopPortrait } = speakingPortrait(app, p, speaker);
 
   const idea = (list) => ideas.replaceChildren(...list.map((q) => button(q, () => say({ text: q }), "chip pick")));
   const starters = isDead(p) || app.kin(p.id).includes("grand") ? ["What was your childhood like?", "What did you do for work?", "Tell me about our family"] : ["Tell me about yourself", "What do you remember about home?", "Who's in our family?"];
@@ -103,7 +104,7 @@ export function openTalk(app, p) {
     if (gone) return;
     gone = true;
     stop.abort();
-    still();
+    stopPortrait();
     speaker.stop();
     mic?.cancel();
     mic = null;
@@ -116,12 +117,12 @@ export function openTalk(app, p) {
   };
 
   box.replaceChildren(
-    el("div", { class: "talk-top" }, el("div", {}, el("h2", { text: p.name }), el("small", { text: `${rel && rel !== "you" ? `Your ${rel}, as a portrait` : "A portrait"} · made from what the family remembers` })), button(icon("close"), () => app.go(`p/${p.id}`), "round", { "aria-label": "Leave" })),
+    el("div", { class: "talk-top" }, el("div", {}, el("h2", { text: p.name }), el("small", { text: `${rel && rel !== "you" ? `Your ${rel}, as a portrait` : "A portrait"} · made from what the family remembers` }), controls), button(icon("close"), () => app.go(`p/${p.id}`), "round", { "aria-label": "Leave" })),
     el("div", { class: "stage" }, el("div", { class: "aura", "aria-hidden": "true" }), frame),
     el("div", { class: "words" }, heard, says, ideas),
     el("form", { class: "say", onsubmit: (e) => { e.preventDefault(); loop = false; mic?.cancel(); mic = null; micB.classList.remove("live"); say({ text: input.value.trim() }); } }, micB, input, send),
     past.length ? button("Start over", (e) => { past = []; localStorage.removeItem(KEY); heard.textContent = says.textContent = ""; idea(starters); e.currentTarget.remove(); }, "text over") : "");
-  const still = enliven(frame, speaker, app.act(p)), lastWord = past.at(-1);
+  const lastWord = past.at(-1);
   if (lastWord) says.textContent = lastWord.text;
   idea(starters);
   box.hidden = false;
