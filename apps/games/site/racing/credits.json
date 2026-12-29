@@ -1,0 +1,180 @@
+{
+ "data": [
+  {
+   "name": "OpenStreetMap contributors",
+   "url": "https://www.openstreetmap.org/copyright",
+   "for": "Roads, buildings, water and walls",
+   "licence": "ODbL"
+  },
+  {
+   "name": "Terrain Tiles (Mapzen, Tilezen and others)",
+   "url": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+   "for": "Shape of the land",
+   "licence": "Open data, with attribution"
+  },
+  {
+   "name": "Copernicus DEM GLO-30",
+   "url": "https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model",
+   "for": "Shape of the land at Jebel Jais and Kolli Hills. © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under Copernicus by the European Union and ESA",
+   "licence": "Free to use, with attribution"
+  },
+  {
+   "name": "Geospatial Information Authority of Japan",
+   "url": "https://maps.gsi.go.jp/development/ichiran.html",
+   "for": "Shape of the land at Mount Haruna",
+   "licence": "GSI terms, with attribution"
+  },
+  {
+   "name": "Sentinel-2 cloudless 2016 by EOX",
+   "url": "https://s2maps.eu",
+   "for": "Colour of the ground. Contains modified Copernicus Sentinel data 2016",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "name": "ESA WorldCover 2021",
+   "url": "https://esa-worldcover.org",
+   "for": "Where forest, grass, rock and water are. © ESA WorldCover project, contains modified Copernicus Sentinel data 2021",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "name": "Poly Haven",
+   "url": "https://polyhaven.com",
+   "for": "Skies, surfaces and plants",
+   "licence": "CC0"
+  },
+  {
+   "name": "three.js",
+   "url": "https://threejs.org",
+   "for": "Drawing",
+   "licence": "MIT"
+  }
+ ],
+ "cars": {
+  "agera": {
+   "title": "Koenigsegg Agera RS",
+   "by": "RongstadJ",
+   "url": "https://sketchfab.com/3d-models/a30e098257254fcfa1323f2841e26d13",
+   "licence": "CC BY 4.0"
+  },
+  "one77": {
+   "title": "Car Aston Martin 2",
+   "by": "tejou",
+   "url": "https://sketchfab.com/3d-models/0f1fa6986d014857a2744c1b572f6904",
+   "licence": "CC BY 4.0"
+  },
+  "aventador": {
+   "title": "Lamborghini Aventador with Interior",
+   "by": "BlackCube",
+   "url": "https://sketchfab.com/3d-models/36eb1fa54a0d4be695d4cd90c30f4ff1",
+   "licence": "CC BY 4.0"
+  },
+  "m720s": {
+   "title": "Mclaren 720s",
+   "by": "Andrew Deltoro",
+   "url": "https://sketchfab.com/3d-models/ac20678eb5fc451a98de7ae6b42e66c7",
+   "licence": "CC BY 4.0"
+  },
+  "gt3": {
+   "title": "Porsche 911 GT3",
+   "by": "ChevroletSS",
+   "url": "https://sketchfab.com/3d-models/78d5c47ab2554c2592b7e499179a0792",
+   "licence": "CC BY 4.0"
+  },
+  "c7": {
+   "title": "Chevrolet Corvette (C7)",
+   "by": "Martin Trafas",
+   "url": "https://sketchfab.com/3d-models/2b509d1bce104224b147c81757f6f43a",
+   "licence": "CC BY 4.0"
+  },
+  "r8": {
+   "title": "Audi R8 3D model",
+   "by": "IPfuentes",
+   "url": "https://sketchfab.com/3d-models/d999506c52cf4313aad5220f4af2da6c",
+   "licence": "CC BY 4.0"
+  },
+  "gtr": {
+   "title": "Nissan GT-R 2008 red",
+   "by": "TGRRRR",
+   "url": "https://sketchfab.com/3d-models/c8cd27c3c8cf4e2d86da031f1e98f8c8",
+   "licence": "CC BY 4.0"
+  },
+  "supra": {
+   "title": "Toyota GR Supra",
+   "by": "thelightning",
+   "url": "https://sketchfab.com/3d-models/9231f2d5e71a43dd87603dc0b339d99d",
+   "licence": "CC BY 4.0"
+  },
+  "m3": {
+   "title": "BMW M3 Sedan topaz blue car",
+   "by": "stefrolland",
+   "url": "https://sketchfab.com/3d-models/981462d1149b48628fc3d8d993a3f959",
+   "licence": "CC BY 4.0"
+  },
+  "mustang": {
+   "title": "Ford Mustang ROUSH 2019 - Stage 3",
+   "by": "_the.render.box_",
+   "url": "https://sketchfab.com/3d-models/c3be292e50774be98bac9de749579d80",
+   "licence": "CC BY 4.0"
+  },
+  "model3": {
+   "title": "Tesla 2018 Model 3",
+   "by": "Ameer Studio",
+   "url": "https://sketchfab.com/3d-models/5ef9b845aaf44203b6d04e2c677e444f",
+   "licence": "CC BY 4.0"
+  },
+  "p930": {
+   "title": "FREE 1975 Porsche 911 (930) Turbo",
+   "by": "Karol Miklas",
+   "url": "https://sketchfab.com/3d-models/8568d9d14a994b9cae59499f0dbed21e",
+   "licence": "CC BY 4.0"
+  },
+  "civicr": {
+   "title": "Honda Civic Type-R",
+   "by": "shindedhirendra780",
+   "url": "https://sketchfab.com/3d-models/770a5c9b025449f59769d8cd27d915bb",
+   "licence": "CC BY 4.0"
+  },
+  "golf": {
+   "title": "Volkswagen+ Golf+(2017)(3ds)(1)",
+   "by": "ArnaudGaidon",
+   "url": "https://sketchfab.com/3d-models/0fcad8513cc248008fbd6c19d12ebb1f",
+   "licence": "CC BY 4.0"
+  },
+  "swift": {
+   "title": "Suzuki Swift",
+   "by": "Casacade Models",
+   "url": "https://sketchfab.com/3d-models/218c3c0c6afd4d0eb343bd50d8868fd0",
+   "licence": "CC BY 4.0"
+  },
+  "nano": {
+   "title": "Tata Nano",
+   "by": "BumpkinCZ",
+   "url": "https://sketchfab.com/3d-models/b40695a12723449dbdc5976700c8f1b6",
+   "licence": "CC BY 4.0"
+  },
+  "mx5": {
+   "title": "Mazda Miata MX-5 NA",
+   "by": "Lexyc16",
+   "url": "https://sketchfab.com/3d-models/d51fcd44b74f4daf8012c41e0400c041",
+   "licence": "CC BY 4.0"
+  },
+  "ae86": {
+   "title": "Toyota AE86 Black Limited Kouki",
+   "by": "Martin Trafas",
+   "url": "https://sketchfab.com/3d-models/80854ba302034431b517f523db328129",
+   "licence": "CC BY 4.0"
+  },
+  "punto": {
+   "title": "(FREE) 1995 Fiat Punto GT",
+   "by": "Karol Miklas",
+   "url": "https://sketchfab.com/3d-models/48db6facb4b64e99b60f36b8c01185e1",
+   "licence": "CC BY 4.0"
+  },
+  "s90": {
+   "title": "Volvo S90 Recharge (Free)",
+   "by": "lazercar",
+   "url": "https://sketchfab.com/3d-models/9462b07c10244fd4a28d86846dc9e3a9",
+   "licence": "CC BY 4.0"
+  }
+ }
+}

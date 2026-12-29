@@ -1,0 +1,23 @@
+{
+  "agera": {"len": 4.293, "tex": 512, "map": {"Rim": "rim", "Tire": "tyre", "Caliper|BrakePad": "caliper", "Diff$": "disc", "Headlight": "headlight", "Taillight": "taillight", "Windshield$|Window|Glass": "glass", "wiper|Diffuse|Splitter|AirVent": "carbon", ".": "paint"}},
+  "one77": {"src": "dbs", "len": 4.601, "map": {"^silver$": "rim", "^material$": "taillight", "^material_2$": "matte", "^material_8$": "interior"}},
+  "aventador": {"len": 4.943, "tex": 512},
+  "m720s": {"len": 4.543, "tex": 512, "map": {"^McLaren": "paint", "Logo1": "tyre", "Metal-Black": "rim"}},
+  "gt3": {"len": 4.557, "tex": 512},
+  "c7": {"len": 4.493, "tex": 512},
+  "r8": {"len": 4.431, "tex": 512, "map": {"^material$": "paint", "^Material.007$": "matte", "tyre_rin": "rim", "Material.011": "gloss", "Material.008": "gloss", "Material.004": "chrome", "rubber": "tyre"}},
+  "gtr": {"len": 4.71, "tex": 512, "map": {"^lambert1$": "paint", "engine": "matte", "^wheel": "rim"}},
+  "supra": {"len": 4.379, "tex": 512, "strip": "Toyota_Supra_2020_with_Interior_noTTo3Ds_", "map": {"^plasticblack|^plasticGlossy|^plasticBlack": "gloss", "^plastic_int|^fabric|^seam": "interior", "^lightingRed|glassRed|glass_red": "taillight"}},
+  "m3": {"len": 4.671, "tex": 512},
+  "mustang": {"len": 4.784, "map": {"^Wheel": "rim", "^Coloured$": "gloss", "^Lights$": "headlight", "^engine": "matte", "color2_o": "taillight"}},
+  "model3": {"len": 4.694, "tex": 512, "flip": true, "map": {"^wheels": "rim", "^primary$": "paint", "^primary\\.": "matte", "tembus_red": "taillight", "movsteer|dvorright|Putih|Seat|Carpet": "interior", "^hub": "caliper", "back_chrome": "taillight"}},
+  "p930": {"len": 4.291, "tex": 512, "drop": "^material_0$", "map": {"^coat$": "skip", "lights_refraction": "chrome", "930_lights": "lens", "wunderbaum|930_plastics": "interior", "plate": "matte"}},
+  "civicr": {"len": 4.557, "flip": true, "map": {"^Material.001$": "paint", "^glass$": "taillight", "^Material.002$": "glass", "^Material.008$": "headlight", "^Material.00[36]$": "taillight", "^Material.004$": "chrome", "black_rubber": "gloss", "^tyre": "tyre", "^Material$": "matte"}},
+  "golf": {"len": 4.258, "tex": 512, "flip": true, "map": {"^material$": "taillight", "Dark_Red": "taillight", "White_Paint": "headlight", "Aluminum": "rim", "Tire|Sidewall": "tyre"}},
+  "swift": {"len": 3.845, "strip": "M_2022_Suzuki_Swift_", "map": {"^Interior": "interior", "Pearl": "paint", "WHEEL_REAR": "disc", "WHEEL": "rim", "TAILLIGHT": "taillight", "HEADLIGHT_GLASS": "lens", "HEADLIGHT_CHROME|SHINEYCHROME|BULB": "headlight", "BLACKPLASTIC|GAPFILL": "gloss"}},
+  "nano": {"len": 3.099, "tex": 512, "map": {"^pneu": "tyre", "kuze|sedacky|lether|leadher|wood|carpet|speaker|display|radio|klima": "interior", "chrome_red|red_glass": "taillight", "chrome_orage": "indicator", "Matal_solid": "rim"}, "flip": true},
+  "mx5": {"len": 3.948, "map": {"^Material.002$": "paint", "^Material.014$": "tyre", "^Material.015$": "rim", "^Material.001$": "matte", "^Material.013$": "chrome", "^Material.00[48]$|^Material.010$": "glass", "^Material.009$": "headlight"}},
+  "ae86": {"len": 4.205, "tex": 512},
+  "punto": {"len": 3.76, "drop": "shadow", "map": {"gt_rim": "rim", "gt_details|gt_license|Hemi": "matte"}},
+  "s90": {"len": 4.963, "tex": 512}
+}

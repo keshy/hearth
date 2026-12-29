@@ -1,0 +1,83 @@
+<!doctype html><title>...</title><body><script type="importmap">{"imports":{"three":"/racing/vendor/three.module.min.js","three/addons/":"/racing/vendor/addons/"}}</script>
+<script type="module">
+// Photographs each scanned tree from eight sides, once for colour and once for
+// which way its surface faces, so the game can light it. See sprites.mjs.
+import * as T from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+const R = new T.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true }); R.outputColorSpace = T.LinearSRGBColorSpace;
+document.body.append(R.domElement);
+
+function palm() { // no scanned palms to be had, so grow one
+  const g = new T.Group(), rnd = (() => { let a = 7; return () => (a = (a * 16807) % 2147483647) / 2147483647; })();
+  const bark = new T.MeshBasicMaterial({ color: 0x7a6650 }); bark.name = "bark";
+  const leaf = new T.MeshBasicMaterial({ color: 0x5b7a34, side: 2 }); leaf.name = "leaf";
+  const dry = new T.MeshBasicMaterial({ color: 0x8f7746, side: 2 }); dry.name = "dry";
+  for (let i = 0; i < 46; i++) { const y = i / 46 * 8, r = .24 - .06 * i / 46 + (i > 40 ? .1 : 0); const m = new T.Mesh(new T.CylinderGeometry(r * .9, r * 1.18, .2, 14), bark); m.position.set(Math.sin(y * .2) * .25, y + .08, 0); g.add(m); }
+  const put = (P, m) => { const b = new T.BufferGeometry(); b.setAttribute("position", new T.Float32BufferAttribute(P, 3)); b.computeVertexNormals(); g.add(new T.Mesh(b, m)); };
+  for (let f = 0; f < 64; f++) {
+    const a = f * 2.399, up = 1.15 - (f / 64) * 2.0 + rnd() * .15, L = 3 + rnd() * .7, P = [];
+    let p = new T.Vector3(.25, 8.15, 0), dir = up; const pts = [];
+    for (let i = 0; i <= 22; i++) { pts.push(p.clone()); dir -= .055 + i * .0042; p = p.clone().add(new T.Vector3(Math.cos(dir) * Math.cos(a), Math.sin(dir), Math.cos(dir) * Math.sin(a)).multiplyScalar(L / 22)); }
+    const side = new T.Vector3(-Math.sin(a), 0, Math.cos(a));
+    for (let i = 1; i < 22; i++) for (let q = 0; q < 2; q++) for (const s of [-1, 1]) {
+      const b = pts[i].clone().lerp(pts[i + 1], q / 2), t = (i + q / 2) / 22, len = .85 * Math.sin(Math.PI * Math.min(1, t * .85 + .16)) + .1, along = pts[i + 1].clone().sub(pts[i]).normalize();
+      const tip = b.clone().addScaledVector(side, s * len * .8).addScaledVector(along, len * .5).add(new T.Vector3(0, -len * (.28 + rnd() * .2), 0)), w = along.clone().multiplyScalar(.035);
+      const c = b.clone().sub(w), d = b.clone().add(w); P.push(c.x, c.y, c.z, d.x, d.y, d.z, tip.x, tip.y, tip.z);
+    }
+    for (let i = 0; i < 22; i++) { const c = pts[i], d = pts[i + 1]; P.push(c.x, c.y - .03, c.z, d.x, d.y - .03, d.z, d.x, d.y + .03, d.z, c.x, c.y - .03, c.z, d.x, d.y + .03, d.z, c.x, c.y + .03, c.z); }
+    put(P, f > 54 ? dry : leaf);
+  }
+  return g;
+}
+
+const mat = (m, tex, alpha, mode, o) => new T.ShaderMaterial({ side: T.DoubleSide, uniforms: { map: { value: tex }, al: { value: alpha }, col: { value: m.color }, snow: { value: o.snow || 0 }, tint: { value: new T.Color(...(o.tint || [1, 1, 1])) }, R0: { value: o.R }, H0: { value: o.H }, mode: { value: mode } },
+  vertexShader: "varying vec2 u;varying vec3 n,p,w;void main(){u=uv;w=normalize(mat3(modelMatrix)*normal);n=normalize(normalMatrix*normal);vec4 q=modelMatrix*vec4(position,1.);p=q.xyz;gl_Position=projectionMatrix*viewMatrix*q;}",
+  fragmentShader: `varying vec2 u;varying vec3 n,p,w;uniform sampler2D map,al;uniform vec3 col,tint;uniform float snow,R0,H0,mode;
+  void main(){vec3 c=col;${tex ? "c*=texture2D(map,u).rgb;" : ""}${alpha ? "if(texture2D(al,u).r<.42)discard;" : ""}
+  vec3 N=normalize(n),W=normalize(w);if(!gl_FrontFacing){N=-N;W=-W;}
+  float h=p.y/H0,r=length(p.xz)/R0;float ao=clamp(.34+.5*r/(.35+.9*(1.-h)*(1.-h))+.32*h,.3,1.);
+  ${alpha || o.leafy ? "vec3 crown=normalize(vec3(p.x,(p.y-H0*.45)*.9,p.z));vec3 V=normalize((viewMatrix*vec4(crown,0.)).xyz);N=normalize(mix(N,V,.62));" : ""}
+  if(snow>0.){float s=smoothstep(.0,.5,abs(W.y))*snow;c=mix(c,vec3(.86,.9,.96),s*smoothstep(.1,.5,ao));}
+  if(mode<.5)gl_FragColor=vec4(pow(c*tint*mix(.55,1.,ao),vec3(1./2.2)),1.);else gl_FragColor=vec4(N.xy*.5+.5,ao,1.);}` });
+
+window.shoot = async (job) => {
+  let root;
+  if (job.id === "palm") root = palm();
+  else {
+    const g = await new GLTFLoader().loadAsync(`/tmp/ph/m/${job.src}/${job.src}.gltf`);
+    root = new T.Group(); const pick = job.nodes ? job.nodes.map((n) => g.scene.getObjectByName(n)) : [g.scene.children[0]];
+    for (const n of pick) { root.add(n); n.position.set(0, 0, 0); }
+  }
+  if (job.clump) { // one sprig is thin: grow a thicket of them
+    let a = 11; const r = () => (a = (a * 16807) % 2147483647) / 2147483647, src = root.children.slice(); root.clear();
+    for (let i = 0; i < job.clump; i++) { const n = src[i % src.length].clone(), t = r() * 6.28, d = Math.sqrt(r()) * 1.05; n.position.set(Math.cos(t) * d, 0, Math.sin(t) * d); n.rotation.y = r() * 6.28; n.scale.setScalar(.65 + r() * .5 * (1.2 - d * .5)); root.add(n); }
+  }
+  let alpha = null;
+  if (job.id !== "palm" && !job.solid) alpha = await new T.TextureLoader().loadAsync(`/tmp/ph/m/${job.src}/alpha.png`), alpha.flipY = false, alpha.wrapS = alpha.wrapT = T.RepeatWrapping, alpha.generateMipmaps = true, alpha.anisotropy = 8;
+  const out = [];
+  const list = job.variants ? root.children.slice() : [root];
+  const S = new T.Scene(); S.add(root);
+  for (const v of list) { if (job.variants) for (const c of root.children) c.visible = c === v; v.position.set(0, 0, 0);
+    v.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(v), H = box.max.y, Rr = Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z);
+    v.userData.dim = [Rr, H]; }
+  const Rm = Math.max(...list.map((v) => v.userData.dim[0])), Hm = Math.max(...list.map((v) => v.userData.dim[1]));
+  const el = (job.el ?? 7) * Math.PI / 180, ext = Hm * Math.cos(el) + 2 * Rm * Math.sin(el) ;
+  const cam = new T.OrthographicCamera(-Rm * 1.02, Rm * 1.02, Hm * Math.cos(el) + Rm * Math.sin(el) * .3, -Rm * Math.sin(el) * .3, -200, 200);
+  const top = cam.top, bot = cam.bottom, aspect = (2.04 * Rm) / (top - bot), h = job.h, w = Math.round(h * aspect / 8) * 8;
+  R.setPixelRatio(1); R.setSize(w, h);
+  const mats = [new Map(), new Map()];
+  root.traverse((o) => { if (o.isMesh) for (let m = 0; m < 2; m++) if (!mats[m].has(o.material)) { const k = o.material, leafy = /lea|twig|shrub|searsia|grass/i.test(k.name) && !/dead/.test(k.name); mats[m].set(k, mat(k, k.map, leafy ? alpha : null, m, { ...job, R: Rm, H: Hm, leafy: /leaf|dry/.test(k.name) })); } });
+  root.traverse((o) => { if (o.isMesh) o.userData.m = o.material; });
+  const N = job.views ?? 8;
+  for (let i = 0; i < N; i++) {
+    const v = job.variants ? list[i % list.length] : null;
+    if (v) for (const c of root.children) c.visible = c === v;
+    const a = job.variants ? i * .8 : i / N * Math.PI * 2;
+    cam.position.set(Math.sin(a) * Math.cos(el), Math.sin(el), Math.cos(a) * Math.cos(el)); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
+    for (let m = 0; m < 2; m++) { root.traverse((o) => { if (o.isMesh) o.material = mats[m].get(o.userData.m); }); R.setClearColor(0, 0); R.clear(); R.render(S, cam); out.push(R.domElement.toDataURL("image/png")); }
+  }
+  return { out, w, h, width: 2.04 * Rm, height: top - bot, base: -bot, tall: Hm };
+};
+document.title = "ready";
+</script>

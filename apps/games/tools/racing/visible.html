@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>visible faces</title>
+<script type="importmap">{"imports":{"three":"/racing/vendor/three.module.min.js","three/addons/":"/racing/vendor/addons/"}}</script>
+<script type="module">
+// Finds which triangles of a car can be seen from outside, by drawing every
+// triangle in its own colour from many directions. Called by visible.mjs.
+import * as T from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+const S = 2048;
+const r = new T.WebGLRenderer({ antialias: false }); r.setSize(8, 8);
+const gl = r.getContext();
+const rt = new T.WebGLRenderTarget(S, S, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+const mat = new T.ShaderMaterial({ side: T.DoubleSide, glslVersion: T.GLSL3, uniforms: { base: { value: 0 } },
+  vertexShader: "flat out int tri;void main(){tri=gl_VertexID/3;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+  fragmentShader: "uniform float base;flat in int tri;out vec4 c;void main(){int i=int(base)+tri+1;c=vec4(float(i&255),float((i>>8)&255),float((i>>16)&255),255.)/255.;}" });
+window.scan = async (url, info) => {
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const all = []; let base = 0;
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => { if (o.isMesh) { const n = o.geometry.index.count / 3; all.push({ o, flat: (() => { const g = new T.BufferGeometry(), I = o.geometry.index.array, P = o.geometry.attributes.position, a = new Float32Array(I.length * 3); for (let i = 0; i < I.length; i++) { a[i * 3] = P.getX(I[i]); a[i * 3 + 1] = P.getY(I[i]); a[i * 3 + 2] = P.getZ(I[i]); } g.setAttribute("position", new T.BufferAttribute(a, 3)); return g; })(), base, n, node: gltf.parser.associations.get(o).nodes, kind: o.name.split("|")[1], part: o.name.split("|")[0] }); base += n; } });
+  const seen = new Uint8Array(base), px = new Uint8Array(S * S * 4);
+  const cam = new T.OrthographicCamera(-1, 1, 1, -1, .01, 40);
+  const shoot = (list, c, rad, dirs) => {
+    const s = new T.Scene();
+    for (const m of list) { const k = new T.Mesh(m.flat, mat); k.frustumCulled = false; k.matrixAutoUpdate = false; k.matrix.copy(m.o.matrixWorld); k.onBeforeRender = () => { mat.uniforms.base.value = m.base; mat.uniformsNeedUpdate = true; }; s.add(k); }
+    cam.left = cam.bottom = -rad; cam.right = cam.top = rad; cam.updateProjectionMatrix();
+    for (const d of dirs) {
+      cam.position.copy(d).multiplyScalar(15).add(c); cam.up.set(0, Math.abs(d.y) > .95 ? 0 : 1, Math.abs(d.y) > .95 ? 1 : 0); cam.lookAt(c);
+      r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(s, cam); r.readRenderTargetPixels(rt, 0, 0, S, S, px);
+      for (let i = 0; i < px.length; i += 4) { const v = px[i] | px[i + 1] << 8 | px[i + 2] << 16; if (v) seen[v - 1] = 1; }
+    }
+  };
+  const dirs = (n, lo) => { const a = []; for (let i = 0; i < n; i++) { const y = lo + (1 - lo) * (i + .5) / n, t = i * 2.399963; const q = Math.sqrt(1 - y * y); a.push(new T.Vector3(q * Math.cos(t), y, q * Math.sin(t))); } return a; };
+  const body = all.filter((m) => m.part === "body"), clear = new Set(["glass", "lens"]);
+  const mid = new T.Vector3(0, .65, (info.lo[2] + info.hi[2]) / 2), D = dirs(140, -.18);
+  shoot(body, mid, 2.65, D); shoot(body.filter((m) => !clear.has(m.kind)), mid, 2.65, D);
+  for (const w of ["fl", "fr", "rl", "rr"]) shoot(all.filter((m) => m.part.endsWith("_" + w)), new T.Vector3(), .52, dirs(60, -.9));
+  r.setRenderTarget(null);
+  // Keep the neighbours of what was seen: tiny triangles can slip between pixels.
+  const out = {};
+  for (const m of all) {
+    const ix = m.o.geometry.index.array, P = m.o.geometry.attributes.position, id = new Map(), v = new Uint32Array(P.count);
+    for (let i = 0; i < P.count; i++) { const k = `${Math.round(P.getX(i) * 4000)},${Math.round(P.getY(i) * 4000)},${Math.round(P.getZ(i) * 4000)}`; let q = id.get(k); if (q === undefined) id.set(k, q = id.size); v[i] = q; }
+    for (let pass = 0; pass < 2; pass++) {
+      const mark = new Uint8Array(id.size);
+      for (let f = 0; f < m.n; f++) if (seen[m.base + f]) for (let j = 0; j < 3; j++) mark[v[ix[f * 3 + j]]] = 1;
+      for (let f = 0; f < m.n; f++) if (!seen[m.base + f]) { const c = mark[v[ix[f * 3]]] + mark[v[ix[f * 3 + 1]]] + mark[v[ix[f * 3 + 2]]]; if (c >= 2) seen[m.base + f] = 1; }
+    }
+    let s = ""; const bits = new Uint8Array(Math.ceil(m.n / 8));
+    for (let f = 0; f < m.n; f++) if (seen[m.base + f]) bits[f >> 3] |= 1 << (f & 7);
+    for (let i = 0; i < bits.length; i += 8192) s += String.fromCharCode(...bits.subarray(i, i + 8192));
+    out[m.node] = btoa(s);
+  }
+  for (const m of all) { m.o.geometry.dispose(); m.flat.dispose(); };
+  return { out, kept: seen.reduce((a, b) => a + b, 0), total: base };
+};
+document.title = "ready";
+</script>

@@ -14,6 +14,7 @@ const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 const SOLO = [
   { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1–2 players · vs computer or online", room: (id) => `cricket/#online/${id}`, blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
   { id: "hoops", name: "Hardwood", emoji: "🏀", href: "hoops/", players: "1–2 players · vs computer", blurb: "Five-on-five basketball with a league of 30 teams: quick games, a full season and shooting practice." },
+  { id: "racing", name: "Redline", emoji: "🏎️", href: "racing/", players: "1–8 people · bots fill the grid", blurb: "Race a grid of cars on world-famous roads, alone or with everyone at home." },
   // Its matches run in the host's browser, so one whose host has gone can't be joined.
   { id: "strike", name: "Strike Force", emoji: "🎯", href: "strike/", players: "1–8 people · bots fill the teams", room: () => "strike/", hostRuns: true, blurb: "Tactical team shooter: defuse bombs and rescue hostages, with bots or everyone in the house." },
 ];
