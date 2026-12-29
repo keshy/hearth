@@ -11,8 +11,9 @@ export class Hud {
     e.innerHTML = `<div class="h-tl"><div class="h-pos"><b></b><span></span></div><div class="h-lap"></div><ol class="h-board"></ol></div>
       <div class="h-tr"><div class="h-time"></div><dl class="h-laps"></dl><div class="h-delta"></div></div>
       <div class="h-sect"></div><div class="h-msg"></div><div class="h-count"></div><canvas class="h-map"></canvas>
-      <div class="h-dash"><canvas class="h-tach"></canvas><div class="h-gear"></div><div class="h-speed"><b></b><span></span></div></div><div class="h-tags"></div><div class="h-hint"></div>`;
+      <div class="h-dash"><canvas class="h-tach"></canvas><div class="h-gear"></div><div class="h-speed"><b></b><span></span></div><button class="h-shift" type="button" aria-keyshortcuts="G">Shift to reverse</button></div><div class="h-tags"></div><div class="h-hint"></div>`;
     root.append(e); this.q = (s) => e.querySelector(s); this.D = { pos: this.q(".h-pos b"), of: this.q(".h-pos span"), lap: this.q(".h-lap"), board: this.q(".h-board"), time: this.q(".h-time"), laps: this.q(".h-laps"), delta: this.q(".h-delta"), sect: this.q(".h-sect"), msg: this.q(".h-msg"), count: this.q(".h-count"), gear: this.q(".h-gear"), speed: this.q(".h-speed b"), unit: this.q(".h-speed span"), tags: this.q(".h-tags"), hint: this.q(".h-hint") };
+    this.D.shift = this.q(".h-shift");
     this.map = this.q(".h-map"); this.tach = this.q(".h-tach"); this.txt = new Map(); this.tags = new Map(); this.f = 0;
   }
   t(k, v) { if (this.txt.get(k) !== v) { this.txt.set(k, v); this.D[k].textContent = v; } }
@@ -38,6 +39,9 @@ export class Hud {
   update(dt, cam) {
     const R = this.R, me = R.me, c = me.c, T = this.T, mph = this.set.units === "mph"; this.f++;
     this.t("speed", String(Math.round(c.speed * (mph ? 2.237 : 3.6)))); this.t("unit", mph ? "mph" : "km/h"); this.t("gear", c.frozen ? "N" : c.gear < 0 ? "R" : c.S.ev ? "D" : String(c.gear)); this.dial(c);
+    this.t("shift", c.gear < 0 ? "Shift to drive" : "Shift to reverse");
+    this.D.shift.disabled = R.phase !== "go" || !!me.done;
+    this.D.gear.classList.toggle("reverse", c.gear < 0);
     if (this.f % 3 === 0) this.dots();
     if (this.f % 6 === 0) {
       if (R.mode === "race") { this.t("pos", ord(me.pos)); this.t("of", "of " + R.all.length); this.t("lap", T.loop ? `Lap ${clamp(me.lap + 1, 1, R.cfg.laps)}/${R.cfg.laps}` : `${Math.max(0, (R.total - me.prog) / 1000).toFixed(1)} km to go`); }

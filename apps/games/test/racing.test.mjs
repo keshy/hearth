@@ -49,14 +49,45 @@ test("cars match their real performance", () => {
     car.place(100); car.in.gas = 1;
     let t = 0, t100 = 0, top = 0;
     while (t < 150) { car.step(); t += H; if (!t100 && car.speed > 100 / 3.6) t100 = t; top = Math.max(top, car.speed); }
-    const v0 = car.speed = 0;
-    car.place(100, 0, 100 / 3.6); car.in.gas = 0; car.in.brake = 1; car.hold = true;
+    car.place(100, 0, 100 / 3.6); car.in.gas = 0; car.in.brake = 1;
     const z0 = car.p[2]; for (let i = 0; i < 2400 && car.speed > 0.3; i++) car.step();
     out.push(`${c.id.padEnd(10)} 0-100 ${t100.toFixed(1)} s  top ${(top * 3.6).toFixed(0)}/${c.vmax}  100-0 ${(car.p[2] - z0).toFixed(1)} m`);
     if (!process.env.LOOSE) assert.ok(Math.abs(top * 3.6 - c.vmax) < c.vmax * 0.06, `${c.id} reaches ${(top * 3.6).toFixed(0)}, not ${c.vmax}`);
     assert.ok(Math.abs(car.p[0]) < 1, `${c.id} brakes straight`);
   }
   if (process.env.SHOW) console.log(out.join("\n"));
+});
+
+test("the brake stops in both directions, and only a deliberate shift selects reverse", () => {
+  for (const id of ["gt3", "model3"]) {
+    const car = new Car(spec(id), flat);
+    const step = (seconds) => { for (let i = 0; i < seconds / H; i++) car.step(); };
+    car.place(100, 0, 12);
+    assert.equal(car.selectReverse(true), false);
+    car.in.brake = 1;
+    step(3);
+    const stopped = car.p[2];
+    step(2);
+    assert.equal(car.gear, 1);
+    assert.ok(Math.abs(car.p[2] - stopped) < 0.1, `${id} stays stopped in drive`);
+    car.auto = false;
+    car.changeGear(-1);
+    assert.equal(car.gear, 1);
+    assert.equal(car.selectReverse(true), true);
+    car.in.brake = 0;
+    car.in.gas = 1;
+    step(3);
+    assert.ok(car.vf < -1 && car.vf > -6, `${id} reverses at a controlled speed`);
+    assert.equal(car.selectReverse(false), false);
+    car.in.brake = 1;
+    step(3);
+    assert.equal(car.gear, -1);
+    assert.ok(car.speed < 0.2, `${id} brakes even with the accelerator held in reverse`);
+    assert.equal(car.selectReverse(false), true);
+    car.in.brake = 0;
+    step(2);
+    assert.ok(car.vf > 1, `${id} drives forward again`);
+  }
 });
 
 test("a parked car stays put", () => {

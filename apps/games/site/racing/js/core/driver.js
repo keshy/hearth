@@ -86,10 +86,17 @@ export class Driver {
     c.in.gas = e > 0 ? clamp(e * 0.55 + 0.25, 0, 1) : 0;
     c.in.brake = e < -0.6 ? clamp(-e * 0.3, 0, 1) : 0;
     c.in.hand = 0;
-    c.hold = true;
     // Stuck? Back up, then try again.
     if (!c.frozen && sp < 1.2 && this.back <= 0) { if ((this.stuck += dt) > 1.6) { this.back = 1.5; this.stuck = 0; this.fails = (this.fails || 0) + 1; } } else if (sp > 6) { this.stuck = 0; this.fails = 0; }
-    if (this.back > 0) { this.back -= dt; c.gear = -1; c.in.gas = 0; c.in.brake = 0.8; c.in.steer *= -1; c.hold = false; if (this.back <= 0) c.gear = 1; }
+    if (this.back > 0) {
+      this.back -= dt;
+      if (this.back > 0) {
+        c.gear = -1;
+        c.in.gas = 0.8;
+        c.in.brake = 0;
+        c.in.steer *= -1;
+      } else c.gear = 1;
+    }
     c.lost = (this.fails || 0) > 2 || l.d > 45;
   }
 }

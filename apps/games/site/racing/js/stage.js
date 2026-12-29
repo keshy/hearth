@@ -83,7 +83,7 @@ export class Stage {
       const d = v.g.position.distanceTo(near); v.d = d; if (e !== R.me && v.sets.hi) { const w = v.which === "hi" ? (d < 17 ? "hi" : "lo") : d < 13 ? "hi" : "lo"; if (w !== v.which) v.show(w); }
       if (!paused) for (let i = 0; i < 4; i++) v.spin[i] += (c.wh[i].om || 0) * dt;
       v.pose(c.steer * 1.0, v.spin, (v.lift ||= [0, 0, 0, 0], c.wh.forEach((w, i) => { v.lift[i] = clamp(w.c || 0, -0.09, 0.06); }), v.lift));
-      const br = c.in.brake > 0.05 && c.gear > 0 || c.frozen ? 1 : 0, bm = c.lamp ? 1 : 0; v.lamps(br, bm);
+      const br = c.in.brake > 0.05 || c.frozen ? 1 : 0, bm = c.lamp ? 1 : 0; v.lamps(br, bm);
       const fx = c.m[2], fz = c.m[8], dx = near.x - p[0], dz = near.z - p[2], face = (dx * fx + dz * fz) / Math.max(1, Math.hypot(dx, dz));
       for (const s of v.head) { s.visible = bm && face > 0.1 && (e !== R.me || tv); s.scale.setScalar((0.5 + d * 0.022) * clamp(face, 0, 1) * (W.dark ? 1.4 : 0.7)); s.material.opacity = W.dark ? 0.9 : 0.5; }
       for (const s of v.tail) { s.visible = (br || (bm && W.dark)) && face < -0.1; s.scale.setScalar((br ? 0.75 : 0.42) + d * (br ? 0.013 : 0.008)); s.material.opacity = (W.dark ? 0.75 : 0.32) * (br ? 1 : 0.5); }
@@ -123,15 +123,32 @@ export class Stage {
       const m = this.view === "bonnet" ? this.bonnet : this.bumper; cam.position.copy(o).addScaledVector(L, m[0]).addScaledVector(U, m[1]).addScaledVector(F, back > 0 ? m[2] : G.lo[2] - 0.2); A.copy(cam.position).addScaledVector(F, 20 * back).addScaledVector(U, -0.35 + ny * 6).addScaledVector(L, nx * 6 + (c.steer || 0) * 1.6 * back);
       cam.up.copy(U).lerp(B.set(0, 1, 0), 0.35).normalize(); cam.lookAt(A); cam.fov = this.fov = 66 + clamp(sp / 90, 0, 1) * 15; cam.updateProjectionMatrix(); this.yaw = undefined; return;
     }
-    const far = this.view === "far", len = G.hi[2] - G.lo[2], fw = Math.atan2(F.x, F.z), vy = sp > 4 && c.vf > 0 ? Math.atan2(c.v[0], c.v[2]) : fw, want = fw + clamp(wrap(vy - fw), -0.6, 0.6) * 0.45;
-    if (this.yaw === undefined || this.cut) { this.yaw = want; this.pit = F.y; this.gy = 0; this.pull = 0; } this.yaw += wrap(want - this.yaw) * (1 - Math.exp(-dt * (4.2 + sp * 0.05))); this.pit += (clamp(F.y, -0.5, 0.5) - this.pit) * (1 - Math.exp(-dt * 4.5));
-    const acc = this.ls === undefined ? 0 : clamp((sp - this.ls) / Math.max(dt, 0.004), -14, 12); this.ls = sp; this.pull += (acc * 0.045 - this.pull) * (1 - Math.exp(-dt * 3.5));
-    const D = len * (far ? 1.5 : 1.0) + (far ? 1.9 : 0.95) + this.pull, Ht = (far ? 2.25 : 1.4) * lerp(1, G.hi[1] / 1.3, 0.6), y = this.yaw + (back < 0 ? Math.PI : 0), cp = Math.sqrt(1 - this.pit * this.pit), px = this.pit * back;
-    cam.position.set(o.x - Math.sin(y) * D * cp, o.y - px * D + Ht, o.z - Math.cos(y) * D * cp);
-    const l = this.T.locate(cam.position.x, cam.position.z, c.loc.i ?? -1, this.cl ||= {}); let floor = Math.abs(l.lat) < l.half + 1.5 && Math.abs(o.y - l.y) < 4 ? l.y : this.T.ground(cam.position.x, cam.position.z); if (l.flag & 1 && o.y > l.y - 2) floor = Math.min(floor, l.y); const lift = Math.max(0, floor + 0.75 - cam.position.y); this.gy += (lift - this.gy) * (lift > this.gy ? 0.5 : 0.08); cam.position.y += this.gy; if (l.flag & 2 && Math.abs(l.lat) < l.half + 2) cam.position.y = Math.min(cam.position.y, l.y + 4.6);
-    cam.position.x += nx * Math.cos(y); cam.position.z -= nx * Math.sin(y); cam.position.y += ny;
-    A.copy(o); A.x += Math.sin(y) * 3.2; A.z += Math.cos(y) * 3.2; A.y += 0.92 * lerp(1, G.hi[1] / 1.3, 0.5) + px * 3.2; cam.up.set(0, 1, 0); cam.lookAt(A); cam.rotateZ(clamp(-c.w[0] * U.x - c.w[1] * U.y - c.w[2] * U.z, -1, 1) * 0.018 * clamp(sp / 30, 0, 1));
-    const f = (far ? 54 : 58) + clamp(sp / 88, 0, 1.1) * 21; this.fov = this.cut ? f : lerp(this.fov ?? f, f, 1 - Math.exp(-dt * 4)); cam.fov = this.fov; cam.updateProjectionMatrix();
+    const far = this.view === "far", length = G.hi[2] - G.lo[2];
+    const heading = Math.atan2(F.x, F.z), travel = sp > 4 && c.vf > 0 ? Math.atan2(c.v[0], c.v[2]) : heading;
+    const want = heading + clamp(wrap(travel - heading), -0.5, 0.5) * 0.24;
+    const slope = clamp(F.y, -0.35, 0.35);
+    if (this.yaw === undefined || this.cut) { this.yaw = want; this.pit = slope; this.gy = 0; }
+    this.yaw += wrap(want - this.yaw) * (1 - Math.exp(-dt * 4.5));
+    this.pit = lerp(this.pit, slope, 1 - Math.exp(-dt * 3.2));
+    const distance = far ? Math.max(11.2, length * 1.65 + 3.6) : Math.max(8.5, length * 1.35 + 2.7);
+    const height = (far ? 4.1 : 2.95) * lerp(1, G.hi[1] / 1.3, 0.35);
+    const yaw = this.yaw + (back < 0 ? Math.PI : 0), dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const flat = distance * Math.sqrt(1 - this.pit ** 2), pitch = this.pit * back;
+    cam.position.set(o.x - dx * flat + nx * dz * 0.5, o.y - pitch * distance + height + ny * 0.5, o.z - dz * flat - nx * dx * 0.5);
+    const l = this.T.locate(cam.position.x, cam.position.z, c.loc.i ?? -1, this.cl ||= {});
+    let floor = Math.abs(l.lat) < l.half + 1.5 && Math.abs(o.y - l.y) < 4 ? l.y : this.T.ground(cam.position.x, cam.position.z);
+    if (l.flag & 1 && o.y > l.y - 2) floor = Math.min(floor, l.y);
+    this.gy = Math.max(floor + 0.75 - cam.position.y, this.gy * Math.exp(-dt * 5.5));
+    cam.position.y += this.gy;
+    if (l.flag & 2 && Math.abs(l.lat) < l.half + 2) cam.position.y = Math.min(cam.position.y, l.y + 4.6);
+    const ahead = far ? 6 : 5;
+    A.set(o.x + dx * ahead, o.y + 1.05 + pitch * ahead, o.z + dz * ahead);
+    cam.up.set(0, 1, 0);
+    cam.lookAt(A);
+    const f = (far ? 57 : 58) + clamp(sp / 88, 0, 1) * 5;
+    this.fov = this.cut ? f : lerp(this.fov ?? f, f, 1 - Math.exp(-dt * 3));
+    cam.fov = this.fov;
+    cam.updateProjectionMatrix();
   }
 
   // Trackside cameras, one after another, zooming to keep the car in shot.

@@ -108,10 +108,17 @@ export class Car {
   }
 
   changeGear(d) {
-    if (this.S.ev) { this.gear = this.gear < 0 ? 1 : d < 0 ? -1 : 1; return; }
-    const g = clamp(this.gear + d, -1, this.S.gears), n = g === 0 ? (d > 0 ? 1 : -1) : g;
+    if (this.S.ev || this.gear < 0) return;
+    const n = clamp(this.gear + d, 1, this.S.gears);
     if (n === this.gear) return;
     this.gear = n; this.shift = this.S.tier === "Classic" || this.S.tier === "Everyday" ? 0.22 : 0.09; this.shifted = d;
+  }
+
+  selectReverse(reverse) {
+    if (this.frozen || Math.hypot(...this.v) > 1) return false;
+    this.gear = reverse ? -1 : 1;
+    this.shift = 0.14;
+    return true;
   }
 
   step() {
@@ -135,13 +142,7 @@ export class Car {
     this.steer += clamp(want - this.steer, -H * 5.5, H * 5.5);
 
     // Engine and gearbox.
-    let gas = inp.gas, brake = inp.brake;
-    if (this.auto && !S.manual) {
-      if (this.gear > 0 && brake > 0.1 && gas < 0.1 && vf < 0.6 && !this.hold) this.gear = -1;
-      else if (this.gear < 0 && gas > 0.1 && vf > -1) this.gear = 1;
-      if (this.gear < 0) { const t = gas; gas = brake; brake = t; }
-    }
-    if (this.frozen) { brake = 1; }
+    const brake = this.frozen ? 1 : inp.brake, gas = inp.gas * (1 - brake);
     const rev = this.gear < 0, ratio = rev ? S.rev : S.ratios[this.gear - 1];
     const F = S.drive === "fwd", D4 = S.drive === "awd", a0 = F || D4 ? 0 : 2, a1 = F ? 2 : 4, nd = a1 - a0;
     let om = 0; for (let i = a0; i < a1; i++) om += this.wh[i].om; om /= nd;
@@ -172,7 +173,7 @@ export class Car {
       const drag = S.ev ? S.nm * 0.12 * (1 - gas) * clamp(rpmW / 600, 0, 1) : S.nm * 0.13 * (1 - gas) * clamp((rpmW - S.idle) / S.red, 0, 1) * 1.6;
       tq = (t - drag) * ratio * 0.9 * sg;
       if (Math.abs(vf) > S.limit && tq * vf > 0) tq *= Math.max(0, 1 - (Math.abs(vf) - S.limit) * 0.8);
-      if (rev && vf < -14 && gas) tq = 0;
+      if (rev && tq < 0) tq *= clamp((5.6 + vf) / 1.6, 0, 1);
     }
 
     // Wheels: springs first.

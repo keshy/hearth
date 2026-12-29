@@ -12,6 +12,7 @@ import { Input } from "./js/input.js";
 import { Hud, clock } from "./js/hud.js";
 import { Online } from "./js/net.js";
 import { Race, rivals, Recorder, Ghost } from "./js/core/race.js";
+import { ASSISTS } from "./js/core/physics.js";
 import { CARS, CAR, TIERS, PAINTS, rating } from "./js/core/cars.js";
 import { PLACES, PLACE } from "./js/core/places.js";
 import { profile } from "../js/rooms.js";
@@ -28,7 +29,10 @@ function h(tag, props, ...kids) {
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem("racing." + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("racing." + k, JSON.stringify(v)); } catch { /* full: carry on without saving */ } } };
 
 const phone = matchMedia("(pointer: coarse)").matches;
-const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 1, autoGas: phone, motion: 1, names: true, ...store.get("settings", {}) };
+const quietCamera = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 0.85, autoGas: false, camera: "chase", motion: quietCamera ? 0 : 0.4, names: true, ...store.get("settings", {}) };
+if (!VIEWS.includes(set.camera)) set.camera = "chase";
+const CAMERA_LABEL = { chase: "Chase", far: "Wide chase", bonnet: "Bonnet", bumper: "Bumper" };
 const save = () => store.set("settings", set);
 const pick = { car: "gt3", paint: {}, track: "bigsur", laps: 0, rivals: 5, skill: 1, ...store.get("pick", {}) };
 if (!CAR[pick.car]) pick.car = "gt3"; if (!PLACE[pick.track]) pick.track = "bigsur";
@@ -44,7 +48,7 @@ let gfx, sound, music, garage, stage, input, hud, net = null, screen_ = "", tick
 async function boot() {
   try { gfx = new Gfx(canvas, set.quality); } catch { ui.append(h("p.fatal", null, "Redline needs WebGL 2, which this browser doesn't have turned on.")); return; }
   sound = new Sound(); sound.volume(set.sfx, set.music * 0.8); music = new Music(sound);
-  input = new Input(document.body, set); hud = new Hud(document.body, set); stage = new Stage(gfx, sound, input); stage.motion = set.motion; garage = new Garage(gfx);
+  input = new Input(document.body, set); hud = new Hud(document.body, set); stage = new Stage(gfx, sound, input); stage.view = set.camera; stage.motion = set.motion; garage = new Garage(gfx);
   // Browsers only allow sound after a touch or a key.
   const wake = () => { sound.resume(); if (screen_ !== "race" && screen_ !== "load") music.play("garage"); }; for (const e of ["pointerdown", "keydown"]) addEventListener(e, wake, { capture: true });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { if (game && !net) pause(true); if (!net) sound.ctx.suspend(); } else sound.resume(); });
@@ -163,30 +167,39 @@ async function drive(place, cfg, grid) {
     return game;
   } catch (e) { if (token !== drive.n) return; console.error(e); game = null; if (net) net.end(); toast(`Couldn't load ${place.name}: ${e.message}`); net ? lobby() : home(); }
 }
-function hint() { const k = input.kind, t = k === "touch" ? "Slide the left pad to steer" : k === "pad" ? "Triggers to drive · B handbrake · Y view · Back to reset" : "Arrows or WASD to drive · Space handbrake · C view · R reset · Esc pause"; hud.D.hint.textContent = t; hud.D.hint.className = "h-hint on"; setTimeout(() => { hud.D.hint.className = "h-hint"; }, 7000); }
+function hint() { const k = input.kind, t = k === "touch" ? "Slide the left pad to steer" : k === "pad" ? "Triggers to drive · D-pad left shifts direction · Y view" : "Arrows or WASD to drive · G shifts direction · C view · Esc pause"; hud.D.hint.textContent = t; hud.D.hint.className = "h-hint on"; setTimeout(() => { hud.D.hint.className = "h-hint"; }, 7000); }
 
 function wire() {
   const live = (f) => () => { if (game && !game.paused) f(); };
-  input.on.cam = live(() => { if (game.tv) return; const v = stage.cycle(); hud.say({ chase: "Chase", far: "Far chase", bonnet: "Bonnet", bumper: "Bumper" }[v], 900, "small"); });
+  input.on.cam = live(() => { if (game.tv) return; set.camera = stage.cycle(); save(); hud.say(CAMERA_LABEL[set.camera], 900, "small"); });
+  input.on.direction = live(() => {
+    const race = game.race, car = race.me.c;
+    if (race.phase !== "go" || race.me.done) return;
+    if (car.selectReverse(car.gear > 0)) hud.say(car.gear < 0 ? "Reverse" : "Drive", 1100, "small");
+    else hud.say("Brake to a stop before shifting direction", 1500, "small");
+  });
+  hud.D.shift.addEventListener("click", () => input.fire("direction"));
   input.on.reset = live(() => { const R = game.race; if (R.phase !== "go" || R.me.done) return; if (R.mode === "trial" && R.me.prog < 60) return again(); R.reset(R.me); stage.cut = true; });
   input.on.up = live(() => game.race.me.c.changeGear(1)); input.on.down = live(() => game.race.me.c.changeGear(-1));
   input.on.lights = live(() => stage.setLights(!stage.lights)); input.on.horn = live(() => { const me = game.race.me; sound.horn(me.c.S); net?.send({ t: "horn", id: me.id }); });
-  input.on.music = () => { set.music = set.music > 0 ? 0 : 0.6; save(); sound.volume(set.sfx, set.music * 0.8); }; input.on.pause = () => pause(); input.on.board = () => {};
+  input.on.music = () => { set.music = set.music > 0 ? 0 : 0.6; save(); sound.volume(set.sfx, set.music * 0.8); };
+  input.on.pause = () => { const dialog = $(".over"); if (dialog) dialog.close?.(); else pause(); };
+  input.on.board = () => {};
   // Escape closes a dialog first, or toggles the driving menu once.
   addEventListener("keydown", (e) => {
     if (e.code !== "Escape" || e.repeat || e.defaultPrevented) return;
-    const dialog = $(".over");
-    if (dialog) dialog.close?.();
-    else if (game) pause();
-    else return;
+    if (!game && !$(".over")) return;
+    input.fire("pause");
     e.preventDefault();
   });
 }
 
 function driveTick(dt) {
   const G = game, R = G.race, me = R.me, c = me.c;
+  const pad = input.gamepad();
+  input.pollPause(pad);
   if (G.paused && !net) { stage.frame(dt, { paused: true, orbit: G.orbit }); return; }
-  if (!me.done && !G.paused) input.read(dt, c); else if (!me.done) { c.in.gas = 0; c.in.brake = net ? 0.3 : 0; }
+  if (!me.done && !G.paused) input.read(dt, c, pad); else if (!me.done) { c.in.gas = 0; c.in.brake = net ? 0.3 : 0; }
   if (net) netTick(dt); R.update(dt, net ? R.t : undefined);
   for (const e of R.events) event(e); R.events.length = 0; if (!game) return;
   if (R.phase === "go" && !me.done) {
@@ -378,9 +391,29 @@ function lobby() {
 
 function over(cls, title, ...kids) { const s = h("div.over." + cls, { role: "dialog", "aria-modal": "true", "aria-label": title, onclick: (e) => { if (e.target === s) s.close(); } }); s.close = () => s.remove(); s.append(h("div.panel", null, h("header", null, h("h2", null, title), h("button.ghost", { onclick: s.close }, "Done")), ...kids)); document.body.append(s); $("button", s).focus(); return s; }
 function settings() {
-  const slide = (l, k, max, fn) => field(l, h("input", { type: "range", min: 0, max, step: 0.05, value: set[k], "aria-label": l, oninput: (e) => { set[k] = +e.target.value; save(); fn?.(); } })), vol = () => sound.volume(set.sfx, set.music * 0.8), q0 = set.quality;
-  const s = over("settings", "Settings", field("Picture", chips(Object.keys(QUALITY).map((q) => [q[0].toUpperCase() + q.slice(1), q]), set.quality, (v) => { set.quality = v; save(); gfx.setQuality(v); if (game) toast("The rest changes at the next race."); })), field("Speed", chips([["km/h", "km"], ["mph", "mph"]], set.units, (v) => { set.units = v; save(); })), field("Driving help", chips([["Full", "easy"], ["Some", "sport"], ["None", "pro"]], set.assist, (v) => { set.assist = v; save(); })), field("Gears", chips([["Automatic", false], ["Manual", true]], set.manual, (v) => { set.manual = v; save(); if (game) game.race.me.c.auto = !v; })), slide("Engines and effects", "sfx", 1.2, vol), slide("Music", "music", 1.2, vol), slide("Steering speed", "sens", 1.6), field("Camera shake and blur", chips([["On", 1], ["Less", 0.4], ["Off", 0]], set.motion, (v) => { set.motion = v; stage.motion = v; save(); })), field("Names over cars", chips([["On", true], ["Off", false]], set.names, (v) => { set.names = v; save(); })), phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
-    h("div.keys", null, h("h3", null, "Keys"), h("p", null, "Arrows or WASD drive. Space handbrake. E and Q change gear. C view. B look back. R back to the road. H horn. L lights. M music. Esc pause. A gamepad works too: triggers, left stick, B handbrake, Y view.")));
+  const slide = (l, k, max, fn, min = 0) => field(l, h("input", { type: "range", min, max, step: 0.05, value: set[k], "aria-label": l, oninput: (e) => { set[k] = +e.target.value; save(); fn?.(); } }));
+  const vol = () => sound.volume(set.sfx, set.music * 0.8), q0 = set.quality;
+  const s = over("settings", "Settings",
+    field("Camera view", chips(VIEWS.map((view) => [CAMERA_LABEL[view], view]), set.camera, (v) => { set.camera = stage.view = v; stage.cut = true; save(); })),
+    slide("Steering sensitivity", "sens", 1.6, null, 0.35),
+    field("Camera shake and blur", chips([["On", 1], ["Less", 0.4], ["Off", 0]], set.motion, (v) => { set.motion = v; stage.motion = v; save(); })),
+    field("Picture", chips(Object.keys(QUALITY).map((q) => [q[0].toUpperCase() + q.slice(1), q]), set.quality, (v) => { set.quality = v; save(); gfx.setQuality(v); if (game) toast("The rest changes at the next race."); })),
+    field("Speed", chips([["km/h", "km"], ["mph", "mph"]], set.units, (v) => { set.units = v; save(); })),
+    field("Driving help", chips([["Full", "easy"], ["Some", "sport"], ["None", "pro"]], set.assist, (v) => {
+      set.assist = v; save();
+      if (game) { game.cfg.assist = v; game.race.me.c.A = ASSISTS[v]; }
+    })),
+    field("Gears", chips([["Automatic", false], ["Manual", true]], set.manual, (v) => {
+      set.manual = v; save();
+      if (game) { game.cfg.manual = v; game.race.me.c.auto = !v; }
+    })),
+    slide("Engines and effects", "sfx", 1.2, vol), slide("Music", "music", 1.2, vol),
+    field("Names over cars", chips([["On", true], ["Off", false]], set.names, (v) => { set.names = v; save(); })),
+    phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
+    h("div.keys", null, h("h3", null, "Driving controls"),
+      h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Accelerate to back up. Use the same brake to stop in either gear."),
+      h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R resets to the road, and Esc opens the menu."),
+      h("p", null, "On a gamepad, use the triggers and left stick to drive, B for handbrake, Y for camera, and Start for the menu.")));
   const c = s.close; s.close = () => { c(); if (q0 !== set.quality && !game && screen_ === "home") { garage.enter(); } };
 }
 async function credits() {
