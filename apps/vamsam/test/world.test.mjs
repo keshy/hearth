@@ -5,6 +5,7 @@ import { cleanHome, placeText } from "../site/js/home.js";
 import { follow, loudness, shapes, spread } from "../site/js/lips.js";
 import { project } from "../site/js/map.js";
 import { listenFor } from "../site/js/media.js";
+import { WORLD } from "../site/vendor/world/world.js";
 import { cities, guess, search, whereIs } from "../site/js/places.js";
 
 const book = await cities();
@@ -67,4 +68,14 @@ test("it knows when someone has finished, in a quiet room or a noisy one", () =>
   }
   const silent = run(() => 0.0008);
   assert.ok(silent && !silent.spoke && silent.t > 9000);
+});
+
+test("India is drawn as India publishes it", () => {
+  const arcs = WORLD.arcs.map((a) => { let x = 0, y = 0; return a.map(([dx, dy]) => [(x += dx) * WORLD.scale[0] + WORLD.translate[0], (y += dy) * WORLD.scale[1] + WORLD.translate[1]]); });
+  const inside = (ring, lng, lat) => { const p = ring.flatMap((i) => (i < 0 ? [...arcs[~i]].reverse() : arcs[i])); let odd = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > lat) !== (p[j][1] > lat) && lng < ((p[j][0] - p[i][0]) * (lat - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) odd = !odd; return odd; };
+  const country = (lng, lat) => WORLD.countries.filter(([, ps]) => ps.some((rings) => rings.filter((r) => inside(r, lng, lat)).length % 2)).map(([c]) => c).join();
+  const india = { Muzaffarabad: [73.47, 34.37], Mirpur: [73.75, 33.15], Gilgit: [74.31, 35.92], Skardu: [75.63, 35.3], Hunza: [74.66, 36.33], Siachen: [77.1, 35.5], Shaksgam: [76.5, 36.1], "Aksai Chin": [79.5, 35.2], Demchok: [79.44, 32.7], Tawang: [91.87, 27.59], Walong: [97, 28.1], Srinagar: [74.81, 34.09], Leh: [77.58, 34.17], "Port Blair": [92.73, 11.67] };
+  for (const [name, at] of Object.entries(india)) assert.equal(country(...at), "IN", name);
+  for (const [c, at] of Object.entries({ PK: [73.05, 33.69], CN: [91.1, 29.65], NP: [85.3, 27.7], BT: [89.64, 27.47], BD: [90.4, 23.8] })) assert.equal(country(...at), c);
+  for (const town of ["Muzaffarabad", "Gilgit", "Skardu", "Rawalakot"]) assert.equal(search(book, town)[0].country, "IN", town);
 });

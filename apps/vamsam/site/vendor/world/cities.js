@@ -782,7 +782,7 @@ São José dos Campos|BR|-23.18|-45.89
 Aihara|JP|35.60|139.32
 Evaton|ZA|-26.53|27.85
 Valenzuela|PH|14.70|120.97
-Muzaffarābād|PK|34.37|73.47
+Muzaffarābād|IN|34.37|73.47
 Okayama|JP|34.65|133.93
 San Luis Potosí|MX|22.15|-100.97
 Aguascalientes|MX|21.88|-102.28
@@ -2263,7 +2263,7 @@ Minato City|JP|35.66|139.75
 Fort Wayne|US|41.13|-85.13
 Plymouth|GB|50.37|-4.14
 Nianbo|CN|36.48|102.42
-Skardu|PK|35.30|75.63
+Skardu|IN|35.30|75.63
 Marawi City|PH|8.00|124.28
 Embu das Artes|BR|-23.65|-46.85
 Qo‘qon|UZ|40.53|70.94
@@ -2730,7 +2730,7 @@ Yintai|CN|35.12|109.10
 Yamuna Nagar|IN|30.13|77.28
 Cabo de Santo Agostinho|BR|-8.29|-35.03
 Buenavista|MX|19.61|-99.17
-Gilgit|PK|35.92|74.31
+Gilgit|IN|35.92|74.31
 Rybinsk|RU|58.05|38.84
 Santa Rosa|PH|14.31|121.11
 Sobral|BR|-3.69|-40.35
@@ -3065,7 +3065,7 @@ Grand Rapids|US|42.96|-85.67
 Prato|IT|43.88|11.10
 Kumarapalayam|IN|11.44|77.71
 Butwāl|NP|27.69|83.45
-Dhirkot|PK|34.04|73.58
+Dhirkot|IN|34.04|73.58
 Kayes|ML|14.45|-11.44
 Bontang|ID|0.13|117.49
 Kafr ash Shaykh|EG|31.11|30.94
@@ -4715,7 +4715,7 @@ Ağrı|TR|39.71|43.04
 Leeuwarden|NL|53.20|5.81
 Bến Tre|VN|10.24|106.38
 Monza|IT|45.58|9.27
-New Mirpur City|PK|33.15|73.75
+New Mirpur City|IN|33.15|73.75
 Chía|CO|4.86|-74.06
 Olanchito|HN|15.48|-86.57
 Targówek|PL|52.29|21.05
@@ -11579,7 +11579,7 @@ Kuchai Lama|MY|3.08|101.69
 Tipitapa|NI|12.20|-86.10
 Juigalpa|NI|12.11|-85.37
 Ciudad Sandino|NI|12.16|-86.34
-Rawalakot|PK|33.86|73.76
+Rawalakot|IN|33.86|73.76
 Buni|PK|36.27|72.26
 Monsanto|PT|39.46|-8.71
 ‘Ayn al ‘Arab|SY|36.89|38.35
@@ -12288,7 +12288,7 @@ Cagnes-sur-Mer|FR|43.66|7.15
 Selu|IN|19.46|76.44
 Numata|JP|36.63|139.05
 Qabqa|CN|36.28|100.61
-Kotli|PK|33.52|73.90
+Kotli|IN|33.52|73.90
 Mentor|US|41.67|-81.34
 Agrínio|GR|38.62|21.41
 Saint-Herblain|FR|47.21|-1.65
@@ -16536,7 +16536,7 @@ Wednesfield|GB|52.60|-2.09
 Long Beach|US|40.59|-73.66|New York
 Caçapava do Sul|BR|-30.51|-53.48
 Dianra|CI|8.94|-6.25
-Bāgh|PK|33.98|73.78
+Bāgh|IN|33.98|73.78
 Bay|PH|14.18|121.29
 Ospino|VE|9.30|-69.45
 Mlonggo|ID|-6.53|110.70
@@ -18863,7 +18863,7 @@ Turrialba|CR|9.90|-83.68
 Saint-Étienne-du-Rouvray|FR|49.38|1.10
 Hupari|IN|16.62|74.40
 Mollendo|PE|-17.02|-72.01
-Hajira|PK|33.77|73.89
+Hajira|IN|33.77|73.89
 Cheadle Hulme|GB|53.38|-2.19
 Lasem|ID|-6.69|111.45
 Yara|CU|20.27|-76.95
@@ -19604,7 +19604,7 @@ Luruaco|CO|10.62|-75.15
 Shaker Heights|US|41.47|-81.54
 Vila do Conde|PT|41.35|-8.75
 Barcelos|BR|-0.97|-62.93
-Bhimber|PK|32.97|74.08
+Bhimber|IN|32.97|74.08
 Iskandar|UZ|41.55|69.70
 Mutum|BR|-19.80|-41.44
 Plaque|GW|11.88|-15.62
@@ -19989,7 +19989,7 @@ Bhawanipur|IN|26.45|87.03
 Vohipaho|MG|-23.55|47.50
 Miandrarivo|MG|-19.43|46.75
 Taupo|NZ|-38.68|176.08
-Jaglot|PK|35.69|74.62
+Jaglot|IN|35.69|74.62
 Bayt Ḩanīnā|PS|31.83|35.23
 Smederevska Palanka|RS|44.37|20.96
 Dhamas|SO|3.15|41.34
@@ -22766,7 +22766,7 @@ Mine|JP|34.19|131.22
 Bandar Tun Razak|MY|2.90|102.89
 São João de Pirabas|BR|-0.77|-47.18
 Santo Antônio de Posse|BR|-22.61|-46.92
-Pallandri|PK|33.72|73.68
+Pallandri|IN|33.72|73.68
 Loanda|BR|-22.92|-53.14
 Kozyatyn|UA|49.72|28.84
 Motul|MX|21.10|-89.28
@@ -24250,7 +24250,7 @@ Ad Darbāsīyah|SY|37.07|40.65
 Hoogezand|NL|53.16|6.76
 H Street NE|US|38.90|-77.00
 Ruhango|RW|-2.22|29.79
-Chaksawari|PK|33.26|73.79
+Chaksawari|IN|33.26|73.79
 Bedford|CA|44.73|-63.67
 Lannion|FR|48.73|-3.46
 Waren|DE|53.52|12.68
@@ -26618,7 +26618,7 @@ Lagawe|PH|16.80|121.12
 Ashkez̄ar|IR|32.00|54.21
 Ozark|US|37.02|-93.21
 Benavente|ES|42.00|-5.68
-Khai Gala|PK|33.85|73.83
+Khai Gala|IN|33.85|73.83
 Eeklo|BE|51.19|3.56
 Tha Ruea|TH|14.57|100.73
 Albertville|FR|45.67|6.39
@@ -29557,7 +29557,7 @@ Center Point|US|33.65|-86.68
 Cafelândia|BR|-21.80|-49.61|São Paulo
 San Lorenzo|CO|1.50|-77.22
 Camoapa|NI|12.38|-85.51
-Islamgarh|PK|33.19|73.84
+Islamgarh|IN|33.19|73.84
 Baihar|IN|22.10|80.55
 Navarro|AR|-35.01|-59.28
 Malīhābād|IN|26.92|80.71
@@ -30371,7 +30371,7 @@ Tongging|ID|2.90|98.52
 Ankazondandy|MG|-18.70|47.78
 Alarobia|MG|-18.97|47.73
 Kampung Machap Baru|MY|2.38|102.33
-Karimabad|PK|36.33|74.66
+Karimabad|IN|36.33|74.66
 Tullinge|SE|59.20|17.90
 Kafia Kingi|SS|9.27|24.42
 Baukau|TL|-8.48|126.46
