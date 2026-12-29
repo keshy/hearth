@@ -3,6 +3,7 @@
 //
 // A stored person:
 //   {id, tree, name, aka, sex: "f"|"m"|"", born, died, dead, place, work, about,
+//    home: {city, country, lat, lng}, as in home.js; place is where they're from,
 //    story, parents: [id], partners: [id], photo, loop, talk, manner, voice, facts,
 //    into, not: [id], at}
 // Dates are "1950", "1950-03" or "1950-03-12". `into` says this is the same
@@ -10,12 +11,18 @@
 // people are joined, so parting them again loses nothing. `not` lists people
 // they've been said not to be.
 
-export const PLAIN = ["name", "aka", "sex", "born", "died", "dead", "place", "work", "about", "story", "photo", "loop", "talk", "manner", "voice", "facts"];
+import { cleanHome } from "./home.js";
+
+export const PLAIN = ["name", "aka", "sex", "born", "died", "dead", "place", "home", "work", "about", "story", "photo", "loop", "talk", "manner", "voice", "facts"];
 
 export function newId(now = Date.now()) {
-  const r = crypto.getRandomValues(new Uint8Array(4));
-  return now.toString(36) + [...r].map((b) => (b % 36).toString(36)).join("");
+  // The server runs this too (see api.js), and has no crypto there.
+  const r = globalThis.crypto?.getRandomValues ? [...crypto.getRandomValues(new Uint8Array(4))] : [1, 2, 3, 4].map(() => Math.floor(Math.random() * 256));
+  return now.toString(36) + r.map((b) => (b % 36).toString(36)).join("");
 }
+
+// Everyone is spread over 32 stored values, by the end of their id.
+export const shardOf = (id) => `people-${String(parseInt(id.at(-1), 36) % 32).padStart(2, "0")}`;
 
 // build turns stored people and trees into something to walk around in.
 export function build(records, trees = []) {
@@ -88,9 +95,10 @@ export function build(records, trees = []) {
 // Steps say what should be true, not what was, so running one twice or after
 // someone else's edit does no harm.
 
+const copy = (v) => JSON.parse(JSON.stringify(v));
 export function step(person, s) {
   if (s.gone) return null;
-  const p = person ? structuredClone(person) : s.make ? { id: s.id, ...structuredClone(s.make) } : null;
+  const p = person ? copy(person) : s.make ? { id: s.id, ...copy(s.make) } : null;
   if (!p) return null;
   for (const [k, v] of Object.entries(s.set || {})) if (v === null) delete p[k]; else p[k] = v;
   for (const [k, ids] of Object.entries(s.add || {})) p[k] = [...new Set([...(p[k] || []), ...ids])];
@@ -235,7 +243,7 @@ export function fromTelling(g, tree, told, { newID = newId, now = Date.now() } =
     const ref = String(t?.ref ?? ""), name = text(t?.name, 80);
     if (!ref || ids.has(ref)) continue;
     const old = t.id && g.get(String(t.id));
-    const fields = clean({ name, aka: text(t.aka, 80), sex: ["f", "m"].includes(t.sex) ? t.sex : "", born: goodDate(t.born), died: goodDate(t.died), dead: t.dead === true, place: text(t.place, 120), work: text(t.work, 120), about: text(t.about, 1500) });
+    const fields = clean({ name, aka: text(t.aka, 80), sex: ["f", "m"].includes(t.sex) ? t.sex : "", born: goodDate(t.born), died: goodDate(t.died), dead: t.dead === true, place: text(t.place, 120), home: cleanHome(t.home), work: text(t.work, 120), about: text(t.about, 1500) });
     if (old) {
       ids.set(ref, old.id);
       // Only fill gaps: what's there was put there by someone.

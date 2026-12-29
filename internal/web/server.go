@@ -52,6 +52,7 @@ type Server struct {
 	images      imageQueue
 	videos      videoQueue
 	voiceBase   string       // ElevenLabs address, set by tests
+	voiceChain  chainKey     // its key, if it's in the login keychain
 	links       *http.Client // reaches only the internet; see link.go
 	rooms       roomStore
 	live        liveStore

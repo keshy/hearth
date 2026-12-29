@@ -4,28 +4,33 @@ import { $, busy, button, el, icon, sure, toast } from "./dom.js";
 import { isChild, isDead } from "./model.js";
 import { loopPrompt, notice, OIL, whyNot } from "./ask.js";
 import { base64, canRecord, framesOf, openImage, portraits, recorder, speechOf, stillFor } from "./media.js";
+import { createSpeaker } from "./speak.js";
 import { clipURL, dropClip, dropPhoto, dropVoice, makeVoice, paintPicture, photoURL, putClip, putPhoto, startLoop, voices } from "./store.js";
-import { portrait } from "./portrait.js";
+import { enliven, portrait } from "./portrait.js";
 import { linkField } from "./link.js";
 
 const stamp = () => Date.now().toString(36);
 
-// notMade says why a loop is missing, and makes just the ones that failed again.
+// notMade says why a loop is missing, and offers to make it again.
 export function notMade(app, p, done = () => {}) {
-  const failed = ["idle", "talk"].filter((k) => app.loops[p.loop?.[k]]?.state === "error");
-  if (!failed.length) return null;
+  const st = app.loopState(p);
+  if (st?.state !== "error") return null;
   const again = p.photo?.still && !isChild(p) && button("Try again", () => busy(again, "Starting…", async () => {
-    for (const k of failed) await startLoop(p.loop[k], p.photo.still, loopPrompt(p, k, p.photo.oil ? "oil" : "photo"));
+    await startLoop(p.loop.idle, p.photo.still, loopPrompt(p, p.photo.oil ? "oil" : "photo"));
     await app.refresh();
     done();
   }));
-  return el("div", { class: "note not-made" }, el("p", { text: `${failed.includes("idle") ? "The moving portrait" : "The talking part"} wasn't made. ${whyNot(app.loops[p.loop[failed[0]]].error)}` }), again);
+  return el("div", { class: "note not-made" }, el("p", { text: `The moving portrait wasn't made. ${whyNot(st.error)}` }), again);
 }
 
 export function studio(app, person, tab = "photo") {
   const d = $("sheet"), get = () => app.g.get(person.id), body = el("div", { class: "studio" });
   const tabs = [["photo", "Photo"], ["move", "Movement"], ["voice", "Voice"]].map(([k, label]) => button(label, () => show(k), "tab", { role: "tab", "data-tab": k }));
+  let leave = () => {}; // stops whatever the tab on screen has running
+  d.addEventListener("close", () => { leave(); leave = () => {}; }, { once: true });
   function show(k) {
+    leave();
+    leave = () => {};
     tabs.forEach((t) => { t.setAttribute("aria-selected", String(t.dataset.tab === k)); t.disabled = !get().photo && t.dataset.tab === "move"; });
     body.replaceChildren(...{ photo: photoTab, move: moveTab, voice: voiceTab }[k]().filter(Boolean));
   }
@@ -102,10 +107,7 @@ export function studio(app, person, tab = "photo") {
       if (sound && (v.style || v.stock)) await app.commit([{ id: p.id, set: { voice: { ...get().voice, ...(v.style && { style: v.style }), ...(v.stock && { stock: v.stock }) } } }]);
       toast(v.manner ? "Noted how they move. Change anything that's off." : "There wasn't much to go on in that one. A few words from you will do.");
     }
-    const both = el("input", { type: "checkbox" });
-    both.checked = true;
-    const cost = el("small", { class: "quiet" }), price = () => { cost.textContent = `About $${both.checked ? "1.28" : "0.64"} at Google's list price${oil && !p.photo.oil ? ", plus about 13¢ for the painting" : ""}. Up to 6 loops a day.`; };
-    both.addEventListener("change", price);
+    const cost = el("small", { class: "quiet" }), price = () => { cost.textContent = `About $0.64 at Google's list price${oil && !p.photo.oil ? ", plus about 13¢ for the painting" : ""}, once. Playing it is free. Up to 20 a day.`; };
     look.addEventListener("click", price);
     price();
     const go = button([icon("wand"), app.loop(p) ? "Make it again" : "Bring to life"], () => busy(go, "Starting…", async (say) => {
@@ -117,66 +119,79 @@ export function studio(app, person, tab = "photo") {
       say("Preparing the frame…");
       photo.still = `still-${p.id}-${t}`;
       await putPhoto(photo.still, await stillFor(await openImage(photoURL(photo.oil || photo.key))));
-      const loop = { idle: `loop-${p.id}-${t}`, ...(both.checked && { talk: `loop-${p.id}-${t}-talk` }) };
-      await startLoop(loop.idle, photo.still, loopPrompt(now, "idle", oil ? "oil" : "photo"));
-      let missed = "";
-      if (loop.talk) await startLoop(loop.talk, photo.still, loopPrompt(now, "talk", oil ? "oil" : "photo")).catch((e) => { missed = e.message; delete loop.talk; });
+      const loop = { idle: `loop-${p.id}-${t}` };
+      await startLoop(loop.idle, photo.still, loopPrompt(now, oil ? "oil" : "photo"));
       // Until the new one is ready the portrait goes on moving as it did.
       const good = now.loop && (app.loop(now) ? (app.loops[now.loop.idle]?.state === "done" ? { idle: now.loop.idle, talk: now.loop.talk } : now.loop.was) : null);
       if (good) loop.was = good;
       await app.commit([{ id: p.id, set: { photo, loop, manner: now.manner } }]);
       gone.forEach((k) => k && dropPhoto(k));
-      if (missed) toast(`It will move, but not while talking: ${missed}`, 7000);
       show("move");
     }), "primary");
-    return [portrait(app, p), notMade(app, p, () => show("move")), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("label", { class: "check" }, both, "Also one for when they're talking"), el("div", { class: "row end" }, cost, go)];
+    return [portrait(app, p), notMade(app, p, () => show("move")), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("div", { class: "row end" }, cost, go)];
   }
 
   // ---------- voice ----------
+  // A voice of their own is made from a sample straight away, and the sample
+  // isn't kept: what stays is a voice that can say anything.
   function voiceTab() {
-    const p = get(), made = app.voiceOf(p), clip = p.voice?.clip;
+    const p = get(), first = p.name.split(/\s+/)[0], made = app.voiceOf(p), old = p.voice?.clip, frame = portrait(app, p), speaker = createSpeaker({ onLevel: (l) => frame.style.setProperty("--voice", l.toFixed(3)) });
+    const still = enliven(frame, speaker.shape);
     let mic = null;
-    const file = el("input", { type: "file", accept: "audio/*,video/*", hidden: true, onchange: () => file.files[0] && busy(up, "Listening…", () => keep(file.files[0])) });
-    const up = button([icon("play"), "Choose a recording or video"], () => file.click(), clip ? "" : "primary");
-    const rec = canRecord && button([icon("mic"), "Record now"], async () => {
-      if (mic) { const m = mic; mic = null; rec.classList.remove("live"); rec.lastChild.textContent = "Record now"; const b = await m.stop(); if (b) busy(rec, "Listening…", () => keep(b)); return; }
-      try { mic = await recorder({ most: 120000, onLevel: (l) => rec.style.setProperty("--level", l), onQuiet: () => mic && rec.click() }); rec.classList.add("live"); rec.lastChild.textContent = "Stop"; } catch (e) { toast(e.message, 7000); }
-    });
-    d.addEventListener("close", () => { mic?.cancel(); mic = null; }, { once: true });
-    async function keep(blob) {
-      const s = await speechOf(blob, 120);
-      if (!s) throw new Error("there's no speech I can hear in that");
-      const key = `voice-${p.id}-${stamp()}`, old = get().voice?.clip;
-      await putClip(key, s.blob);
-      await app.commit([{ id: p.id, set: { voice: { ...get().voice, clip: key, at: Date.now(), seconds: Math.round(s.seconds) } } }]);
-      dropClip(old);
-      show("voice");
-      // How they speak, for the stock voice and for what the portrait says.
-      const short = await speechOf(s.blob, 45, 16000), v = await notice(p, { speech: await base64(short.blob) }).catch(() => null);
-      if (v?.style || v?.stock) { await app.commit([{ id: p.id, set: { voice: { ...get().voice, ...(v.style && { style: v.style }), ...(v.stock && { stock: v.stock }) } } }]); if (d.open && body.querySelector("audio")) show("voice"); }
-    }
-    const child = isChild(p), agreed = el("input", { type: "checkbox", onchange: () => { make.disabled = !agreed.checked; } });
-    const consent = isDead(p) ? `The family is happy for ${p.name}'s voice to be used this way, and we have the right to use this recording.` : p.id === app.mine ? "This is my voice, and I agree to a copy of it being made." : `${p.name} knows what this is and has agreed to a copy of their voice being made.`;
-    const make = button(made ? "Make it again" : "Make their voice", () => busy(make, "Making their voice…", async () => {
-      await makeVoice(made || p.id, [clip], `${consent} (said by ${app.g.get(app.me.person).name}, ${new Date().toISOString().slice(0, 10)})`);
-      app.voice = await voices();
-      show("voice");
-      toast(`${p.name.split(/\s+/)[0]}'s portrait has their voice now.`);
-    }), "primary");
-    make.disabled = true;
-    const short = p.voice?.seconds < 10;
-    return [
-      el("p", { class: "quiet", text: "A minute or two of them speaking on their own, without music or other voices, is best. The recording is kept for the family to hear, whatever you do with it." }),
-      clip && el("audio", { controls: true, preload: "metadata", src: clipURL(clip, p.voice.at) }),
-      p.voice?.style && el("p", { class: "quiet", text: `Sounds: ${p.voice.style}` }),
-      el("div", { class: "row wrap" }, up, file, rec || ""),
-      linkField({ want: "recording", label: "Or paste a link to a recording or video", use: (f, say) => { say("Listening…"); return keep(f); } }),
-      clip && el("section", { class: "own-voice" }, el("h3", { text: "Let the portrait speak in it" }),
-        child ? el("p", { class: "quiet", text: "Children's voices aren't copied. Their portrait uses a ready-made voice." })
-          : !app.voice.ready ? el("p", { class: "quiet" }, "This uses ElevenLabs. Add your key once, under ", el("a", { href: app.voice.setup || "#", target: "_blank", rel: "noopener", text: "Family voices on the admin page" }), ". Until then the portrait speaks in the closest ready-made voice.")
-            : short ? el("p", { class: "quiet", text: "This recording is under 10 seconds, which is too short to make a voice from." })
-              : [made && el("p", { class: "good", text: "Made. The portrait speaks in their own voice." }), el("label", { class: "check" }, agreed, consent), el("p", { class: "quiet", text: "The recording is sent to ElevenLabs, who keep the voice in your account until it's deleted here." }), el("div", { class: "row end" },
-                made && sure("Delete the voice", "Tap again to delete it", (b) => busy(b, "Deleting…", async () => { await dropVoice(made); app.voice = await voices(); show("voice"); })), make)]),
-    ];
+    leave = () => { still(); speaker.stop(); mic?.cancel(); mic = null; };
+
+    const words = el("input", { maxlength: 300, value: p.id === app.mine ? "Hello! This is my portrait talking." : `Hello, it's ${first}. Come and sit with me.`, "aria-label": `Something for ${first} to say` });
+    const hear = (text) => speaker.speak(app.g.get(p.id), app.voice.ready && app.voiceOf(app.g.get(p.id)), text);
+    const say = el("form", { class: "row", onsubmit: (e) => { e.preventDefault(); speaker.unlock(); if (words.value.trim()) hear(words.value.trim()); } }, words, el("button", { class: made ? "primary" : "", "aria-label": "Say it" }, icon("play"), "Say it"));
+    const out = [frame, made && el("p", { class: "good centre", text: `${p.id === app.mine ? "Your" : `${first}'s`} portrait speaks in ${p.id === app.mine ? "your" : "their"} own voice. Type anything.` }), say];
+
+    if (isChild(p)) return [...out, el("p", { class: "quiet", text: "Children's voices aren't copied, so this portrait uses a ready-made one." })];
+    if (!app.voice.ready) return [...out, el("p", { class: "quiet" }, "This is a ready-made voice. To give them their own, add your ElevenLabs key once, under ", el("a", { href: app.voice.setup || "#", target: "_blank", rel: "noopener", text: "Family voices on the admin page" }), ".")];
+
+    const note = el("p", { class: "note", role: "alert", hidden: true }), agreed = el("input", { type: "checkbox", onchange: () => { ways.disabled = !agreed.checked; } });
+    const consent = isDead(p) ? `The family is happy for ${p.name}'s voice to be copied, and we have the right to use this recording.` : p.id === app.mine ? "This is my voice, and I agree to a copy of it being made." : `${p.name} knows what this is and has agreed to a copy of their voice being made.`;
+    // Everything a sample goes through: heard, sent, learnt from, deleted.
+    const copy = async (blob, step) => {
+      note.hidden = true;
+      speaker.unlock();
+      let key = "";
+      try {
+        const s = await speechOf(blob, 120);
+        if (!s) throw new Error("there's no speech I can hear in that");
+        if (s.seconds < 10) throw new Error(`that's only ${Math.round(s.seconds)} seconds. It takes at least 10, and a minute is much better`);
+        step("Learning their voice…");
+        key = `voice-${p.id}-${stamp()}`;
+        await putClip(key, s.blob);
+        await makeVoice(made || p.id, [key], `${consent} (said by ${app.g.get(app.me.person).name}, ${new Date().toISOString().slice(0, 10)})`);
+        app.voice = await voices();
+        const { clip, seconds, ...kept } = get().voice || {};
+        await app.commit([{ id: p.id, set: { voice: { ...kept, at: Date.now() } } }]);
+        dropClip(clip);
+        toast(`${first}'s portrait has their voice.`);
+        // How they speak, for the way the portrait talks.
+        speechOf(s.blob, 45, 16000).then(async (short) => notice(p, { speech: await base64(short.blob) })).then((v) => v.style && app.commit([{ id: p.id, set: { voice: { ...get().voice, style: v.style, ...(v.stock && { stock: v.stock }) } } }])).catch(() => {});
+        if (d.open) { show("voice"); body.querySelector("form.row")?.requestSubmit(); }
+      } catch (e) {
+        console.warn(e);
+        note.textContent = `That didn't work: ${e.message}.`;
+        note.hidden = false;
+        note.scrollIntoView({ block: "nearest" });
+      } finally { dropClip(key); }
+    };
+    const file = el("input", { type: "file", accept: "audio/*,video/*", hidden: true, onchange: () => file.files[0] && busy(up, "Listening…", (step) => copy(file.files[0], step)) });
+    const up = button([icon("play"), "Choose a recording or video"], () => file.click());
+    const label = p.id === app.mine ? "Record yourself" : "Record them now";
+    const rec = canRecord && button([icon("mic"), label], async () => {
+      if (mic) { const m = mic; mic = null; rec.classList.remove("live"); rec.lastChild.textContent = label; read.hidden = true; const b = await m.stop(); if (b) busy(rec, "Listening…", (step) => copy(b, step)); return; }
+      try { mic = await recorder({ most: 120000, onLevel: (l) => rec.style.setProperty("--level", l), onQuiet: () => mic && rec.click() }); rec.classList.add("live"); rec.lastChild.textContent = "I'm done"; read.hidden = false; } catch (e) { toast(e.message, 9000); }
+    }, "primary");
+    const read = el("blockquote", { hidden: true, text: "Speak for about a minute, the way you'd talk to family. If it helps: What was your street like when you were small? Who lived next door? What did the house smell of on a festival morning, and who was always late to eat?" });
+    const again = old && button("Use the recording you added before", () => busy(again, "Listening…", async (step) => { const res = await fetch(clipURL(old, p.voice.at)); if (!res.ok) throw new Error("that recording is gone"); return copy(await res.blob(), step); }));
+    const ways = el("fieldset", { class: "stack", disabled: true }, el("div", { class: "row wrap" }, rec || "", up, file, again || ""), read, linkField({ want: "recording", label: "Or paste a link to a recording or video of them", use: (f, step) => copy(f, step) }));
+    const own = el(made ? "details" : "section", { class: "own-voice" }, made ? el("summary", { text: "Make it again, or delete it" }) : el("h3", { text: p.id === app.mine ? "Give it your voice" : `Give it ${first}'s own voice` }),
+      el("p", { class: "quiet", text: "From a minute of them speaking on their own, the portrait learns their voice and can say anything in it. The sample goes to ElevenLabs to make the voice and is then deleted here, so keep your own copy of anything precious." }),
+      el("label", { class: "check" }, agreed, consent), ways, note,
+      made && el("div", { class: "row end" }, sure("Delete the voice", "Tap again to delete it", (b) => busy(b, "Deleting…", async () => { await dropVoice(made); app.voice = await voices(); show("voice"); }))));
+    return [...out, own];
   }
 }

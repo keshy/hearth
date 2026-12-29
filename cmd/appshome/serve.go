@@ -53,6 +53,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	srv.UseKeychain()
 
 	go func() {
 		syncCaddyAtStartup(ctx, logger, reload)

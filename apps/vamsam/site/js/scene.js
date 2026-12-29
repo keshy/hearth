@@ -149,7 +149,7 @@ export async function createScene(canvas, { onPick, onHover }) {
     img.src = src;
   }
 
-  // Loops play on the few cards nearest the middle of the view.
+  // Loops play only up close (see chooseFilms).
   function film(card, on) {
     if (on === !!card.video) return;
     if (!on) {
@@ -386,11 +386,15 @@ export async function createScene(canvas, { onPick, onHover }) {
     for (const c of cards.values()) if (c.video && c.video.readyState >= 2 && c.video.currentTime !== c.shown) { c.shown = c.video.currentTime; paint(c); }
     pipeline.render();
   }
+  // From across the room everyone keeps still. Come close enough that only
+  // three or four people are in view, or open someone, and they start to move.
+  let near = false;
   function chooseFilms() {
-    const near = [...cards.values()].filter((c) => c.person.film && c.mesh.visible && !calm.matches)
-      .map((c) => [Math.hypot(c.mesh.position.x - rig.x, c.mesh.position.y - rig.y), c]).filter(([d]) => d < rig.d * 0.8 && rig.d < 22)
-      .sort((a, b) => a[0] - b[0]).slice(0, small.matches ? 2 : 5).map(([, c]) => c);
-    for (const c of cards.values()) film(c, near.includes(c));
+    const f = free(), h = tan() * rig.d * (f.h / size.h), w = tan() * rig.d * (f.w / size.h);
+    const seen = [...cards.values()].map((c) => [c.mesh.position.x - rig.x, c.mesh.position.y + CARD.photoY - rig.y, c]).filter(([x, y, c]) => c.mesh.visible && Math.abs(x) < w && Math.abs(y) < h);
+    near = seen.length <= (near ? 5 : 4) || (!!focused && rig.d < back(3, 4.3) * 1.25);
+    const play = !near || calm.matches ? [] : seen.filter(([, , c]) => c.person.film).sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1])).slice(0, small.matches ? 3 : 4).map(([, , c]) => c);
+    for (const c of cards.values()) film(c, play.includes(c));
   }
 
   let running = false;
@@ -443,6 +447,7 @@ export async function createScene(canvas, { onPick, onHover }) {
       if (id) goTo(id);
     },
     home() { touched = false; fit(); },
+    get playing() { return [...cards.values()].filter((c) => c.video).map((c) => c.id); },
     zoom,
     setInset(v) { Object.assign(inset, v); if (focused) goTo(focused); else if (!touched) fit(); },
     setYear(y) { year.value = y; },

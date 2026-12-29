@@ -111,13 +111,13 @@
 
   <h2 id="voice">Family voices</h2>
   <form class="form gw-form panel" method="post" action="/api-access/voice">
-    <p class="help">Vamsam's portraits can speak in a person's own voice, made from a recording by <a href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noopener noreferrer">ElevenLabs</a>. The key needs permission for Voices and Text to Speech. It stays on this Mac and is never shown again.</p>
+    <p class="help">Vamsam's portraits can speak in a person's own voice, made from a recording by <a href="https://elevenlabs.io/app/developers/api-keys" target="_blank" rel="noopener noreferrer">ElevenLabs</a>. The key needs permission for Voices and Text to Speech. It stays on this Mac and is never shown again. Without one here, the password called <code>hearth-elevenlabs</code> in this Mac's login keychain is used.</p>
     {{if .VoiceNote}}<div class="notice">{{.VoiceNote}}</div>{{end}}
     <label>ElevenLabs API key
-      <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="{{if .Voice}}Saved. Paste a new one to replace it{{else}}Paste the key{{end}}">
+      <input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="{{if .VoiceChain}}Using the one in this Mac's keychain{{else if .Voice}}Saved. Paste a new one to replace it{{else}}Paste the key{{end}}">
     </label>
     <div class="form-actions"><button class="btn">Save</button>
-      {{if .Voice}}<button class="btn ghost" name="remove" value="1">Remove</button>{{end}}
+      {{if and .Voice (not .VoiceChain)}}<button class="btn ghost" name="remove" value="1">Remove</button>{{end}}
       <span class="gw-state {{if .Voice}}on{{end}}">{{if .Voice}}On{{else}}Off{{end}}</span></div>
   </form>
 

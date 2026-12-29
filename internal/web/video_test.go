@@ -24,6 +24,7 @@ import (
 	"appshome/internal/builder"
 	"appshome/internal/config"
 	"appshome/internal/deploy"
+	"appshome/internal/eleven"
 	"appshome/internal/registry"
 )
 
@@ -198,6 +199,8 @@ func (l *voiceLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case l.gone:
 		w.WriteHeader(http.StatusBadRequest)
 		io.WriteString(w, `{"detail":{"status":"voice_not_found","message":"no such voice"}}`)
+	case strings.HasSuffix(r.URL.Path, "/with-timestamps"):
+		io.WriteString(w, `{"audio_base64":"SUQz","alignment":{"characters":["H","i"],"character_start_times_seconds":[0,0.1],"character_end_times_seconds":[0.1,0.2]}}`)
 	default:
 		var b struct{ Text, Model_id string }
 		json.NewDecoder(r.Body).Decode(&b)
@@ -267,6 +270,12 @@ func TestVoices(t *testing.T) {
 		t.Fatalf("said %q", lab.said[0])
 	}
 
+	// With the moment of each letter, for lips.
+	var timed eleven.Speech
+	if w := imageReq(s, "POST", "family", "/_api/voice/p1/say", `{"text":"Hi","timings":true}`, ""); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &timed) != nil || string(timed.Audio) != "ID3" || len(timed.Chars) != 2 || timed.Ends[1] != 0.2 {
+		t.Fatalf("timed: %d %s", w.Code, w.Body)
+	}
+
 	// Made again, the earlier voice goes; deleted, so does the last one.
 	make(good)
 	if w := imageReq(s, "DELETE", "family", "/_api/voice/p1", "", ""); w.Code != http.StatusNoContent {
@@ -285,6 +294,39 @@ func TestVoices(t *testing.T) {
 	imageReq(s, "POST", "family", "/_api/voice/p1/say", `{"text":"Hello"}`, "")
 	if _, ok := s.madeVoice("family", "p1"); ok {
 		t.Fatal("a voice that's gone is still offered")
+	}
+}
+
+func TestVoiceKeyFromKeychain(t *testing.T) {
+	s, cfg, _ := familyServer(t)
+	reads, found := 0, ""
+	s.voiceChain.read = func(_ context.Context, name string) (string, error) {
+		if reads++; name != "hearth-elevenlabs" || found == "" {
+			return "", errors.New("locked")
+		}
+		return found, nil
+	}
+	if s.voiceKey() != "" || s.voiceKey() != "" || reads != 1 {
+		t.Fatalf("a locked keychain is asked once in a while, not each time: %d", reads)
+	}
+	found = labKey
+	s.voiceChain.next = time.Time{}
+	if s.voiceKey() != labKey || !s.voiceFromChain() || s.voiceKey() != labKey || reads != 2 {
+		t.Fatalf("not used, or read too often: %d", reads)
+	}
+	if page := adminReq(s, "GET", "/api-access", nil, true).Body.String(); strings.Contains(page, labKey) || !strings.Contains(page, "in this Mac&#39;s keychain") && !strings.Contains(page, "in this Mac's keychain") {
+		t.Fatal("the admin page should say where the key is, and never show it")
+	}
+	// One typed in on the admin page comes first.
+	os.WriteFile(filepath.Join(cfg.DataDir, "voice.json"), []byte(`{"elevenlabs_key":"typed"}`), 0o600)
+	if s.voiceKey() != "typed" || s.voiceFromChain() {
+		t.Fatal("the typed key should win")
+	}
+	os.Remove(filepath.Join(cfg.DataDir, "voice.json"))
+	s.voiceChain.forget()
+	s.voiceKey()
+	if reads != 3 {
+		t.Fatal("a key that was turned down is read again")
 	}
 }
 

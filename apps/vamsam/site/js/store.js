@@ -5,11 +5,10 @@
 // Photos are the app's pictures; loops and recordings its clips. Every save
 // says which version it read and is redone if someone else saved meanwhile,
 // so two people can add to the same tree at once.
-import { step } from "./model.js";
+import { shardOf, step } from "./model.js";
 
 const base = "/_api/data";
 const SHARD = /^people-\d\d$/;
-export const shardOf = (id) => `people-${String(parseInt(id.at(-1), 36) % 32).padStart(2, "0")}`;
 
 async function read(key, fallback) {
   const res = await fetch(`${base}/${key}`, { cache: "no-store" });

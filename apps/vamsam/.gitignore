@@ -15,4 +15,6 @@
 !/site/vendor/**/*.js
 !/site/vendor/**/*.woff2
 !/site/vendor/**/*.LICENSE.txt
+!/site/vendor/face/vision_wasm.wasm
+!/site/vendor/face/face.task
 !/test/*.test.mjs

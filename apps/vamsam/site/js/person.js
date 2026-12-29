@@ -6,8 +6,10 @@ import { addRelative, goodDate, isChild, isDead, linkRelative, PLAIN, RELATIVES,
 import { nameMatch, partSteps } from "./match.js";
 import { lookUp, writeStory } from "./ask.js";
 import { portrait } from "./portrait.js";
+import { placeText } from "./home.js";
+import { placeField } from "./placefield.js";
 import { notMade, studio } from "./studio.js";
-import { clipURL, dropClip, dropPhoto, dropVoice } from "./store.js";
+import { dropClip, dropPhoto, dropVoice } from "./store.js";
 
 const paragraphs = (t) => String(t).split(/\n+/).filter(Boolean).map((x) => el("p", { text: x }));
 
@@ -21,6 +23,7 @@ export function renderPerson(app, p) {
     el("h2", { class: "name", text: p.name || "Not known yet" }),
     p.aka && el("p", { class: "aka", text: `“${p.aka}”` }),
     el("p", { class: "facts-line", text: [years(p), line].filter(Boolean).join("  ·  ") }),
+    p.home && button([icon("pin"), `${isDead(p) ? "Lived" : "Lives"} in ${placeText(p.home)}`], () => app.go(`map/${p.id}`), "text lives", { "aria-label": `${placeText(p.home)}: see it on the map` }),
     making && el("p", { class: "making" }, el("span", { class: "spin" }), "Coming to life. It takes a minute or two, and you can close this."),
     notMade(app, p),
     p.name && el("div", { class: "actions" },
@@ -31,7 +34,6 @@ export function renderPerson(app, p) {
     story(app, p, first),
     family(app, p),
     found(app, p),
-    p.voice?.clip && el("section", {}, el("h3", { text: "Their real voice" }), el("audio", { controls: true, preload: "none", src: clipURL(p.voice.clip, p.voice.at) })),
     el("footer", {},
       p.all.length > 1 && sure(`Not one person? Part ${first} from the other tree`, "Tap again to part them", () => app.commit(partSteps(g, p.id)), "text"),
       app.mine !== p.id && sure(`Remove ${first} from the tree`, "Tap again to remove for good", (b) => busy(b, "Removing…", () => remove(app, p)))),
@@ -153,11 +155,12 @@ function editSheet(app, p) {
   const sex = el("select", {}, [["", "Not said"], ["f", "Woman or girl"], ["m", "Man or boy"]].map(([v, t]) => el("option", { value: v, selected: v === (p.sex || "") }, t)));
   const dead = el("input", { type: "checkbox" });
   dead.checked = isDead(p);
+  const lives = placeField({ home: p.home, label: "Lives in" });
   const links = [["parents", "Parent"], ["partners", "Partner"], ["children", "Child"]].flatMap(([k, label]) => p[k].map((x) => [label, app.g.get(x)]));
   const save = el("button", { class: "primary", text: "Save" });
   const form = el("form", {}, field("name", "Name", { required: true, maxlength: 80 }), field("aka", "Also called"), el("label", {}, "Sex", sex),
     el("div", { class: "row" }, field("born", "Born", { placeholder: "1952 or 1952-08-15" }), field("died", "Died", { placeholder: "Year or date" })),
-    el("label", { class: "check" }, dead, "Has died"), el("div", { class: "row" }, field("place", "From"), field("work", "Work")),
+    el("label", { class: "check" }, dead, "Has died"), el("label", {}, "Lives in, or lived last", lives.node), el("div", { class: "row" }, field("place", "From"), field("work", "Work")),
     field("about", "What we remember", { rows: 5, maxlength: 12000 }), p.story && field("story", "Story", { rows: 6, maxlength: 4000 }),
     links.length > 0 && el("details", {}, el("summary", { text: "Fix a wrong link" }), links.map(([label, x]) => el("div", { class: "row links" }, el("span", { class: "grow", text: `${label}: ${x.name || "Not known yet"}` }), sure("Unlink", "Tap again", (b) => busy(b, "Unlinking…", async () => { await app.commit(unlink(app.g, p.id, x.id)); d.close(); }))))),
     el("div", { class: "row end" }, save));
@@ -167,7 +170,12 @@ function editSheet(app, p) {
     const set = Object.fromEntries(PLAIN.filter((k) => f[k] && f[k].value.trim() !== (p[k] || "")).map((k) => [k, f[k].value.trim()]));
     if (sex.value !== (p.sex || "")) set.sex = sex.value;
     if ((dead.checked || !!f.died.value.trim()) !== isDead(p)) set.dead = dead.checked || !!f.died.value.trim();
-    busy(save, "Saving…", async () => { if (Object.keys(set).length) await app.commit([{ id: p.id, set }]); d.close(); });
+    busy(save, "Saving…", async () => {
+      const home = await lives.value();
+      if (JSON.stringify(home) !== JSON.stringify(p.home || null)) set.home = home;
+      if (Object.keys(set).length) await app.commit([{ id: p.id, set }]);
+      d.close();
+    });
   });
   d.replaceChildren(el("header", {}, el("h2", { text: `About ${p.name || "them"}` }), button(icon("close"), () => d.close(), "round", { "aria-label": "Close" })), form);
   d.showModal();

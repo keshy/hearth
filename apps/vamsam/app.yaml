@@ -7,8 +7,6 @@ tags: [family, history]
 # Nobody's name, photo or voice belongs in this folder: they live in the app's
 # data on the home server (see .gitignore and test/private.test.mjs).
 output: site
-# No API key can be given this app, so nothing outside the house reads it.
-home_only: true
 # llm understands what people tell it, looks ancestors up and speaks for the
 # portraits; image keeps photos and paints oils; video brings them to life and
 # keeps recordings; voice and speech give them a voice.
@@ -17,4 +15,78 @@ llm_per_10_minutes: 60
 # Oil portraits a day. Five times as many photos can be added.
 image_per_day: 40
 # Moving portraits a day; each is about 64 cents at Google's list price.
-video_per_day: 6
+video_per_day: 20
+api:
+  summary: >-
+    A family tree. Who's who, how they're related, where they live, and what's remembered about them. Start with family.
+    Read + action adds people, details and memories. It never removes anyone, and photos, recordings and voices aren't shared.
+  data:
+    trees:
+      name: trees
+      description: The family trees, with their ids and names.
+    people-*:
+      name: people
+      description: Everyone as Vamsam stores them, spread over people-00 to people-31 by id. The family and person answers are easier to use.
+  compute:
+    family:
+      module: js/api.js
+      reads: [trees, people-*]
+      description: >-
+        Everyone in the family in brief, with their id, dates, home city, work, and the ids of their parents, partners and children.
+        Someone without a name is a parent nobody has named yet.
+      params:
+        tree: {description: "Only this tree, by its id.", pattern: '[a-z0-9]{1,40}'}
+    person:
+      module: js/api.js
+      reads: [trees, people-*]
+      description: One person in full, with their close family by name, what's remembered, their story, and facts the family has confirmed.
+      params:
+        id: {description: "The person's id, from family.", pattern: '[a-z0-9]{1,40}', required: true}
+        to: {description: "Another person's id. The answer's relation then says what this person is to them, like great-aunt.", pattern: '[a-z0-9]{1,40}'}
+    whereabouts:
+      module: js/api.js
+      reads: [trees, people-*]
+      description: The cities the family lives in, or lived in last, with who is in each, and the people whose city isn't known.
+  actions:
+    addPerson:
+      does: add people
+      module: js/api.js
+      data: [trees, people-*]
+      description: >-
+        Adds someone as a relative of a person who's already in the tree. A new brother gets the same parents, a new child both parents when that's plain;
+        alsoLinkedTo says who else was linked. A relative of that name who's already there isn't added twice; already is then true.
+        Only add people the family has told you about.
+      body:
+        type: object
+        required: [to, relation, name]
+        properties:
+          to: {type: string, description: "The id of the person they're related to, from family."}
+          relation: &relation {type: string, enum: [mother, father, wife, husband, partner, daughter, son, sister, brother], description: "What this person is to them."}
+          name: {type: string, maxLength: 80}
+          about: {type: string, maxLength: 4000, description: "What the family remembers about them."}
+          aka: &aka {type: string, maxLength: 80, description: "A pet name or another name."}
+          sex: &sex {type: string, enum: [f, m]}
+          born: &born {type: string, description: "A year, month or day, like 1952, 1952-08 or 1952-08-15."}
+          died: &died {type: string, description: "Like born."}
+          living: &living {type: boolean, description: "False for someone who has died, when the date isn't known."}
+          from: &from {type: string, maxLength: 120, description: "Where they're from."}
+          home: &home {type: object, required: [city, country], description: "Where they live, or lived last. City and country only, never an address.", properties: {city: {type: string, maxLength: 80}, country: {type: string, pattern: "^[A-Z]{2}$", description: "Two-letter code, like IN."}}}
+          work: &work {type: string, maxLength: 120}
+    updatePerson:
+      does: change a person's details
+      module: js/api.js
+      data: [trees, people-*]
+      description: Changes the details given and leaves the rest alone. What was there before isn't kept, so check with the family before replacing something.
+      body: {type: object, required: [id], properties: {id: &id {type: string, description: "The person's id, from family."}, name: {type: string, maxLength: 80}, aka: *aka, sex: *sex, born: *born, died: *died, living: *living, from: *from, home: *home, work: *work}}
+    addMemory:
+      does: add memories
+      module: js/api.js
+      data: [trees, people-*]
+      description: Adds a memory to what the family remembers about someone. Their portrait draws on it when it talks.
+      body: {type: object, required: [id, text], properties: {id: *id, text: {type: string, maxLength: 4000}}}
+    linkPeople:
+      does: link relatives
+      module: js/api.js
+      data: [trees, people-*]
+      description: Says how two people who are both in the tree already are related. Links that can't be true, like a third parent or being your own ancestor, are refused.
+      body: {type: object, required: [id, relation, to], properties: {id: *id, relation: *relation, to: {type: string, description: "The id of the person they're related to."}}}

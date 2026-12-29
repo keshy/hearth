@@ -24,6 +24,9 @@ const (
 // ErrGone means the voice is no longer in the ElevenLabs account.
 var ErrGone = errors.New("that voice is no longer in the ElevenLabs account")
 
+// ErrKey means ElevenLabs doesn't accept the key, or not for this.
+var ErrKey = errors.New("ElevenLabs didn't accept the key")
+
 type Client struct {
 	Key  string
 	Base string // set by tests
@@ -85,6 +88,12 @@ func failure(res *http.Response) error {
 	}
 	if d.Message == "" {
 		d.Message = http.StatusText(res.StatusCode)
+	}
+	if strings.Contains(d.Message, "voices_write") {
+		return fmt.Errorf("%w for making voices. In ElevenLabs, open Developers, then API Keys, edit this key and set Voices to Write; nothing needs changing here", ErrKey)
+	}
+	if res.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%w: %s", ErrKey, strings.TrimSpace(d.Message))
 	}
 	return fmt.Errorf("ElevenLabs said no (%d): %s", res.StatusCode, strings.TrimSpace(d.Message))
 }
@@ -162,4 +171,41 @@ func (c Client) Say(ctx context.Context, id, model, text string) ([]byte, error)
 		err = errors.New("ElevenLabs sent no audio")
 	}
 	return b, err
+}
+
+// Speech is something said, and when each letter of it is.
+type Speech struct {
+	Audio  []byte    `json:"audio"` // MP3
+	Chars  []string  `json:"chars"`
+	Starts []float64 `json:"starts"` // seconds
+	Ends   []float64 `json:"ends"`
+}
+
+// SayTimed is Say with the moment each letter is spoken, for moving lips.
+func (c Client) SayTimed(ctx context.Context, id, model, text string) (Speech, error) {
+	body, _ := json.Marshal(map[string]any{"text": text, "model_id": model})
+	res, err := c.do(ctx, http.MethodPost, "/v1/text-to-speech/"+url.PathEscape(id)+"/with-timestamps?output_format=mp3_44100_128", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return Speech{}, err
+	}
+	defer res.Body.Close()
+	var v struct {
+		Audio     []byte `json:"audio_base64"`
+		Alignment struct {
+			Chars  []string  `json:"characters"`
+			Starts []float64 `json:"character_start_times_seconds"`
+			Ends   []float64 `json:"character_end_times_seconds"`
+		} `json:"alignment"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2*maxAudio)).Decode(&v); err != nil {
+		return Speech{}, fmt.Errorf("couldn't read what ElevenLabs sent: %w", err)
+	}
+	if len(v.Audio) == 0 {
+		return Speech{}, errors.New("ElevenLabs sent no audio")
+	}
+	out := Speech{Audio: v.Audio, Chars: v.Alignment.Chars, Starts: v.Alignment.Starts, Ends: v.Alignment.Ends}
+	if len(out.Starts) != len(out.Chars) || len(out.Ends) != len(out.Chars) {
+		out.Chars, out.Starts, out.Ends = nil, nil, nil
+	}
+	return out, nil
 }

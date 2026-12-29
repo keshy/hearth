@@ -89,6 +89,7 @@ func (s *Server) renderAPIAccess(w http.ResponseWriter, status int, extra map[st
 		"Activity":   s.gw.Recent(30),
 		"Fares":      s.fareKey() != "",
 		"Voice":      s.voiceKey() != "",
+		"VoiceChain": s.voiceFromChain(),
 	}
 	for k, v := range extra {
 		data[k] = v

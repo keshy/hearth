@@ -13,7 +13,7 @@ const git = (...a) => execFileSync("git", ["-C", app, ...a], { encoding: "utf8" 
 // What's committed, and what `git add .` would add.
 const files = () => [...new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))].filter((f) => f && existsSync(join(app, f)));
 
-const ALLOWED = [/^\.gitignore$/, /^app\.yaml$/, /^site\/(index\.html|style\.css|icon\.svg|app\.js)$/, /^site\/js\/[\w-]+\.js$/, /^site\/vendor\/([\w.-]+\/)*[\w.-]+\.(js|woff2|LICENSE\.txt)$/, /^test\/[\w-]+\.test\.mjs$/];
+const ALLOWED = [/^\.gitignore$/, /^app\.yaml$/, /^site\/(index\.html|style\.css|icon\.svg|app\.js)$/, /^site\/js\/[\w-]+\.js$/, /^site\/vendor\/([\w.-]+\/)*[\w.-]+\.(js|woff2|LICENSE\.txt)$/, /^site\/vendor\/face\/(vision_wasm\.wasm|face\.task)$/, /^test\/[\w-]+\.test\.mjs$/];
 
 test("only the app's own code is in git", () => {
   const odd = files().filter((f) => !ALLOWED.some((re) => re.test(f)));
@@ -22,7 +22,7 @@ test("only the app's own code is in git", () => {
 
 test("everything the app needs is let in", () => {
   const have = new Set(files());
-  for (const f of ["app.yaml", "site/index.html", "site/js/scene.js", "site/vendor/three.webgpu.js", "site/vendor/three.LICENSE.txt", "site/vendor/fonts/fraunces.woff2", "site/vendor/fonts/fraunces.LICENSE.txt", "site/vendor/addons/tsl/display/BloomNode.js"]) assert.ok(have.has(f), `${f} would be left out`);
+  for (const f of ["app.yaml", "site/index.html", "site/js/scene.js", "site/vendor/three.webgpu.js", "site/vendor/three.LICENSE.txt", "site/vendor/face/vision_wasm.wasm", "site/vendor/face/face.task", "site/vendor/world/cities.js", "site/vendor/fonts/fraunces.woff2", "site/vendor/fonts/fraunces.LICENSE.txt", "site/vendor/addons/tsl/display/BloomNode.js"]) assert.ok(have.has(f), `${f} would be left out`);
 });
 
 test("no picture or sound is hidden inside the code", () => {
@@ -33,7 +33,7 @@ test("no picture or sound is hidden inside the code", () => {
 });
 
 test("family files are ignored whatever they're called", () => {
-  for (const f of ["paati.jpg", "site/thatha.HEIC", "site/js/photo.png", "site/img/a.webp", "test/voice.m4a", "video.mov", "tree.json", "family.ged", "names.csv", "notes.txt", "site/people-00.json", "exports/tree.zip", "site/vendor/fonts/gran.jpg"]) {
+  for (const f of ["paati.jpg", "site/thatha.HEIC", "site/js/photo.png", "site/img/a.webp", "test/voice.m4a", "video.mov", "tree.json", "family.ged", "names.csv", "notes.txt", "site/people-00.json", "exports/tree.zip", "site/vendor/fonts/gran.jpg", "site/vendor/face/thatha.jpg", "site/vendor/face/voice.wasm.mp3"]) {
     assert.doesNotThrow(() => git("check-ignore", "-q", "--no-index", f), `${f} could be committed`);
   }
 });

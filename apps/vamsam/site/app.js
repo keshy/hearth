@@ -3,6 +3,8 @@
 import { $, button, el, icon, toast } from "./js/dom.js";
 import { birthYears, build, isDead, year, years } from "./js/model.js";
 import { kin } from "./js/kin.js";
+import { closeMap, openMap } from "./js/map.js";
+import { placeText } from "./js/home.js";
 import { nameMatch, suggestions } from "./js/match.js";
 import { layout } from "./js/layout.js";
 import { changeProfiles, changeTrees, clipURL, dropClip, loadAll, loopStates, photoURL, saveSteps, voices } from "./js/store.js";
@@ -23,10 +25,10 @@ export const app = {
   get mine() { return app.me && app.g.get(app.me.person)?.id; },
   kin: (id) => (app.mine ? kin(app.g, app.mine, id) : ""),
   // A loop is offered once the server has made it; until then the last one is.
-  loop(p, kind = "idle") {
+  loop(p) {
     for (const set of [p.loop, p.loop?.was]) {
-      const st = set?.[kind] && app.loops[set[kind]];
-      if (st?.state === "done") return clipURL(set[kind], st.version);
+      const st = set?.idle && app.loops[set.idle];
+      if (st?.state === "done") return clipURL(set.idle, st.version);
     }
     return "";
   },
@@ -90,6 +92,7 @@ function draw() {
   stage(people);
   if (app.open && !g.get(app.open)) app.open = null;
   panel();
+  app.map?.changed();
 }
 
 function stage(people) {
@@ -169,7 +172,7 @@ function findSheet() {
   const d = $("sheet"), list = el("div", { class: "people-list" }), input = el("input", { type: "search", placeholder: "A name, a place, “grandmother”…", "aria-label": "Find someone", oninput: fill, onkeydown: (e) => { if (e.key === "Enter") list.querySelector("button")?.click(); } });
   function fill() {
     const q = input.value.trim().toLowerCase(), mine = app.g.list().filter((p) => p.name);
-    const score = (p) => (!q ? 1 : p.name.toLowerCase().includes(q) ? 3 : Math.max(nameMatch({ name: q }, p) * 2.5, app.kin(p.id).includes(q) ? 2 : 0, `${p.place || ""} ${p.work || ""} ${p.aka || ""}`.toLowerCase().includes(q) ? 1.5 : 0));
+    const score = (p) => (!q ? 1 : p.name.toLowerCase().includes(q) ? 3 : Math.max(nameMatch({ name: q }, p) * 2.5, app.kin(p.id).includes(q) ? 2 : 0, `${p.place || ""} ${placeText(p.home)} ${p.work || ""} ${p.aka || ""}`.toLowerCase().includes(q) ? 1.5 : 0));
     const found = mine.map((p) => [score(p) + (p.tree === app.tree ? 0.1 : 0), p]).filter(([s]) => s > 0.5).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name)).slice(0, 80);
     list.replaceChildren(...(found.length ? found.map(([, p]) => personRow(app, p, () => { d.close(); app.go(`p/${p.id}`); }, p.tree === app.tree ? "" : app.g.trees.find((t) => t.id === p.tree)?.name)) : [el("p", { class: "quiet", text: "Nobody by that name yet." })]));
   }
@@ -181,18 +184,20 @@ function findSheet() {
 
 // ---------- moving around ----------
 function route() {
-  const [, kind, id] = location.hash.match(/^#\/(p|talk)\/([a-z0-9]{1,40})$/) || [];
-  const p = id && app.g.get(id);
+  const [, kind, id] = location.hash.match(/^#\/(p|talk|map)(?:\/([a-z0-9]{1,40}))?$/) || [];
+  const p = id && kind !== "map" && app.g.get(id);
   closeTalk();
+  closeMap();
   app.open = p && app.me ? p.id : null;
   if (p && app.me && app.tree !== p.tree) { app.tree = p.tree; draw(); } else if (app.me) panel();
   if (kind === "talk" && p && app.me) openTalk(app, p);
+  if (kind === "map" && app.me) openMap(app, id && app.g.get(id)?.id);
 }
 addEventListener("hashchange", route);
 
 // The arrows walk the tree: up to a parent, down to a child, sideways.
 addEventListener("keydown", (e) => {
-  if (!app.open || $("sheet").open || !$("talk").hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (!app.open || $("sheet").open || !$("talk").hidden || !$("map").hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   const p = app.g.get(app.open), next = { ArrowUp: p.parents, ArrowDown: p.children, ArrowRight: [...p.partners, ...app.g.siblings(p.id)], ArrowLeft: [...app.g.siblings(p.id)].reverse() }[e.key];
   if (next?.length) { e.preventDefault(); app.go(`p/${next[0]}`); }
   if (e.key === "Escape") app.go("");
@@ -201,10 +206,12 @@ addEventListener("keydown", (e) => {
 $("tell").append(icon("plus"), el("span", { text: "Add family" }));
 $("find").append(icon("search"));
 $("home").append(icon("home"));
+$("world").append(icon("globe"));
 $("time-play").append(icon("play"));
 $("tree-menu").append(icon("chevron"));
 $("tell").addEventListener("click", () => tellSheet(app));
 $("find").addEventListener("click", findSheet);
+$("world").addEventListener("click", () => app.go("map"));
 $("home").addEventListener("click", () => { app.go(""); app.scene?.home(); });
 $("tree-menu").addEventListener("click", () => treeSheet(app, suggestions(app.g, app.tree), (s) => joinSheet(app, s)));
 $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet") && !$("sheet").dataset.keep) $("sheet").close(); });

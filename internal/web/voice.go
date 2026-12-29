@@ -11,23 +11,29 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"appshome/internal/config"
 	"appshome/internal/eleven"
+	"appshome/internal/keychain"
 	"appshome/internal/registry"
 )
 
 // Apps with the voice capability can have a voice made from a recording they
 // keep (see video.go) and have text spoken in it, through ElevenLabs. The key
-// is typed in on the admin page and kept on this host; no page, app or API
-// key can read it. Apps name voices by their own keys and never see the ids.
+// is in this Mac's login keychain, or typed in on the admin page and kept on
+// this host; no page, app or API key can read it. Apps name voices by their own keys and never see the ids.
 
 const (
 	voiceMaxText  = 1500
 	voiceMaxBytes = 20 << 20
 	voicesPerDay  = 20
 	voiceTimeout  = 2 * time.Minute
+
+	// voiceKeychain is the key's name in the login keychain:
+	//	security add-generic-password -s hearth-elevenlabs -a hearth -w
+	voiceKeychain = "hearth-elevenlabs"
 )
 
 type madeVoice struct {
@@ -39,15 +45,65 @@ type madeVoice struct {
 
 func (s *Server) voiceKeyPath() string { return filepath.Join(s.cfg.DataDir, "voice.json") }
 
+// voiceKey is the key typed in on the admin page, else the keychain's.
 func (s *Server) voiceKey() string {
 	var v struct {
 		Key string `json:"elevenlabs_key"`
 	}
 	b, err := os.ReadFile(s.voiceKeyPath())
-	if err != nil || json.Unmarshal(b, &v) != nil {
+	if err == nil && json.Unmarshal(b, &v) == nil && v.Key != "" {
+		return v.Key
+	}
+	return s.voiceChain.get(s.log.Printf)
+}
+
+// UseKeychain lets the ElevenLabs key come from the Mac's login keychain.
+func (s *Server) UseKeychain() { s.voiceChain.read = keychain.Read }
+
+// chainKey remembers a key read from the keychain. A miss is tried again
+// after a while: the keychain opens when someone logs in to the Mac.
+type chainKey struct {
+	mu   sync.Mutex
+	read func(context.Context, string) (string, error) // nil: no keychain
+	key  string
+	next time.Time
+	said string
+}
+
+func (c *chainKey) get(logf func(string, ...any)) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.read == nil || c.key != "" || time.Now().Before(c.next) {
+		return c.key
+	}
+	key, err := c.read(context.Background(), voiceKeychain)
+	if err == nil && !voiceKeyRE.MatchString(key) {
+		err = errors.New("what's there doesn't look like an ElevenLabs key")
+	}
+	if err != nil {
+		c.next = time.Now().Add(2 * time.Minute)
+		if c.said != err.Error() {
+			c.said = err.Error()
+			logf("voice: the ElevenLabs key: %v", err)
+		}
 		return ""
 	}
-	return v.Key
+	logf("voice: using the ElevenLabs key in the login keychain")
+	c.key = key
+	return key
+}
+
+// forget has the keychain read again, say after its key was turned down.
+func (c *chainKey) forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.key = ""
+}
+
+// voiceFromChain says whether the key in use is the keychain's.
+func (s *Server) voiceFromChain() bool {
+	_, err := os.Stat(s.voiceKeyPath())
+	return err != nil && s.voiceKey() != ""
 }
 
 func (s *Server) voiceClient(key string) eleven.Client {
@@ -186,6 +242,9 @@ func (s *Server) voiceMake(w http.ResponseWriter, r *http.Request) {
 	client := s.voiceClient(apiKey)
 	id, err := client.Create(ctx, "hearth "+a.Name+" "+key, samples)
 	if err != nil {
+		if errors.Is(err, eleven.ErrKey) {
+			s.voiceChain.forget()
+		}
 		s.log.Printf("voice %s/%s: %v", a.Name, key, err)
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -238,14 +297,16 @@ func (s *Server) voiceDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// voiceSay speaks text in a voice made earlier and answers with MP3 audio.
+// voiceSay speaks text in a voice made earlier and answers with MP3 audio, or
+// with {timings: true} as JSON: {audio (base64 MP3), chars, starts, ends}.
 func (s *Server) voiceSay(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.voiceApp(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		Timings bool   `json:"timings"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4*voiceMaxText+1024)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "send JSON: {text}")
@@ -273,17 +334,30 @@ func (s *Server) voiceSay(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), speechTimeout)
 	defer cancel()
-	audio, err := s.voiceClient(apiKey).Say(ctx, v.ID, s.cfg.VoiceModel, req.Text)
+	var speech eleven.Speech
+	var err error
+	if req.Timings {
+		speech, err = s.voiceClient(apiKey).SayTimed(ctx, v.ID, s.cfg.VoiceModel, req.Text)
+	} else {
+		speech.Audio, err = s.voiceClient(apiKey).Say(ctx, v.ID, s.cfg.VoiceModel, req.Text)
+	}
 	if errors.Is(err, eleven.ErrGone) {
 		os.Remove(s.voicePath(a.Name, key))
 	}
 	if err != nil {
+		if errors.Is(err, eleven.ErrKey) {
+			s.voiceChain.forget()
+		}
 		s.log.Printf("voice %s/%s: %v", a.Name, key, err)
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "audio/mpeg")
-	w.Header().Set("Content-Length", strconv.Itoa(len(audio)))
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(audio)
+	if req.Timings {
+		writeJSON(w, http.StatusOK, speech)
+		return
+	}
+	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Content-Length", strconv.Itoa(len(speech.Audio)))
+	_, _ = w.Write(speech.Audio)
 }

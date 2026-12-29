@@ -1,0 +1,4 @@
+cities.js is made from the cities15000 and admin1CodesASCII files of GeoNames
+(https://www.geonames.org), licensed under Creative Commons Attribution 4.0:
+https://creativecommons.org/licenses/by/4.0/
+Changed: fewer columns, coordinates rounded, parts of cities left out.

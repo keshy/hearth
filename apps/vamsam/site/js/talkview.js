@@ -1,11 +1,11 @@
 // Standing in front of a portrait and talking with it. Speak or type; it
-// answers aloud, and what it says appears underneath. The conversation stays
-// on this device.
+// answers aloud with its lips moving, and what it says appears underneath. The
+// conversation stays on this device.
 import { $, button, el, icon, toast } from "./dom.js";
 import { talk } from "./ask.js";
-import { base64, canRecord, recorder, speechOf } from "./media.js";
+import { base64, canRecord, noMic, recorder, speechOf } from "./media.js";
 import { createSpeaker } from "./speak.js";
-import { portrait } from "./portrait.js";
+import { enliven, portrait } from "./portrait.js";
 import { isDead } from "./model.js";
 
 let close = () => {}, speaker = null;
@@ -17,10 +17,10 @@ export function openTalk(app, p) {
   const stop = new AbortController();
   try { past = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* a fresh start */ }
 
-  const frame = portrait(app, p, { talk: true }), says = el("p", { class: "says", "aria-live": "polite" }), heard = el("p", { class: "heard" }), ideas = el("div", { class: "chips ideas" });
+  const frame = portrait(app, p), says = el("p", { class: "says", "aria-live": "polite" }), heard = el("p", { class: "heard" }), ideas = el("div", { class: "chips ideas" });
   const input = el("input", { maxlength: 1000, placeholder: `Say something to ${first}…`, "aria-label": `Say something to ${first}`, autocomplete: "off", enterkeyhint: "send" });
   const send = el("button", { class: "round", "aria-label": "Send" }, icon("send"));
-  const micB = canRecord && button(icon("mic"), () => listen(), "mic", { "aria-label": "Talk" });
+  const micB = button(icon("mic"), () => (canRecord ? listen() : toast(noMic, 8000)), "mic", { "aria-label": `Talk to ${first}` });
   speaker ||= createSpeaker({ onLevel: (l) => $("talk").style.setProperty("--voice", l.toFixed(3)), onState: (on) => $("talk").classList.toggle("speaking", on) });
 
   const idea = (list) => ideas.replaceChildren(...list.map((q) => button(q, () => say({ text: q }), "chip pick")));
@@ -61,33 +61,49 @@ export function openTalk(app, p) {
 
   // One tap starts a conversation: it listens again after each answer, until
   // nothing is said or the button is tapped.
+  let starting = false;
   async function listen() {
     speaker.unlock();
-    if (mic) { loop = false; finish(true); return; }
+    if (mic) { loop = false; finish(); return; }
     if (box.classList.contains("speaking")) { loop = false; speaker.stop(); return; }
-    if (busy) return;
+    if (busy || starting) return;
+    starting = loop = true;
+    micB.classList.add("live");
+    heard.textContent = "One moment…";
     try {
-      loop = true;
-      mic = await recorder({ pause: 1500, most: 60000, onLevel: (l) => micB.style.setProperty("--level", l), onQuiet: (spoke) => { if (!spoke) loop = false; finish(spoke); } });
-      if (gone) { mic.cancel(); mic = null; return; }
-      micB.classList.add("live");
-      heard.textContent = "Listening…";
-    } catch (e) { loop = false; toast(e.message, 7000); }
+      const m = await recorder({ pause: 1400, most: 60000, onLevel: (l) => micB.style.setProperty("--level", l), onQuiet: (r) => finish(r) });
+      if (gone) { m.cancel(); return; }
+      mic = m;
+      heard.textContent = "Listening… tap when you've finished";
+    } catch (e) {
+      loop = false;
+      micB.classList.remove("live");
+      heard.textContent = e.message;
+      toast(e.message, 9000);
+    } finally { starting = false; }
   }
-  async function finish(use) {
+  // quiet is what the recorder made of it, or missing when the button was
+  // tapped. Whatever it thinks, a recording with sound in it is sent.
+  async function finish(quiet) {
     const m = mic;
     if (!m) return;
     mic = null;
     micB.classList.remove("live");
     heard.textContent = "";
-    const clip = await m.stop(), s = use && clip && await speechOf(clip, 60, 16000);
-    if (s && !gone) say({ audio: await base64(s.blob) }); else loop = false;
+    const clip = await m.stop(), s = clip && (!quiet || quiet.spoke || !quiet.any) && await speechOf(clip, 60, 16000);
+    if (gone) return;
+    if (s) { say({ audio: await base64(s.blob) }); return; }
+    const again = !!past.length && loop && quiet;
+    loop = false;
+    // After an answer, silence just means the talk is over.
+    if (!again) heard.textContent = "I didn't hear anything. Tap the microphone and speak, or type below.";
   }
 
   close = () => {
     if (gone) return;
     gone = true;
     stop.abort();
+    still();
     speaker.stop();
     mic?.cancel();
     mic = null;
@@ -103,9 +119,9 @@ export function openTalk(app, p) {
     el("div", { class: "talk-top" }, el("div", {}, el("h2", { text: p.name }), el("small", { text: `${rel && rel !== "you" ? `Your ${rel}, as a portrait` : "A portrait"} · made from what the family remembers` })), button(icon("close"), () => app.go(`p/${p.id}`), "round", { "aria-label": "Leave" })),
     el("div", { class: "stage" }, el("div", { class: "aura", "aria-hidden": "true" }), frame),
     el("div", { class: "words" }, heard, says, ideas),
-    el("form", { class: "say", onsubmit: (e) => { e.preventDefault(); loop = false; say({ text: input.value.trim() }); } }, micB || "", input, send),
+    el("form", { class: "say", onsubmit: (e) => { e.preventDefault(); loop = false; mic?.cancel(); mic = null; micB.classList.remove("live"); say({ text: input.value.trim() }); } }, micB, input, send),
     past.length ? button("Start over", (e) => { past = []; localStorage.removeItem(KEY); heard.textContent = says.textContent = ""; idea(starters); e.currentTarget.remove(); }, "text over") : "");
-  const lastWord = past.at(-1);
+  const still = enliven(frame, speaker.shape), lastWord = past.at(-1);
   if (lastWord) says.textContent = lastWord.text;
   idea(starters);
   box.hidden = false;

@@ -33,15 +33,15 @@ test("children are never looked up", async () => {
 });
 
 test("a loop is told how the person moves", () => {
-  assert.match(loopPrompt({ manner: "Raises one eyebrow." }, "idle", "photo"), /Raises one eyebrow\..*returns to the opening pose/s);
-  assert.match(loopPrompt({}, "talk", "oil"), /oil painting.*lips move/s);
+  assert.match(loopPrompt({ manner: "Raises one eyebrow." }, "photo"), /Raises one eyebrow\..*returns to the opening pose/s);
+  assert.match(loopPrompt({}, "oil"), /oil painting.*mouth stays closed/s);
 });
 
 test("a child in the notes never reaches the video model", () => {
   assert.equal(aloneIn("Walks slowly, carrying a child on his back. Glances over his shoulder with an easy smile."), "Glances over his shoulder with an easy smile.");
   for (const s of ["Holds the baby close.", "Laughs with her grandchildren", "Winks at the little one!", "Has a boyish grin."]) assert.equal(aloneIn(s), "", s);
   assert.equal(aloneIn("Smiles at the person beside her. Reasons with her hands."), "Smiles at the person beside her. Reasons with her hands.");
-  const all = loopPrompt({ manner: "Sways, holding a baby. Looks at the child and smiles." }, "idle", "photo");
+  const all = loopPrompt({ manner: "Sways, holding a baby. Looks at the child and smiles." }, "photo");
   assert.doesNotMatch(all, /baby|child/i);
   assert.match(all, /Breathes gently/);
 });

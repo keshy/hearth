@@ -2,8 +2,9 @@
 // words, joining two trees, and choosing or starting a tree.
 import { personRow } from "./row.js";
 import { $, busy, button, el, icon, toast } from "./dom.js";
-import { applySteps, build, fromTelling, newId, years } from "./model.js";
+import { applySteps, build, fromTelling, isDead, newId, years } from "./model.js";
 import { kin } from "./kin.js";
+import { placeText } from "./home.js";
 import { apartSteps, joinPlan, joinSteps } from "./match.js";
 import { tell } from "./ask.js";
 import { base64, canRecord, recorder, shrunk, speechOf } from "./media.js";
@@ -53,7 +54,7 @@ function check(app, plan, heard) {
   const g = plan.after, name = (id) => g.get(id)?.name || "someone";
   const cards = plan.people.map((p) => {
     const f = p.fields || p.set, input = el("input", { value: p.name, maxlength: 80, "aria-label": "Name" });
-    return { p, input, node: el("article", { class: "told" }, p.old ? el("b", { text: p.name }) : input, el("small", { text: [p.old ? "already here" : "new", app.mine && kin(g, app.mine, p.id), years(f), f.work, f.place && `from ${f.place}`, f.about].filter(Boolean).join(" · ") })) };
+    return { p, input, node: el("article", { class: "told" }, p.old ? el("b", { text: p.name }) : input, el("small", { text: [p.old ? "already here" : "new", app.mine && kin(g, app.mine, p.id), years(f), f.work, f.home && `${isDead(f) ? "lived" : "lives"} in ${placeText(f.home)}`, f.place && `from ${f.place}`, f.about].filter(Boolean).join(" · ") })) };
   });
   const save = button(`Add to the tree`, () => busy(save, "Adding…", async () => {
     const names = new Map(cards.filter((c) => !c.p.old && c.input.value.trim()).map((c) => [c.p.id, c.input.value.trim()]));

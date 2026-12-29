@@ -83,9 +83,8 @@ export async function framesOf(file, n = 6) {
 // speechOf takes the sound out of a recording or video: mono WAV, at most
 // `most` seconds. Null if there isn't any.
 export async function speechOf(blob, most = 120, rate = 24000) {
-  const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext, ctx = new Ctx();
   let heard;
-  try { heard = await ctx.decodeAudioData(await blob.arrayBuffer()); } catch { return null; } finally { ctx.close(); }
+  try { heard = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await blob.arrayBuffer()); } catch { return null; }
   if (heard.duration < 0.3) return null;
   const secs = Math.min(most, heard.duration), off = new OfflineAudioContext(1, Math.floor(secs * rate), rate), src = off.createBufferSource();
   src.buffer = heard;
@@ -106,34 +105,87 @@ export function wav(data, rate, gain = 1) {
   return new Blob([out.buffer], { type: "audio/wav" });
 }
 
-export const canRecord = !!(globalThis.navigator?.mediaDevices?.getUserMedia && globalThis.MediaRecorder);
+// ---------- the microphone ----------
+const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+export const canRecord = !!(globalThis.navigator?.mediaDevices?.getUserMedia && Ctx);
+export const noMic = "This browser doesn't let the page use a microphone. Open Vamsam in Safari or Chrome itself, not inside another app.";
 
-// recorder starts the microphone. Returns {stop() → Blob|null, cancel()}.
-// With pause set, it stops by itself after that many quiet milliseconds.
+const PHONE = /iPhone|iPad/.test(globalThis.navigator?.userAgent || "") || (/Macintosh/.test(globalThis.navigator?.userAgent || "") && globalThis.navigator?.maxTouchPoints > 1);
+export function whyNoMic(e) {
+  if (e.name === "NotAllowedError" || e.name === "SecurityError") return PHONE ? "The microphone is blocked for this page. Tap the button at the left of the address bar, then Website Settings, and set Microphone to Allow." : "The microphone is blocked. Allow it at the left of the address bar, and check that this browser is allowed under Microphone in the computer's privacy settings.";
+  if (e.name === "NotFoundError" || e.name === "OverconstrainedError") return "I can't find a microphone on this device.";
+  if (e.name === "NotReadableError" || e.name === "AbortError") return "Another app is using the microphone. Close it and try again.";
+  return `The microphone didn't start (${e.message}).`;
+}
+
+// listenFor decides when someone has finished: speech is what stands out from
+// the room's own noise, so a fan or a quiet voice doesn't fool it.
+export function listenFor({ pause = 0, most = 180000, wait = 10000 } = {}) {
+  let room = 0.006, spoke = 0, first = 0, any = false;
+  return (rms, now) => {
+    first ||= now;
+    if (rms > 0) any = true;
+    room = rms < room ? Math.max(0.0008, room * 0.8 + rms * 0.2) : Math.min(0.05, room * 1.012);
+    if (rms > Math.max(0.006, room * 2.6)) spoke = now;
+    const done = now - first > most || (pause > 0 && any && (spoke ? now - spoke > pause : now - first > wait));
+    return { done, spoke: !!spoke, any };
+  };
+}
+
+let ear = null; // one listening context for the page, woken by a tap
+// recorder starts the microphone; call it straight from a tap. Returns
+// {stop() → Blob|null, cancel()}. With pause set, onQuiet({spoke, any}) is
+// called after that many quiet milliseconds, or when nothing was said. any is
+// false if the device gives us no sound to judge by; the recording may still
+// be good, so it's up to the person to say when they're done.
 export async function recorder({ pause = 0, most = 180000, onLevel = () => {}, onQuiet = () => {} } = {}) {
+  if (!canRecord) throw new Error(noMic);
+  // Before anything is waited for, or Safari doesn't count it as the tap's.
+  ear ||= new Ctx();
+  const awake = ear.state === "running" ? null : ear.resume().catch(() => {});
+  if (navigator.audioSession) navigator.audioSession.type = "auto";
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) {
-    throw new Error(e.name === "NotAllowedError" ? "The microphone is blocked. Allow it for this page in the browser." : `The microphone didn't start (${e.message}).`);
-  }
-  const rec = new MediaRecorder(stream), bits = [], began = performance.now();
-  rec.ondataavailable = (e) => e.data.size && bits.push(e.data);
-  const ctx = new (globalThis.AudioContext || globalThis.webkitAudioContext)(), hear = ctx.createAnalyser(), buf = new Float32Array(1024);
-  ctx.createMediaStreamSource(stream).connect(hear);
-  let spoke = 0;
+  } catch (e) { throw new Error(whyNoMic(e)); }
+  if (ear.state !== "running") await Promise.race([Promise.all([awake, ear.resume().catch(() => {})]), new Promise((ok) => setTimeout(ok, 600))]);
+
+  // Two recordings of the same thing: the sound itself as it's heard, and the
+  // browser's own recorder in case the first hears nothing.
+  const heard = [], bits = [], judge = listenFor({ pause, most }), began = performance.now();
+  let rec = null, over = false, state = { any: false };
+  try { rec = new MediaRecorder(stream); rec.ondataavailable = (e) => e.data.size && bits.push(e.data); rec.start(500); } catch { rec = null; }
+  const from = ear.createMediaStreamSource(stream), node = ear.createScriptProcessor(2048, 1, 1), mute = ear.createGain();
+  mute.gain.value = 0;
+  let rms = 0;
+  node.onaudioprocess = (e) => {
+    if (over) return;
+    const d = new Float32Array(e.inputBuffer.getChannelData(0));
+    heard.push(d);
+    rms = Math.sqrt(d.reduce((s, x) => s + x * x, 0) / d.length);
+  };
+  // Browsers only run what leads to the loudspeaker, so it does, silently.
+  from.connect(node); node.connect(mute); mute.connect(ear.destination);
   const timer = setInterval(() => {
-    hear.getFloatTimeDomainData(buf);
-    const rms = Math.sqrt(buf.reduce((s, x) => s + x * x, 0) / buf.length), now = performance.now();
+    state = judge(rms, performance.now());
     onLevel(Math.min(1, rms * 12));
-    if (rms > 0.02) spoke = now;
-    if (now - began > most || (pause && ((spoke && now - spoke > pause) || (!spoke && now - began > 9000)))) { clearInterval(timer); onQuiet(!!spoke); }
-  }, 80);
-  rec.start(500);
-  const end = () => new Promise((ok) => {
+    if (state.done) { clearInterval(timer); onQuiet(state); }
+  }, 60);
+  const end = async () => {
+    if (over) return null;
+    over = true;
     clearInterval(timer);
-    const done = () => { stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {}); ok(bits.length ? new Blob(bits, { type: rec.mimeType }) : null); };
-    if (rec.state === "inactive") done(); else { rec.onstop = done; rec.stop(); }
-  });
+    if (rec && rec.state !== "inactive") await new Promise((ok) => { rec.onstop = ok; rec.stop(); setTimeout(ok, 1500); });
+    for (const n of [from, node, mute]) n.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+    const long = (performance.now() - began) / 1000, n = heard.reduce((s, d) => s + d.length, 0);
+    if (state.any && n / ear.sampleRate > long * 0.6) {
+      const all = new Float32Array(n);
+      let at = 0;
+      for (const d of heard) { all.set(d, at); at += d.length; }
+      return wav(all, ear.sampleRate);
+    }
+    return bits.length ? new Blob(bits, { type: rec.mimeType }) : null;
+  };
   return { stop: end, cancel: () => { end(); } };
 }
