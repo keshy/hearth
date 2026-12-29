@@ -184,7 +184,8 @@ export class Game {
 
   block(d, p, shot) {
     const b = this.ball, a = facing(p.p, d.p) + (this.rand() - 0.5) * 1.6;
-    b.holder = null; b.p = this.releasePoint(p); b.state = "loose"; b.last = d; b.shot = null; b.touched = false;
+    b.holder = null; b.p = this.releasePoint(p); b.state = "loose"; b.last = d; b.touched = false;
+    b.shot = { ...shot, blockedBy: d };
     b.v = { x: Math.sin(a) * (2 + this.rand() * 3), y: 1.5 + this.rand() * 2, z: Math.cos(a) * (2 + this.rand() * 3) };
     d.stats.blk++; p.stats.fga++; if (shot.points === 3) p.stats.tpa++;
     this.emit("block", { player: d, on: p });
@@ -619,15 +620,30 @@ export class Game {
   }
 
   scored({ side, clean }) {
-    const b = this.ball, shot = b.shot;
+    const b = this.ball;
     if (!["shot", "loose"].includes(b.state) || (this.phase !== "live" && this.phase !== "free")) return;
-    const team = this.side(0) === side ? 0 : 1, by = shot?.by ?? null, points = shot?.points ?? 2;
+    const team = this.side(0) === side ? 0 : 1;
+    const shot = b.shot?.by.team === team ? b.shot : null;
+    // A deflected attempt can still fall in. It already counted as an attempt in block().
+    const deflected = shot?.blockedBy;
+    const rim = rimAt(side);
+    const by = shot?.by ?? this.team(team).reduce((a, p) => dist(a.p, rim) <= dist(p.p, rim) ? a : p);
+    const points = shot?.points ?? 2;
+    const assist = deflected ? null : shot?.assist;
     this.score[team] += points; this.line[team][this.period - 1] += points;
-    if (by) {
-      by.stats.pts += points;
-      if (shot.kind === "free") { by.stats.ftm++; by.stats.fta++; } else { by.stats.fgm++; by.stats.fga++; if (points === 3) { by.stats.tpm++; by.stats.tpa++; } if (shot.assist) shot.assist.stats.ast++; }
+    by.stats.pts += points;
+    if (shot?.kind === "free") { by.stats.ftm++; by.stats.fta++; }
+    else {
+      by.stats.fgm++;
+      if (!deflected) by.stats.fga++;
+      if (points === 3) {
+        by.stats.tpm++;
+        if (!deflected) by.stats.tpa++;
+      }
+      if (deflected) deflected.stats.blk--;
+      if (assist) assist.stats.ast++;
     }
-    this.emit("score", { player: by, team, points, clean, kind: shot?.kind ?? "tip", distance: shot?.distance ?? 0, assist: shot?.assist ?? null, foul: !!shot?.foul, contest: shot?.contest ?? 0, late: this.clock <= 0 });
+    this.emit("score", { player: by, team, points, clean, kind: deflected ? "tip" : shot?.kind ?? "tip", distance: shot?.distance ?? 0, assist: assist ?? null, foul: !!shot?.foul, contest: shot?.contest ?? 0, late: this.clock <= 0 });
     if (shot?.kind === "free") return this.afterFree(true);
     if (shot?.foul) return this.foul(shot.foul, by, true, points, true);
     this.next = { type: "inbound", team: 1 - team, at: { x: side * (COURT.halfLength + 0.4), z: 1.7 } };

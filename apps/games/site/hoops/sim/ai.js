@@ -59,7 +59,7 @@ function chase(g, p, at) {
 export function worth(g, p) {
   const kind = g.shotKind(p), c = g.makeChance(p, kind, g.contest(p), 0.9);
   // Threes are marked down a little, or nobody would ever go inside.
-  return c * (kind === "jumper" && isThree(p.p, g.side(p.team)) ? 2.7 : kind === "jumper" ? 1.85 : 2) + (kind === "jumper" ? 0 : 0.1);
+  return c * (kind === "jumper" && isThree(p.p, g.side(p.team)) ? 2.6 : kind === "jumper" ? 1.85 : 2) + (kind === "jumper" ? 0 : 0.1);
 }
 
 /** How far above (or below) his team-mates a player is: the better ones take more of the shots. */
@@ -79,9 +79,9 @@ function handle(g, p, dt) {
 
   if (m.clock <= 0) {
     m.clock = 0.2 + g.rand() * 0.14;
-    const mine = worth(g, p), early = clamp((left - 3) / 15, 0, 1);
-    // Fussy early in the clock, less so as it runs down.
-    let want = lerp(0.82, 1.25, early) + (d > 7 ? 0.05 + clamp((80 - p.data.three) * 0.006, 0, 0.2) : 0) - star(g, p) * 0.016 + hog(g, p) * 0.7;
+    const mine = worth(g, p), early = clamp((left - 4) / 18, 0, 1);
+    // Take a good look early and accept a tougher shot as the clock runs down.
+    let want = lerp(0.82, 1.08, early) + (d > 7 ? 0.05 + clamp((80 - p.data.three) * 0.006, 0, 0.2) : 0) - star(g, p) * 0.016 + hog(g, p) * 0.7;
     if (left < 1.4) want = 0;
     if (d > 8.6 && left > 1) want = 9;
     if (back && left > 0.8) want = 9;
@@ -101,7 +101,7 @@ function handle(g, p, dt) {
     if (!m.drive && !back && d < 10.5) {
       const edge = (p.data.speed + p.data.handle + p.data.finish - guard.data.defence - guard.data.speed - 75) * 0.006, screen = g.players.some((q) => q.mind.screen && q.team === p.team && dist(q.p, p.p) < 2);
       // Set up first, unless there's a clear path.
-      const ready = g.shotClock < 19.5 || gap > 2.4;
+      const ready = g.shotClock < 22 || gap > 2.4;
       if (ready && p.held > 0.5 && g.chance(clamp(0.05 + clamp(edge, -0.1, 0.15) * 0.15 + star(g, p) * 0.004 - hog(g, p) * 0.12, 0.005, 0.13) + (screen ? 0.2 : 0) + (left < 9 ? 0.06 : 0) + (gap > 1.9 ? 0.03 : 0))) { m.drive = { side: g.chance(0.5) ? 1 : -1, until: g.time + 2.1 }; if (gap < 1.7 && g.chance(0.5)) g.cross(p); }
     }
     if (m.drive && g.time > m.drive.until) m.drive = null;
@@ -109,7 +109,7 @@ function handle(g, p, dt) {
 
   if (back) {
     const clear = Math.min(...foes.map((f) => dist(f.p, p.p)));
-    go(p, s * 5, clamp(p.p.z * 0.6, -4, 4) + (clear < 1.6 ? Math.sign(p.p.z - guard.p.z || 1) * 1.6 : 0), { sprint: left > 20 && s * g.ball.p.x < 0 && g.backcourt > 3 });
+    go(p, s * 5, clamp(p.p.z * 0.6, -4, 4) + (clear < 1.6 ? Math.sign(p.p.z - guard.p.z || 1) * 1.6 : 0), { sprint: s * g.ball.p.x < 1 && clear > 1.5 });
     return;
   }
   if (m.drive) {

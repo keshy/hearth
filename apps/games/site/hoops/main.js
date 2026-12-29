@@ -6,7 +6,7 @@ import { Input } from "./ui/input.js";
 import { Menu } from "./ui/menu.js";
 import { Sound } from "./ui/sound.js";
 import { Commentary } from "./ui/commentary.js";
-import { newSeason, today, finishDay, standings, isOut, ROUNDS } from "./season.js";
+import { newSeason, today, finishDay, standings, isOut, seasonMatchesLeague, ROUNDS } from "./season.js";
 
 const $ = (s, root = document) => root.querySelector(s), ui = $("#ui"), hud = $("#hud");
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(`hoops.${k}`)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(`hoops.${k}`, JSON.stringify(v)); } catch { /* storage is full or blocked; play on */ } }, drop(k) { try { localStorage.removeItem(`hoops.${k}`); } catch { /* as above */ } } };
@@ -15,7 +15,7 @@ const prefs = { volume: 0.8, voice: false, view: "auto", quality: "auto", replay
 const sound = new Sound(), input = new Input($(".touch")), menus = new Menu(ui, input);
 sound.volume = prefs.volume; sound.voice = prefs.voice;
 
-let teams = [], listed = "", original, assets, stage, game, talk, paused = false, attract = false, mode = null, season = store.get("season", null);
+let teams = [], listed = "", original, assets, stage, game, talk, paused = false, attract = false, mode = null, season = null, seasonKey;
 const team = (id) => teams.find((t) => t.id === id);
 
 /** Builds elements without ever treating a name as HTML. */
@@ -28,20 +28,49 @@ const colors = (t) => ({ "--main": t.colors.main, "--ink": ink(t.colors.main) })
 const button = (text, run, cls) => el("button", { class: cls, onclick: () => { sound.start(); sound.click(); run(); } }, text);
 function show(...nodes) { ui.replaceChildren(...nodes); ui.scrollTop = 0; (ui.querySelector("button.main") ?? ui.querySelector("button"))?.focus({ preventScroll: true }); }
 const head = (title, back, ...extra) => el("header", { class: "top" }, back && button("← Back", back, "back"), el("h1", {}, title), el("span", { class: "grow" }), ...extra);
-const chips = (value, options, pick) => { const box = el("div", { class: "chips" }); const draw = (v) => box.replaceChildren(...options.map(([k, label]) => el("button", { "aria-pressed": String(k === v), onclick: () => { sound.click(); pick(k); draw(k); } }, label))); draw(value); return box; };
+function chips(value, options, pick) {
+  const buttons = options.map(([key, label], index) => el("button", {
+    "aria-pressed": String(key === value),
+    onclick: () => {
+      sound.click();
+      pick(key);
+      buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    },
+  }, label));
+  return el("div", { class: "chips" }, buttons);
+}
 
 // ---- Starting up ---------------------------------------------------------------------------------------
 
-function applyRoster() {
-  teams = structuredClone(original);
-  const edits = store.get("roster", {});
-  // Moves first, so an edited player keeps his changes at his new team.
-  for (const [name, e] of Object.entries(edits)) {
-    const from = teams.find((t) => t.players.some((p) => p.name === name)); if (!from) continue;
-    const p = from.players.find((x) => x.name === name); p.was = name; Object.assign(p, e.set);
-    const to = e.team && team(e.team); if (to && to !== from && from.players.length > 8) { from.players.splice(from.players.indexOf(p), 1); const i = to.players.findIndex((x) => x.overall < p.overall); to.players.splice(i < 0 ? to.players.length : i, 0, p); }
-  }
+const MIN_ROSTER = 8;
+
+function lineupRating(players) {
+  const average = (group) => group.reduce((sum, player) => sum + player.overall, 0) / (group.length || 1);
+  return Math.round(0.78 * average(players.slice(0, 5)) + 0.22 * average(players.slice(5, 9)));
 }
+
+function buildRoster(edits) {
+  const next = structuredClone(original);
+  const identity = (player) => player.was ?? player.name;
+  for (const [name, e] of Object.entries(edits)) {
+    const from = next.find((t) => t.players.some((p) => identity(p) === name));
+    if (!from) continue;
+    const player = from.players.find((p) => identity(p) === name);
+    player.was = name;
+    Object.assign(player, e.set);
+    const to = next.find((t) => t.id === e.team);
+    if (to && to !== from && from.players.length > MIN_ROSTER) {
+      from.players.splice(from.players.indexOf(player), 1);
+      const index = to.players.findIndex((p) => p.overall < player.overall);
+      to.players.splice(index < 0 ? to.players.length : index, 0, player);
+    }
+  }
+  // Preserve any rating supplied for the house league, plus the change in lineup strength.
+  next.forEach((t, i) => { t.rating += lineupRating(t.players) - lineupRating(original[i].players); });
+  return next;
+}
+
+function applyRoster() { teams = buildRoster(store.get("roster", {})); }
 
 /** The house's own league if one is stored on the server, and otherwise the made-up one. */
 async function league() {
@@ -55,8 +84,12 @@ async function begin() {
     const canvas = document.createElement("canvas"); if (!(canvas.getContext("webgl2"))) throw new Error("This browser can't show 3D graphics (WebGL 2), which Hardwood needs.");
     const [data, loaded] = await Promise.all([league(), Stage.assets()]);
     original = data.teams; listed = data.updated; assets = loaded; applyRoster();
-    // A choice or season saved with a different league.
-    if (!team(setup.home)) setup.home = teams[0].id; if (!team(setup.away) || setup.away === setup.home) setup.away = teams.find((t) => t.id !== setup.home).id; if (season && !team(season.mine)) season = null;
+    if (!team(setup.home)) setup.home = teams[0].id;
+    if (!team(setup.away) || setup.away === setup.home) setup.away = teams.find((t) => t.id !== setup.home).id;
+    // Playing the fallback league during an outage should leave the house season intact.
+    seasonKey = `season.${JSON.stringify(teams.map((t) => t.id).sort())}`;
+    season = [store.get(seasonKey, null), store.get("season", null)]
+      .find((saved) => saved && seasonMatchesLeague(saved, teams)) ?? null;
     stage = new Stage($("#court"), prefs.quality); stage.view = prefs.view; stage.onReplay = (on) => { hud.classList.toggle("replaying", on); };
     window.hoops = { get game() { return game; }, get stage() { return stage; }, input, STEP };
     home(); requestAnimationFrame(loop);
@@ -83,10 +116,23 @@ function load(g) { game = g; paused = false; stage.pending = null; stage.replay 
 
 function versus() {
   const card = (key, label) => {
-    const box = el("div", { class: "club" }), set = (id) => { setup[key] = id; store.set("setup", setup); draw(); }, order = teams.map((t) => t.id);
-    const draw = () => { const t = team(setup[key]); for (const [k, v] of Object.entries(colors(t))) box.style.setProperty(k, v); const step = (d) => set(order[(order.indexOf(t.id) + d + order.length) % order.length]);
-      box.replaceChildren(el("small", {}, `${label} · rated ${t.rating}`), el("h2", {}, `${t.city} ${t.name}`), el("div", { class: "pick" }, el("button", { "aria-label": "Previous team", onclick: () => step(-1) }, "‹"), el("select", { "aria-label": `${label} team`, onchange: (e) => set(e.target.value) }, teams.map((x) => el("option", { value: x.id, selected: x === t }, `${x.city} ${x.name}`))), el("button", { "aria-label": "Next team", onclick: () => step(1) }, "›")),
-        el("ol", {}, t.players.slice(0, 5).map((p) => el("li", {}, el("span", {}, p.number), el("span", {}, p.name), el("b", {}, p.overall))))); };
+    const note = el("small"), name = el("h2"), players = el("ol");
+    const order = teams.map((t) => t.id);
+    const set = (id) => { setup[key] = id; store.set("setup", setup); draw(); };
+    const step = (direction) => set(order[(order.indexOf(setup[key]) + direction + order.length) % order.length]);
+    const select = el("select", { "aria-label": `${label} team`, onchange: (e) => set(e.target.value) },
+      teams.map((t) => el("option", { value: t.id }, `${t.city} ${t.name}`)));
+    const box = el("div", { class: "club" }, note, name, el("div", { class: "pick" },
+      el("button", { "aria-label": "Previous team", onclick: () => step(-1) }, "‹"), select,
+      el("button", { "aria-label": "Next team", onclick: () => step(1) }, "›")), players);
+    function draw() {
+      const t = team(setup[key]);
+      for (const [k, v] of Object.entries(colors(t))) box.style.setProperty(k, v);
+      note.textContent = `${label} · rated ${t.rating}`;
+      name.textContent = `${t.city} ${t.name}`;
+      select.value = t.id;
+      players.replaceChildren(...t.players.slice(0, 5).map((p) => el("li", {}, el("span", {}, p.number), el("span", {}, p.name), el("b", {}, p.overall))));
+    }
     draw(); return box;
   };
   const save = (k) => (v) => { setup[k] = v; store.set("setup", setup); };
@@ -139,41 +185,69 @@ function settings(back) {
 
 // ---- Teams ----------------------------------------------------------------------------------------------------
 
-function rosters(id = season?.mine ?? setup.home) {
-  const t = team(id), pick = el("select", { "aria-label": "Team", onchange: (e) => rosters(e.target.value) }, teams.map((x) => el("option", { value: x.id, selected: x === t }, `${x.city} ${x.name}`)));
+function rosters(id = season?.mine ?? setup.home, focusTeam = false) {
+  const t = team(id), pick = el("select", { "aria-label": "Team", onchange: (e) => rosters(e.target.value, true) }, teams.map((x) => el("option", { value: x.id, selected: x === t }, `${x.city} ${x.name}`)));
   const cols = [["overall", "OVR"], ["three", "3PT"], ["mid", "MID"], ["finish", "FIN"], ["dunk", "DNK"], ["handle", "HND"], ["pass", "PAS"], ["speed", "SPD"], ["defence", "DEF"], ["block", "BLK"], ["rebound", "REB"]];
   show(head("Teams", home, Object.keys(store.get("roster", {})).length > 0 && button("Undo all changes", () => { store.drop("roster"); applyRoster(); rosters(id); })), el("div", { class: "panel" }, el("div", { class: "row" }, pick, el("span", { class: "note" }, "Choose a player to change him.")), el("br"), el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Player"), el("th", {}, "#"), el("th", {}, "Height"), cols.map(([, n]) => el("th", {}, n)))), el("tbody", {}, t.players.map((p) => { const go = () => editPlayer(t, p); return el("tr", { role: "button", tabIndex: 0, onclick: go, onkeydown: (e) => { if (e.key === "Enter") go(); } }, el("td", {}, p.name), el("td", {}, p.number), el("td", {}, feet(p.height)), cols.map(([k]) => el("td", {}, p[k]))); }))))));
+  if (focusTeam) pick.focus({ preventScroll: true });
 }
 const feet = (m) => { const i = Math.round(m / 0.0254); return `${Math.floor(i / 12)}'${i % 12}"`; };
 
 function editPlayer(t, p) {
-  const key = p.was ?? p.name, change = { ...(store.get("roster", {})[key] ?? {}) }, set = { ...change.set }, look = { ...lookOf(p) }; let to = change.team ?? t.id;
+  const key = p.was ?? p.name, set = { ...store.get("roster", {})[key]?.set }, look = { ...lookOf(p) };
+  const atMinimum = t.players.length <= MIN_ROSTER;
+  const notice = el("p", { class: "note bad", role: "alert", hidden: true });
+  let to = t.id;
+  const save = () => {
+    const edits = store.get("roster", {});
+    edits[key] = { set, team: to };
+    const next = buildRoster(edits);
+    const destination = next.find((club) => club.players.some((player) => player.was === key));
+    if (destination?.id !== to) {
+      notice.textContent = `This move would leave a team with fewer than ${MIN_ROSTER} players.`;
+      notice.hidden = false;
+      return;
+    }
+    store.set("roster", edits);
+    teams = next;
+    rosters(to);
+  };
   const range = (k, label) => el("label", {}, el("span", {}, `${label}: `, el("b", {}, p[k])), el("input", { type: "range", min: 25, max: 99, value: p[k], oninput: (e) => { set[k] = +e.target.value; e.target.previousSibling.lastChild.textContent = e.target.value; } }));
   const swatch = (list, k) => chips(look[k], list.map((c, i) => [i, el("span", { style: { display: "inline-block", width: "1.6em", height: "1.6em", "border-radius": "50%", background: c } })]), (v) => { look[k] = v; set.look = look; });
   show(head(p.name, () => rosters(t.id)), el("div", { class: "two" }, el("div", { class: "panel options" },
     el("label", {}, "Name", el("input", { type: "text", maxLength: 32, value: p.name, oninput: (e) => { set.name = e.target.value.trim() || key; } })), el("label", {}, "Number", el("input", { type: "text", inputMode: "numeric", maxLength: 2, value: p.number, oninput: (e) => { set.number = e.target.value.replace(/\D/g, ""); } })),
-    el("label", {}, "Team", el("select", { onchange: (e) => { to = e.target.value; } }, teams.map((x) => el("option", { value: x.id, selected: x === t }, `${x.city} ${x.name}`)))),
+    el("label", {}, "Team", el("select", { disabled: atMinimum, onchange: (e) => { to = e.target.value; notice.hidden = true; } }, teams.map((x) => el("option", { value: x.id, selected: x === t }, `${x.city} ${x.name}`)))),
+    atMinimum && el("p", { class: "note" }, `Each team needs at least ${MIN_ROSTER} players. Move someone here before moving this player out.`),
     el("div", { class: "field" }, "Skin", swatch(TONES, "tone")), el("div", { class: "field" }, "Hair colour", swatch(HAIR_COLORS, "hairColor")),
     el("div", { class: "field" }, "Hair", chips(look.hair, HAIR.map((x, i) => [i, x]), (v) => { look.hair = v; set.look = look; })), el("div", { class: "field" }, "Beard", chips(look.beard, BEARDS.map((x, i) => [i, x]), (v) => { look.beard = v; set.look = look; })), el("div", { class: "field" }, "Headband", chips(look.band, [[false, "No"], [true, "Yes"]], (v) => { look.band = v; set.look = look; }))),
   el("div", { class: "panel options" }, range("overall", "Overall"), range("three", "Three-pointers"), range("mid", "Mid-range"), range("finish", "Finishing"), range("dunk", "Dunking"), range("handle", "Ball handling"), range("pass", "Passing"), range("speed", "Speed"), range("jump", "Jumping"), range("strength", "Strength"), range("defence", "Defence"), range("steal", "Stealing"), range("block", "Blocking"), range("rebound", "Rebounding"), range("stamina", "Stamina"))),
-  el("div", { class: "row end" }, button("Put him back as he was", () => { const all = store.get("roster", {}); delete all[key]; store.set("roster", all); applyRoster(); rosters(t.id); }), button("Save", () => { const all = store.get("roster", {}); all[key] = { set, team: to }; store.set("roster", all); applyRoster(); rosters(to); }, "main")));
+  notice,
+  el("div", { class: "row end" }, button("Put him back as he was", () => { const all = store.get("roster", {}); delete all[key]; store.set("roster", all); applyRoster(); rosters(t.id); }), button("Save", save, "main")));
 }
 
 // ---- Season -----------------------------------------------------------------------------------------------------
 
+function clearSeason() {
+  store.drop(seasonKey);
+  const legacy = store.get("season", null);
+  if (legacy && seasonMatchesLeague(legacy, teams)) store.drop("season");
+  season = null;
+  seasonScreen();
+}
+
 function seasonScreen() {
   if (!season) {
     let mine = setup.home, games = 29; const pick = el("select", { onchange: (e) => { mine = e.target.value; } }, teams.map((x) => el("option", { value: x.id, selected: x.id === mine }, `${x.city} ${x.name} · ${x.rating}`)));
-    return show(head("New season", home), el("div", { class: "options panel" }, el("label", {}, "Your team", pick), el("div", { class: "field" }, "Length", chips(games, [[14, "14 games"], [29, "29 games"], [58, "58 games"]], (v) => { games = v; })), el("p", { class: "note" }, "The best eight in each conference make the playoffs. You can simulate any game you'd rather not play.")), el("div", { class: "row end" }, button("Start the season", () => { season = newSeason(teams, mine, games); store.set("season", season); seasonScreen(); }, "main")));
+    return show(head("New season", home), el("div", { class: "options panel" }, el("label", {}, "Your team", pick), el("div", { class: "field" }, "Length", chips(games, [[14, "14 games"], [29, "29 games"], [58, "58 games"]], (v) => { games = v; })), el("p", { class: "note" }, "The best eight in each conference make the playoffs. You can simulate any game you'd rather not play.")), el("div", { class: "row end" }, button("Start the season", () => { season = newSeason(teams, mine, games); store.set(seasonKey, season); seasonScreen(); }, "main")));
   }
   const me = team(season.mine), next = today(season), out = isOut(season), all = standings(season, teams), mine = all.find((x) => x.id === season.mine), round = season.playoffs?.length;
   const table = (c) => el("div", { class: "panel" }, el("h3", {}, c === "E" ? "East" : "West"), el("table", {}, el("thead", {}, el("tr", {}, ["Team", "W", "L", "+/−"].map((x) => el("th", {}, x)))), el("tbody", {}, standings(season, teams, c).map((x, i) => el("tr", { class: x.id === season.mine ? "me" : null, style: i === 7 ? { "border-bottom": "2px solid var(--hot)" } : {} }, el("td", {}, `${i + 1}. ${x.team.city} ${x.team.name}`), el("td", {}, x.w), el("td", {}, x.l), el("td", {}, (x.diff > 0 ? "+" : "") + x.diff))))));
-  const go = (n) => { for (let i = 0; i < n && !season.champion; i++) finishDay(season, teams); store.set("season", season); seasonScreen(); };
+  const go = (n) => { for (let i = 0; i < n && !season.champion; i++) finishDay(season, teams); store.set(seasonKey, season); seasonScreen(); };
   const foe = next && team(next.home === season.mine ? next.away : next.home);
   const bracket = season.playoffs?.length ? el("div", { class: "two" }, season.playoffs.map((r, i) => el("div", { class: "panel" }, el("h3", {}, ROUNDS[i]), r.map((g) => el("div", { class: "game" + ([g.home, g.away].includes(season.mine) ? " me" : "") }, `${team(g.away).name} at ${team(g.home).name}`, el("b", {}, g.score ? `${g.score[1]}–${g.score[0]}` : "")))))) : null;
-  show(head(`${me.city} ${me.name}`, home, button("End this season", () => { if (confirm("End this season and lose its results?")) { season = null; store.drop("season"); seasonScreen(); } })),
+  show(head(`${me.city} ${me.name}`, home, button("End this season", () => { if (confirm("End this season and lose its results?")) clearSeason(); })),
     el("div", { class: "club", style: colors(me) }, el("small", {}, round ? ROUNDS[round - 1] : `Game ${Math.min(season.day + 1, season.days.length)} of ${season.days.length} · ${mine.w}–${mine.l}`), el("h2", {}, season.champion ? (season.champion === season.mine ? "Champions!" : `${team(season.champion).city} ${team(season.champion).name} win the title`) : out ? "Your season is over" : `${next.home === season.mine ? "Home to" : "Away at"} the ${foe.city} ${foe.name}`)), el("br"),
-    el("div", { class: "row" }, next && button("Play", () => start("season", team(next.home), team(next.away), [next.home === season.mine ? 0 : 1]), "main"), !season.champion && button(next ? "Simulate this game" : "Simulate", () => go(1)), !season.playoffs && button("Simulate five", () => go(5)), out && !season.champion && button("Play it out", () => go(4)), season.champion && button("Start another", () => { season = null; store.drop("season"); seasonScreen(); }, "main")), el("br"),
+    el("div", { class: "row" }, next && button("Play", () => start("season", team(next.home), team(next.away), [next.home === season.mine ? 0 : 1]), "main"), !season.champion && button(next ? "Simulate this game" : "Simulate", () => go(1)), !season.playoffs && button("Simulate five", () => go(5)), out && !season.champion && button("Play it out", () => go(4)), season.champion && button("Start another", clearSeason, "main")), el("br"),
     next && gameOptions((k) => (v) => { setup[k] = v; store.set("setup", setup); }, true), bracket, bracket && el("br"), el("div", { class: "two" }, table("E"), table("W")));
 }
 
@@ -229,6 +303,7 @@ function drawHud() {
 let was = [{}, {}], then = performance.now();
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min(0.25, (now - then) / 1000); then = now; menus.poll(now); if (!stage || !game) return;
+  if (input.pressedStart(game.humans.length)) input.onPause();
   let read = false;
   stage.frame(dt, {
     paused: paused || document.hidden,
@@ -238,7 +313,6 @@ function loop(now) {
   if (stage.pending && (!prefs.replays || attract)) stage.pending = null;
   stage.thumbs = !attract && hud.classList.contains("touching");
   if (!hud.hidden && !attract) drawHud(); else if (attract && game.phase === "final") demo();
-  if (paused && input.pad(0)?.start && !input.wasStart) resume(); if (paused) input.wasStart = !!input.pad(0)?.start;
   sound.mood = game.period >= game.quarters && Math.abs(game.score[0] - game.score[1]) < 6 ? 0.9 : 0.3; sound.tick(dt);
 }
 
@@ -251,7 +325,9 @@ const scoreline = () => el("div", { class: "final" }, el("div", { class: "club",
 function pause() {
   if (attract || paused || !game || hud.hidden || game.phase === "final") return; if (stage.replay) return stage.skipReplay();
   paused = true; input.playing = false; sound.hush(true); window.speechSynthesis?.cancel(); document.body.classList.remove("playing");
-  show(head("Paused", null), game.practice ? el("p", { class: "note" }, `${made} of ${tried} made`) : scoreline(), el("div", { class: "row" }, button("Carry on", resume, "main"), button("Settings", () => settings(() => { paused = false; pause(); })), button(mode === "season" ? "Leave (the game won't count)" : "Leave the game", quit)), el("br"), game.practice ? el("span") : el("div", { class: "two" }, box(1), box(0)));
+  const carryOn = button("Carry on", resume, "main");
+  carryOn.dataset.menuBack = "";
+  show(head("Paused", null), game.practice ? el("p", { class: "note" }, `${made} of ${tried} made`) : scoreline(), el("div", { class: "row" }, carryOn, button("Settings", () => settings(() => { paused = false; pause(); })), button(mode === "season" ? "Leave (the game won't count)" : "Leave the game", quit)), el("br"), game.practice ? el("span") : el("div", { class: "two" }, box(1), box(0)));
 }
 function resume() { paused = false; input.playing = true; input.keys.clear(); sound.hush(false); document.body.classList.add("playing"); ui.replaceChildren(); document.activeElement?.blur(); }
 function quit() { input.playing = false; paused = false; wake?.release?.(); wake = null; if (document.fullscreenElement) document.exitFullscreen?.(); const back = mode === "season" ? seasonScreen : home; attract = false; demo(); back(); }
@@ -259,7 +335,7 @@ input.onPause = () => (paused ? resume() : pause()); $(".pause").addEventListene
 
 function over() {
   input.playing = false; hud.hidden = true; document.body.classList.remove("playing"); wake?.release?.(); wake = null;
-  const kind = mode, [h, a] = game.teams, side = game.humans[0]; if (kind === "season") { finishDay(season, teams, [...game.score]); store.set("season", season); }
+  const kind = mode, [h, a] = game.teams, side = game.humans[0]; if (kind === "season") { finishDay(season, teams, [...game.score]); store.set(seasonKey, season); }
   const best = game.squads.flat().sort((x, y) => value(y) - value(x))[0], won = side !== undefined && game.score[side] > game.score[1 - side];
   show(head(game.humans.length === 1 ? (won ? "You win!" : "You lost this one") : "Full time", null), scoreline(), el("p", {}, "Player of the game: ", el("b", {}, best.data.name), ` · ${many(best.stats.pts, "point")}, ${many(best.stats.reb, "rebound")}, ${many(best.stats.ast, "assist")}`), el("div", { class: "row" }, kind === "season" ? button("Back to the season", quit, "main") : button("Play again", () => start("quick", h, a, game.humans), "main"), kind !== "season" && button("Other teams", () => { quit(); versus(); }), kind !== "season" && button("Main menu", quit)), el("br"), el("div", { class: "two" }, box(1), box(0)));
 }

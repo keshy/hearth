@@ -22,9 +22,9 @@ export class Menu {
   constructor(root, input) {
     this.root = root; this.input = input; this.held = {}; this.next = 0;
     addEventListener("keydown", (e) => {
-      if (input.playing || !root.childElementCount) return;
+      if (e.defaultPrevented || input.playing || !root.childElementCount) return;
       const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-      if (way) { if (this.move(...way)) e.preventDefault(); } else if (["Escape", "GoBack", "BrowserBack"].includes(e.key) && this.back()) e.preventDefault();
+      if (way) { if (this.move(...way)) e.preventDefault(); } else if (!e.repeat && ["Escape", "GoBack", "BrowserBack"].includes(e.key) && this.back()) e.preventDefault();
     });
     addEventListener("pointerdown", () => document.body.classList.remove("nav"));
   }
@@ -42,7 +42,7 @@ export class Menu {
   /** Left and right change a list's choice, unless there's a button right beside it. */
   sideways(at) { return !!at.closest(".pick"); }
   nudge(at, d) { at.value = +at.value + d * (at.max - at.min > 10 ? 1 : 0.05); at.dispatchEvent(new Event("input", { bubbles: true })); return true; }
-  back() { const b = this.root.querySelector("button.back"); b?.click(); return !!b; }
+  back() { const b = this.root.querySelector("button.back, button[data-menu-back]"); b?.click(); return !!b; }
 
   /** Reads the first gamepad. Called every frame. */
   poll(now) {

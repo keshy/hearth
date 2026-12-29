@@ -18,6 +18,16 @@ export function newSeason(teams, mine, games = 29, seed = Date.now()) {
 
 export const today = (s) => (s.playoffs ? s.playoffs.at(-1)?.find((g) => !g.score && [g.home, g.away].includes(s.mine)) : s.days[s.day]?.find((g) => [g.home, g.away].includes(s.mine))) ?? null;
 
+/** A saved season can only run with all the teams in its schedule. */
+export function seasonMatchesLeague(season, teams) {
+  const ids = new Set(teams.map((team) => team.id));
+  if (!ids.has(season.mine) || (season.champion && !ids.has(season.champion))) return false;
+  const playoffs = season.playoffs ?? [];
+  if (!Array.isArray(season.days) || !season.days.length || !Array.isArray(playoffs)) return false;
+  return [...season.days, ...playoffs].every((round) => Array.isArray(round) &&
+    round.every((game) => game && ids.has(game.home) && ids.has(game.away)));
+}
+
 /** A believable score for a game nobody watched. */
 export function quickResult(home, away, r) {
   const bell = () => r() + r() + r() - 1.5, base = 112 + bell() * 12, gap = (home.rating - away.rating) * 2.1 + 2.4 + bell() * 17;

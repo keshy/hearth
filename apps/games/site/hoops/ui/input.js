@@ -11,7 +11,7 @@ const HOLD = 0.2;
 
 export class Input {
   constructor(touchRoot) {
-    this.keys = new Set(); this.touch = { x: 0, y: 0 }; this.taps = new Set(); this.once = new Set(); this.live = false; this.fresh = false; this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.root = touchRoot; this.okAt = 0;
+    this.keys = new Set(); this.touch = { x: 0, y: 0 }; this.taps = new Set(); this.once = new Set(); this.live = false; this.padReady = [false, false]; this.wasStart = false; this.kind = matchMedia("(pointer: coarse)").matches ? "touch" : "keys"; this.root = touchRoot; this.okAt = 0;
     addEventListener("keydown", (e) => {
       const k = KEYS[e.code] ?? (e.key === "Enter" ? "ok" : null);
       if (e.repeat || !this.playing) return;
@@ -19,13 +19,16 @@ export class Input {
       if (!k) return;
       e.preventDefault(); this.use("keys"); this.keys.add(k); if (k === "ok") this.okAt = performance.now();
     });
-    addEventListener("keyup", (e) => { const k = KEYS[e.code] ?? (e.key === "Enter" ? "ok" : null); if (!k) return; this.keys.delete(k); if (k === "ok" && this.playing && performance.now() - this.okAt < HOLD * 1000) this.once.add("pass"); });
+    addEventListener("keyup", (e) => { const k = KEYS[e.code] ?? (e.key === "Enter" ? "ok" : null); if (!k) return; const held = this.keys.delete(k); if (held && k === "ok" && this.playing && performance.now() - this.okAt < HOLD * 1000) this.once.add("pass"); });
     addEventListener("blur", () => this.keys.clear());
     this.bindTouch();
   }
 
   get playing() { return this.live; }
-  set playing(on) { this.fresh = on && !this.live; this.live = on; }
+  set playing(on) {
+    if (on && !this.live) this.padReady.fill(false);
+    this.live = on;
+  }
 
   use(kind) { if (this.kind !== kind) { this.kind = kind; this.onKind?.(kind); } }
 
@@ -49,13 +52,25 @@ export class Input {
     return { x: dz(p.axes[0] ?? 0) + (on(15) - on(14)), y: -dz(p.axes[1] ?? 0) + (on(12) - on(13)), shoot: on(0), pass: on(1), steal: on(2), cross: on(3), sprint: on(7) || on(5) || on(6), change: on(4), start: on(9), any: p.buttons.some((b) => b.pressed) || Math.hypot(p.axes[0] ?? 0, p.axes[1] ?? 0) > 0.4 };
   }
 
-  /** The buttons for player `n`. With two people, the first takes the keyboard or touch unless there are two pads. */
+  /** A Start press is counted once, even while the game is paused. */
+  pressedStart(players) {
+    const down = Boolean(this.pad(0)?.start || (players === 2 && this.pad(1)?.start));
+    const pressed = down && !this.wasStart;
+    this.wasStart = down;
+    return pressed;
+  }
+
+  /** The buttons for player `n`. A single pad in a two-person game goes to player two. */
   read(n, players, toCourt) {
-    const pads = [this.pad(0), this.pad(1)], own = players === 1 ? pads[0] : pads[1] ? pads[n] : n === 1 ? pads[0] : null, local = players === 1 || n === 0, k = (v) => local && this.keys.has(v), t = (v) => local && this.taps.has(v);
+    const pads = [this.pad(0), this.pad(1)];
+    const index = players === 2 && !pads[1] ? n - 1 : n;
+    const own = pads[index], local = players === 1 || n === 0, k = (v) => local && this.keys.has(v), t = (v) => local && this.taps.has(v);
     // A button still down from the menu isn't a shot.
-    if (own && this.fresh) { if (own.shoot || own.pass) own.shoot = own.pass = false; else this.fresh = false; }
+    if (own && !this.padReady[index]) {
+      this.padReady[index] = !own.shoot && !own.pass;
+      own.shoot = own.pass = false;
+    }
     if (own?.any) this.use("pad");
-    if (own?.start && !this.wasStart) this.onPause?.(); if (own) this.wasStart = own.start;
     let x = own?.x ?? 0, y = own?.y ?? 0;
     if (local) { x += k("right") - k("left") + this.touch.x; y += k("up") - k("down") + this.touch.y; }
     const size = Math.hypot(x, y); if (size > 1) { x /= size; y /= size; }
