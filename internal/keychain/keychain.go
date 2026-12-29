@@ -1,7 +1,7 @@
 // Package keychain reads a password from the Mac's login keychain.
 //
 // hearth usually runs as a service started at boot, outside the session of
-// the person who's logged in, and there the login keychain looks locked. So
+// the person who's logged in, and there the login keychain is locked or not looked in at all. So
 // when reading it directly fails, a one-off job in that session reads it and
 // hands it back through a pipe; it's never written to disk.
 package keychain
@@ -38,10 +38,8 @@ func Read(ctx context.Context, service string) (string, error) {
 	if v := strings.TrimSpace(string(out)); err == nil && v != "" {
 		return v, nil
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 44 { // errSecItemNotFound
-		return "", ErrNone
-	}
+	// Whatever it says: a service started at boot doesn't even search the login
+	// keychain, so "no such item" there means nothing.
 	return throughLogin(ctx, service)
 }
 
