@@ -54,11 +54,22 @@ export const app = {
     app.g = build(app.records, app.trees);
     app.me = app.profiles.find((p) => p.id === localStorage.getItem(ME)) || null;
     await app.checkLoops();
-    if (was !== JSON.stringify([app.records, app.trees, app.profiles, app.loops])) draw();
+    if (was !== JSON.stringify([app.records, app.trees, app.profiles, app.loops])) {
+      draw();
+      $("sheet").dispatchEvent(new Event("vamsam:refresh"));
+    }
   },
   async checkLoops() {
-    const keys = [...app.g.people.values()].flatMap((p) => clipsOf(p.loop)), found = {};
-    for (let i = 0; i < keys.length; i += 200) Object.assign(found, await loopStates(keys.slice(i, i + 200)).catch(() => ({})));
+    const keys = [...new Set([...app.g.people.values()].flatMap((p) => clipsOf(p.loop)))], found = {};
+    for (let i = 0; i < keys.length; i += 200) {
+      const batch = keys.slice(i, i + 200);
+      try {
+        Object.assign(found, await loopStates(batch));
+      } catch {
+        // A connection failure doesn't mean the clip or its job disappeared.
+        for (const key of batch) if (app.loops[key]) found[key] = app.loops[key];
+      }
+    }
     app.loops = found;
     // Once the new loops are in, the ones they replace can go.
     for (const p of app.g.people.values()) {

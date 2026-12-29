@@ -100,8 +100,8 @@ export async function startLoop(key, still, prompt) {
 export const loopDone = (key) => wait("/_api/video/jobs", key, "videos", 25);
 export async function loopStates(keys) {
   if (!keys.length) return {};
-  const res = await fetch(`/_api/video/jobs?keys=${keys.join(",")}`, { cache: "no-store" });
-  return res.ok ? (await res.json()).videos || {} : {};
+  const res = await ok(await fetch(`/_api/video/jobs?keys=${keys.join(",")}`, { cache: "no-store" }), "couldn't check the moving portraits");
+  return (await res.json()).videos || {};
 }
 
 // ---------- voices ----------
