@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0a0b0f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Hardwood · Game Room</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="court" aria-label="Basketball game"></canvas>
+
+  <div id="hud" hidden>
+    <div class="bug" aria-label="Score">
+      <div class="side" data-team="1"><b class="short"></b><span class="pts">0</span></div>
+      <div class="side" data-team="0"><b class="short"></b><span class="pts">0</span></div>
+      <div class="when"><span class="period">Q1</span><span class="clock">0:00</span></div>
+      <span class="shotclock">24</span>
+    </div>
+    <button class="pause" aria-label="Pause">❚❚</button>
+    <div class="meter"><i class="zone"></i><i class="fill"></i></div>
+    <div class="verdict"></div>
+    <div class="ticker" aria-live="polite"></div>
+    <div class="banner"></div>
+    <div class="who"><b></b><span></span><i><em></em></i></div>
+    <div class="replay">REPLAY <small>tap to skip</small></div>
+    <div class="touch">
+      <div class="stick-zone"><div class="stick"><div class="knob"></div></div></div>
+      <button data-do="sprint" class="b-sprint">Sprint</button>
+      <button data-do="cross" class="b-cross"><span class="att">Cross</span><span class="def">Switch</span></button>
+      <button data-do="pass" class="b-pass"><span class="att">Pass</span><span class="def">Steal</span></button>
+      <button data-do="shoot" class="b-shoot"><span class="att">Shoot</span><span class="def">Block</span></button>
+    </div>
+  </div>
+
+  <main id="ui"></main>
+  <noscript><p class="note">Hardwood needs JavaScript and WebGL.</p></noscript>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

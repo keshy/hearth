@@ -1,0 +1,13 @@
+Hardwood: where the assets come from
+
+Player body: built by tools/hoops/build-body.mjs from the MakeHuman base mesh, shape targets, skeleton
+and skin weights (makehumancommunity.org), released under CC0 1.0.
+
+Player movement: the data used in this project was obtained from mocap.cs.cmu.edu. The database was
+created with funding from NSF EIA-0196217. (BVH conversion by Bruce Hahne, cgspeed.com.)
+
+3D engine: three.js, MIT licence.
+
+Jerseys, courts, arena, sounds and the game itself are original. Team and player names are used as
+plain facts, for private use at home; there are no official logos or uniforms here, and the game isn't
+connected with or endorsed by the NBA, its teams or its players.

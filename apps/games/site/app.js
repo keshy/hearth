@@ -13,6 +13,9 @@ const GAME = Object.fromEntries(GAMES.map((g) => [g.id, g]));
 // Games with their own page instead of a shared room.
 const SOLO = [
   { id: "cricket", name: "Cricket", emoji: "🏏", href: "cricket/", players: "1–2 players · vs computer or online", room: (id) => `cricket/#online/${id}`, blurb: "Broadcast-style T20, ODI and Test cricket: bat, bowl, set fields, run a tournament." },
+  { id: "hoops", name: "Hardwood", emoji: "🏀", href: "hoops/", players: "1–2 players · vs computer", blurb: "Five-on-five basketball with every NBA team: quick games, a full season and shooting practice." },
+  // Its matches run in the host's browser, so one whose host has gone can't be joined.
+  { id: "strike", name: "Strike Force", emoji: "🎯", href: "strike/", players: "1–8 people · bots fill the teams", room: () => "strike/", hostRuns: true, blurb: "Tactical team shooter: defuse bombs and rescue hostages, with bots or everyone in the house." },
 ];
 const AVATARS = ["🦁", "🐯", "🐼", "🦊", "🐸", "🐵", "🦄", "🐙", "🐢", "🦖", "🐝", "🦉", "🐬", "🐧", "🐨", "🚀", "⚡", "🌟"];
 const BOTS = ["🤖 Robo", "🤖 Chip", "🤖 Bolt", "🤖 Pixel", "🤖 Gizmo"];
@@ -106,7 +109,7 @@ function lobby() {
       if (!list.length) { rooms.replaceChildren(el("p", { class: "empty" }, "No games yet. Start one and tell everyone the code!")); return; }
       rooms.replaceChildren(...list.map((r) => {
         const g = GAME[r.game] || SOLO.find((s) => s.id === r.game && s.room);
-        if (!g) return null;
+        if (!g || (g.hostRuns && !r.players.some((p) => p.id === r.host && p.online))) return null;
         const open = r.status === "waiting" && r.players.length < r.max;
         return el("a", { class: "room-row", href: g.room ? g.room(r.id) : `#/r/${r.id}` },
           el("span", { class: "room-emoji" }, g.emoji),

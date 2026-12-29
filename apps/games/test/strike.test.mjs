@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAPS, mapById } from "../site/js/data/maps.js";
-import { WEAPONS, maxReserve } from "../site/js/data/weapons.js";
-import { COUNTRIES, unitById } from "../site/js/data/units.js";
-import { World, move, PLAYER, U } from "../site/js/sim/world.js";
-import { Bots, SKILL } from "../site/js/sim/bots.js";
-import { BOT_NAMES, STYLES, styleOf, playing } from "../site/js/sim/characters.js";
-import { Game, TICK, EMPTY_CMD, hitBody, forward } from "../site/js/sim/game.js";
+import { MAPS, mapById } from "../site/strike/js/data/maps.js";
+import { WEAPONS, maxReserve } from "../site/strike/js/data/weapons.js";
+import { COUNTRIES, unitById } from "../site/strike/js/data/units.js";
+import { World, move, PLAYER, U } from "../site/strike/js/sim/world.js";
+import { Bots, SKILL } from "../site/strike/js/sim/bots.js";
+import { BOT_NAMES, STYLES, styleOf, playing } from "../site/strike/js/sim/characters.js";
+import { Game, TICK, EMPTY_CMD, hitBody, forward } from "../site/strike/js/sim/game.js";
 
 const cmd = (o = {}) => ({ ...EMPTY_CMD, ...o });
 const run = (g, secs, each) => { for (let t = 0; t < secs; t += TICK) { each?.(); g.step(); } };
@@ -435,7 +435,7 @@ test("aiming: yaw 0 looks north", () => {
 
 // ---------- playing over the network ----------
 
-import { HostSession, ClientSession } from "../site/js/net/session.js";
+import { HostSession, ClientSession } from "../site/strike/js/net/session.js";
 
 // A stand-in for the server's live relay: same messages, delivered at once.
 class Relay {
