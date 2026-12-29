@@ -1,7 +1,7 @@
 // Reading what the models send back, and cutting speech into pieces.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aloneIn, jsonIn, loopPrompt, lookUp, soFar, whyNot } from "../site/js/ask.js";
+import { actPrompt, aloneIn, jsonIn, loopPrompt, lookUp, soFar, whyNot } from "../site/js/ask.js";
 import { build } from "../site/js/model.js";
 import { pieces } from "../site/js/speak.js";
 
@@ -51,4 +51,10 @@ test("a refusal is put in plain words", () => {
   assert.match(whyNot("the video model declined: Support codes: 15236754"), /famous/);
   assert.match(whyNot("the video model declined: Support codes: 64151117"), /turned it down/);
   assert.equal(whyNot("no video came back"), "no video came back");
+});
+
+test("the speaking clip has expressions, and leaves the lips and any children out", () => {
+  const all = actPrompt({ manner: "Raises one eyebrow. Holds the baby close." }, "photo");
+  assert.match(all, /nod.*eyebrows.*lips stay gently together.*Raises one eyebrow\..*returns to the opening pose/s);
+  assert.doesNotMatch(all, /baby/);
 });

@@ -30,7 +30,7 @@ export function createSpeaker({ onLevel = () => {}, onState = () => {} } = {}) {
   // working after the microphone has been used.
   const audio = new Audio();
   audio.preload = "auto";
-  let run = 0, raf = 0, ready = false, mouth = null, clock = () => 0;
+  let run = 0, raf = 0, ready = false, talking = false, mouth = null, clock = () => 0;
 
   // Browsers only let sound start from a tap; call this in one.
   function unlock() {
@@ -84,7 +84,7 @@ export function createSpeaker({ onLevel = () => {}, onState = () => {} } = {}) {
     if (navigator.audioSession) navigator.audioSession.type = "playback";
     cancelAnimationFrame(raf);
     let on = false;
-    const begin = () => { if (!on && mine === run) { on = true; onState(true); meter(); } };
+    const begin = () => { if (!on && mine === run) { on = talking = true; onState(true); meter(); } };
     try {
       const fetchPart = (i) => { const c = clip(p, own, parts[i]); c.catch(() => {}); return c; };
       let next = fetchPart(0);
@@ -96,7 +96,7 @@ export function createSpeaker({ onLevel = () => {}, onState = () => {} } = {}) {
         await play(c, mine);
       }
     } finally {
-      if (mine === run) { cancelAnimationFrame(raf); mouth = null; onLevel(0); onState(false); }
+      if (mine === run) { cancelAnimationFrame(raf); mouth = null; talking = false; onLevel(0); onState(false); }
     }
   }
   function stop() {
@@ -106,8 +106,10 @@ export function createSpeaker({ onLevel = () => {}, onState = () => {} } = {}) {
     globalThis.speechSynthesis?.cancel();
     cancelAnimationFrame(raf);
     mouth = null;
+    talking = false;
     onLevel(0);
     onState(false);
   }
-  return { speak, stop, unlock, shape };
+  // talking is true from the first word to the last, pauses and all.
+  return { speak, stop, unlock, shape, talking: () => talking };
 }

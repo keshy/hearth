@@ -2,7 +2,7 @@
 // that can be done with them.
 import { personRow } from "./row.js";
 import { $, busy, button, el, icon, sure, toast } from "./dom.js";
-import { addRelative, goodDate, isChild, isDead, linkRelative, PLAIN, RELATIVES, unlink, years } from "./model.js";
+import { addRelative, clipsOf, goodDate, isChild, isDead, linkRelative, PLAIN, RELATIVES, unlink, years } from "./model.js";
 import { nameMatch, partSteps } from "./match.js";
 import { lookUp, writeStory } from "./ask.js";
 import { portrait } from "./portrait.js";
@@ -190,7 +190,7 @@ async function remove(app, p) {
   await app.commit(p.all.map((id) => ({ id, gone: true })));
   for (const r of raw) {
     [r.photo?.key, r.photo?.thumb, r.photo?.oil, r.photo?.still].forEach(dropPhoto);
-    [r.loop?.idle, r.loop?.talk, r.loop?.was?.idle, r.loop?.was?.talk, r.voice?.clip].forEach(dropClip);
+    [...clipsOf(r.loop), r.voice?.clip].forEach(dropClip);
     localStorage.removeItem(`vamsam.talk.${r.id}`);
   }
   toast(`${p.name || "They"} was removed, with their photos and recordings.`);

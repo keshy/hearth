@@ -1,8 +1,8 @@
 // The portrait studio. A photo is enough; movement and a voice are there for
 // whoever wants them.
 import { $, busy, button, el, icon, sure, toast } from "./dom.js";
-import { isChild, isDead } from "./model.js";
-import { loopPrompt, notice, OIL, whyNot } from "./ask.js";
+import { clipsOf, isChild, isDead } from "./model.js";
+import { actPrompt, loopPrompt, notice, OIL, whyNot } from "./ask.js";
 import { base64, canRecord, framesOf, openImage, portraits, recorder, speechOf, stillFor } from "./media.js";
 import { createSpeaker } from "./speak.js";
 import { clipURL, dropClip, dropPhoto, dropVoice, makeVoice, paintPicture, photoURL, putClip, putPhoto, startLoop, voices } from "./store.js";
@@ -11,16 +11,17 @@ import { linkField } from "./link.js";
 
 const stamp = () => Date.now().toString(36);
 
-// notMade says why a loop is missing, and offers to make it again.
-export function notMade(app, p, done = () => {}) {
-  const st = app.loopState(p);
+// notMade says why a loop is missing, and offers to make it again. act is the
+// clip for when they speak.
+export function notMade(app, p, done = () => {}, act = false) {
+  const st = act ? app.actState(p) : app.loopState(p);
   if (st?.state !== "error") return null;
   const again = p.photo?.still && !isChild(p) && button("Try again", () => busy(again, "Starting…", async () => {
-    await startLoop(p.loop.idle, p.photo.still, loopPrompt(p, p.photo.oil ? "oil" : "photo"));
+    await startLoop(act ? p.loop.act : p.loop.idle, p.photo.still, (act ? actPrompt : loopPrompt)(p, p.photo.oil ? "oil" : "photo"));
     await app.refresh();
     done();
   }));
-  return el("div", { class: "note not-made" }, el("p", { text: `The moving portrait wasn't made. ${whyNot(st.error)}` }), again);
+  return el("div", { class: "note not-made" }, el("p", { text: `${act ? "Their expressions weren't" : "The moving portrait wasn't"} made. ${whyNot(st.error)}` }), again);
 }
 
 export function studio(app, person, tab = "photo") {
@@ -86,7 +87,7 @@ export function studio(app, person, tab = "photo") {
 
   function wipe(photo, loop) {
     [photo?.key, photo?.thumb, photo?.oil, photo?.still].forEach(dropPhoto);
-    [loop?.idle, loop?.talk, loop?.was?.idle, loop?.was?.talk].forEach(dropClip);
+    clipsOf(loop).forEach(dropClip);
   }
 
   // ---------- movement ----------
@@ -124,11 +125,30 @@ export function studio(app, person, tab = "photo") {
       // Until the new one is ready the portrait goes on moving as it did.
       const good = now.loop && (app.loop(now) ? (app.loops[now.loop.idle]?.state === "done" ? { idle: now.loop.idle, talk: now.loop.talk } : now.loop.was) : null);
       if (good) loop.was = good;
+      // Expressions made from the same picture still fit.
+      if (now.loop?.act && !!now.photo.oil === oil) Object.assign(loop, { act: now.loop.act, ...(now.loop.actWas && { actWas: now.loop.actWas }) });
+      else [now.loop?.act, now.loop?.actWas].forEach(dropClip);
       await app.commit([{ id: p.id, set: { photo, loop, manner: now.manner } }]);
       gone.forEach((k) => k && dropPhoto(k));
       show("move");
     }), "primary");
-    return [portrait(app, p), notMade(app, p, () => show("move")), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("div", { class: "row end" }, cost, go)];
+    return [portrait(app, p), notMade(app, p, () => show("move")), look, el("label", {}, "How do they move? (if you like)", manner), el("div", { class: "row wrap" }, watch, file), linkField({ want: "recording", label: "Or paste a link to a video", use: (f, say) => { say("Watching…"); return study(f); } }), el("div", { class: "row end" }, cost, go), ...acting(p)];
+  }
+
+  // The clip for when they speak: nods, eyebrows and glances, lips together.
+  function acting(p) {
+    const st = app.actState(p), making = st && (st.state === "queued" || st.state === "filming");
+    const go = button([icon("wand"), app.act(p) ? "Make them again" : "Add expressions"], () => busy(go, "Starting…", async () => {
+      const now = get(), photo = { ...now.photo }, t = stamp(), key = `act-${p.id}-${t}`;
+      if (!photo.still) { photo.still = `still-${p.id}-${t}`; await putPhoto(photo.still, await stillFor(await openImage(photoURL(photo.oil || photo.key)))); }
+      await startLoop(key, photo.still, actPrompt(now, photo.oil ? "oil" : "photo"));
+      const was = [now.loop?.act, now.loop?.actWas].find((k) => app.loops[k]?.state === "done");
+      await app.commit([{ id: p.id, set: { photo, loop: { ...now.loop, act: key, actWas: was } } }]);
+      show("move");
+    }));
+    return [el("h3", { text: "When they talk" }), el("p", { class: "quiet", text: app.act(p) ? "They nod, raise their eyebrows and glance about as they speak." : "Nods, raised eyebrows and glances as they speak, with their lips following the words." }),
+      making ? el("p", { class: "making" }, el("span", { class: "spin" }), "Learning their expressions. It takes a minute or two; you can close this and it carries on.") : notMade(app, p, () => show("move"), true),
+      !making && el("div", { class: "row end" }, el("small", { class: "quiet", text: "About $0.64, once. Playing it is free. Counts towards the 20 a day." }), go)];
   }
 
   // ---------- voice ----------
@@ -136,7 +156,7 @@ export function studio(app, person, tab = "photo") {
   // isn't kept: what stays is a voice that can say anything.
   function voiceTab() {
     const p = get(), first = p.name.split(/\s+/)[0], made = app.voiceOf(p), old = p.voice?.clip, frame = portrait(app, p), speaker = createSpeaker({ onLevel: (l) => frame.style.setProperty("--voice", l.toFixed(3)) });
-    const still = enliven(frame, speaker.shape);
+    const still = enliven(frame, speaker, app.act(p));
     let mic = null;
     leave = () => { still(); speaker.stop(); mic?.cancel(); mic = null; };
 

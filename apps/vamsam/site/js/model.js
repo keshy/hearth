@@ -13,6 +13,10 @@
 
 import { cleanHome } from "./home.js";
 
+// clipsOf lists every clip a portrait keeps: its usual loop, the one for when
+// it speaks (act), and those they're replacing. talk was an older kind.
+export const clipsOf = (loop) => [loop?.idle, loop?.act, loop?.actWas, loop?.talk, loop?.was?.idle, loop?.was?.talk].filter(Boolean);
+
 export const PLAIN = ["name", "aka", "sex", "born", "died", "dead", "place", "home", "work", "about", "story", "photo", "loop", "talk", "manner", "voice", "facts"];
 
 export function newId(now = Date.now()) {

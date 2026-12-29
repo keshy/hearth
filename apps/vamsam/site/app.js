@@ -1,7 +1,7 @@
 // Vamsam: the family tree. This file holds what's on screen and moves
 // between the views; the family itself is js/model.js, kept by js/store.js.
 import { $, button, el, icon, toast } from "./js/dom.js";
-import { birthYears, build, isDead, year, years } from "./js/model.js";
+import { birthYears, build, clipsOf, isDead, year, years } from "./js/model.js";
 import { kin } from "./js/kin.js";
 import { closeMap, openMap } from "./js/map.js";
 import { placeText } from "./js/home.js";
@@ -32,6 +32,12 @@ export const app = {
     }
     return "";
   },
+  // The clip that plays while they speak, if one's been made.
+  act(p) {
+    const key = [p.loop?.act, p.loop?.actWas].find((k) => k && app.loops[k]?.state === "done");
+    return key ? clipURL(key, app.loops[key].version) : "";
+  },
+  actState: (p) => (p.loop?.act ? app.loops[p.loop.act] : null),
   loopState: (p) => (p.loop?.idle ? app.loops[p.loop.idle] : null),
   photo: (p) => photoURL(p.photo?.oil || p.photo?.key),
   // The id their voice is kept under. Someone in two joined trees has several.
@@ -51,15 +57,18 @@ export const app = {
     if (was !== JSON.stringify([app.records, app.trees, app.profiles, app.loops])) draw();
   },
   async checkLoops() {
-    const keys = [...app.g.people.values()].flatMap((p) => [p.loop?.idle, p.loop?.talk, p.loop?.was?.idle, p.loop?.was?.talk]).filter(Boolean), found = {};
+    const keys = [...app.g.people.values()].flatMap((p) => clipsOf(p.loop)), found = {};
     for (let i = 0; i < keys.length; i += 200) Object.assign(found, await loopStates(keys.slice(i, i + 200)).catch(() => ({})));
     app.loops = found;
     // Once the new loops are in, the ones they replace can go.
     for (const p of app.g.people.values()) {
-      const { was, ...now } = p.loop || {};
-      if (was && [now.idle, now.talk].filter(Boolean).every((k) => found[k]?.state === "done")) {
+      const now = { ...p.loop }, made = (k) => found[k]?.state === "done";
+      if (now.was && [now.idle, now.talk].filter(Boolean).every(made)) delete now.was;
+      if (now.actWas && made(now.act)) delete now.actWas;
+      const old = clipsOf(p.loop).filter((k) => !clipsOf(now).includes(k));
+      if (old.length) {
         const owner = p.all.find((id) => app.g.raw.get(id).loop) || p.id;
-        saveSteps([{ id: owner, set: { loop: now } }]).then(() => [was.idle, was.talk].forEach(dropClip)).catch(() => {});
+        saveSteps([{ id: owner, set: { loop: now } }]).then(() => old.forEach(dropClip)).catch(() => {});
       }
     }
   },

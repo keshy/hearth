@@ -121,7 +121,7 @@ export function openTalk(app, p) {
     el("div", { class: "words" }, heard, says, ideas),
     el("form", { class: "say", onsubmit: (e) => { e.preventDefault(); loop = false; mic?.cancel(); mic = null; micB.classList.remove("live"); say({ text: input.value.trim() }); } }, micB, input, send),
     past.length ? button("Start over", (e) => { past = []; localStorage.removeItem(KEY); heard.textContent = says.textContent = ""; idea(starters); e.currentTarget.remove(); }, "text over") : "");
-  const still = enliven(frame, speaker.shape), lastWord = past.at(-1);
+  const still = enliven(frame, speaker, app.act(p)), lastWord = past.at(-1);
   if (lastWord) says.textContent = lastWord.text;
   idea(starters);
   box.hidden = false;
