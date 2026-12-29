@@ -243,3 +243,46 @@ test("a big family lays out quickly and without overlaps", () => {
   checkLayout(g, l, n);
   assert.ok(ms < 1500, `${ms} ms for ${n}`);
 });
+
+// Lines from parents to children that cross another family's.
+function crossed(l) {
+  const ls = l.families.flatMap((f, k) => f.kids.map((c) => ({ k, row: l.at.get(c).row, from: f.parents.reduce((s, p) => s + l.at.get(p).x, 0) / f.parents.length, to: l.at.get(c).x })));
+  return ls.reduce((n, a, i) => n + ls.slice(i + 1).filter((b) => a.k !== b.k && a.row === b.row && (a.from - b.from) * (a.to - b.to) < -1e-9).length, 0);
+}
+const everyone = (g) => g.list().map((p) => p.id);
+
+// Brothers and sisters who each marry into a family with parents, brothers
+// and sisters of its own, generation after generation.
+function inLaws(sibs, deep) {
+  const f = grower(), dad = f.first({ name: "Root", sex: "m" });
+  f.add(dad, "wife", "Root's wife");
+  let from = dad;
+  for (let d = 0; d < deep; d++) {
+    const kids = Array.from({ length: sibs }, (_, i) => f.add(from, i % 2 ? "daughter" : "son", `K${d}-${i}`));
+    for (const [i, k] of kids.entries()) { const m = f.add(k, i % 2 ? "husband" : "wife", `M${d}-${i}`), pa = f.add(m, "father", `F${d}-${i}`); f.add(pa, "wife", `N${d}-${i}`); f.add(m, "sister", `S${d}-${i}`); f.add(k, "son", `C${d}-${i}`); }
+    from = kids[1];
+  }
+  return f;
+}
+
+test("branches cross only when there's no other way", () => {
+  const two = inLaws(2, 1), three = inLaws(3, 1);
+  assert.equal(crossed(layout(two.g, everyone(two.g))), 0, "two in-law families go one on each side");
+  // A third has to come in over somebody. Trying every arrangement of this
+  // family shows two crossings is the least there can be.
+  assert.equal(crossed(layout(three.g, everyone(three.g))), 2);
+});
+
+test("people keep their places as the family grows", () => {
+  const f = inLaws(2, 3), before = layout(f.g, everyone(f.g)), some = f.g.list().find((p) => p.name === "M1-0").id;
+  const same = layout(f.g, everyone(f.g), { before: JSON.parse(JSON.stringify({ key: before.key, x: before.x })) });
+  assert.deepEqual([...same.at].map(([id, a]) => [id, a.row]), [...before.at].map(([id, a]) => [id, a.row]));
+  const f2 = f.add(some, "brother", "Someone new"), after = layout(f.g, everyone(f.g), { before });
+  checkLayout(f.g, after, f.g.list().length);
+  assert.ok(crossed(after) <= crossed(before) + 1);
+  const ids = [...before.at.keys()], rows = (l) => Map.groupBy(ids, (id) => l.at.get(id).row);
+  const order = (l) => [...rows(l).values()].map((r) => r.sort((a, b) => l.at.get(a).x - l.at.get(b).x).join());
+  assert.deepEqual(order(same), order(before));
+  if (crossed(after) >= crossed(before)) assert.deepEqual(order(after), order(before), "nobody changes places for nothing");
+  assert.ok(after.at.has(f2));
+});

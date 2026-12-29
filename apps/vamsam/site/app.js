@@ -95,9 +95,20 @@ function draw() {
   app.map?.changed();
 }
 
+// arrange keeps everyone where they stood on this device, as the family grows.
+// Only ids and places are kept, in the browser.
+function arrange(ids) {
+  const k = `vamsam.places.${app.tree}`;
+  let before = null;
+  try { before = JSON.parse(localStorage.getItem(k)); } catch { /* start afresh */ }
+  const lay = layout(app.g, ids, { before });
+  if (ids.length && lay.key !== before?.key) try { localStorage.setItem(k, JSON.stringify({ key: lay.key, x: lay.x })); } catch { /* full or private: it's only a convenience */ }
+  return lay;
+}
+
 function stage(people) {
   if (!app.scene) return;
-  const g = app.g, ids = people.map((p) => p.id), born = birthYears(g, people), lay = layout(g, ids);
+  const g = app.g, ids = people.map((p) => p.id), born = birthYears(g, people), lay = arrange(ids);
   const key = JSON.stringify([app.tree, ids]);
   // Names unknown to anyone's birth year stay on screen at every year.
   app.scene.show(people.map((p) => ({ id: p.id, name: p.name, years: years(p), thumb: photoURL(p.photo?.oil || p.photo?.thumb), film: app.loop(p), gone: isDead(p) })), lay, born, app.mine);

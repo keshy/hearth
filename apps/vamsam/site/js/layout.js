@@ -4,11 +4,15 @@
 // layout(g, ids) gives {at: Map id → {x, row}, families: [{parents, kids}],
 // couples: [[a, b]], rows}. x is in card widths, row 0 is the oldest.
 
-export function layout(g, ids) {
+import { untangle } from "./untangle.js";
+
+// before is an earlier answer's {key, x}. People stay where they stood then,
+// and make room for whoever is new; they only change places to save a crossing.
+export function layout(g, ids, { before = null, effort = 1 } = {}) {
   const here = new Set(ids);
   const P = (id) => g.get(id);
   const rel = (id, k) => P(id)[k].filter((x) => here.has(x));
-  if (!here.size) return { at: new Map(), families: [], couples: [], rows: 0 };
+  if (!here.size) return { at: new Map(), families: [], couples: [], rows: 0, key: "", x: {} };
 
   // Two people with a child stand together whether or not they're down as a couple.
   const beside = (id) => [...new Set([...rel(id, "partners"), ...rel(id, "children").flatMap((k) => rel(k, "parents"))])].filter((x) => x !== id);
@@ -143,9 +147,14 @@ export function layout(g, ids) {
     return n + ls.reduce((s, l) => s + Math.abs(l[1] - l[2]), 0) * 1e-3;
   };
 
+  const key = [...here].sort().map((id) => [id, P(id).born, rel(id, "parents").sort(), rel(id, "partners").sort()].join()).join(";");
+  const stood = (id) => before?.x?.[id], known = [...here].filter((id) => Number.isFinite(stood(id))).length;
+  const steady = known > 0 && known >= here.size / 2, same = steady && before.key === hash(key);
+
   let best = null;
   const keep = () => { const c = crossings(); if (!best || c < best.c - 1e-9) best = { c, x: new Map(x), order: order.map((o) => [...o]), members: new Map([...members].map(([k, v]) => [k, [...v]])) }; };
-  const rounds = here.size > 250 ? 10 : 24;
+  const rounds = steady ? 0 : here.size > 250 ? 10 : 24;
+  if (steady) resume();
   for (let i = 0; i < rounds; i++) {
     const dir = i % 2 ? "down" : "up";
     const seq = dir === "up" ? order.keys() : [...order.keys()].reverse();
@@ -163,11 +172,40 @@ export function layout(g, ids) {
     }
     keep();
   }
-  x.clear(); best.x.forEach((v, k) => x.set(k, v));
-  order.forEach((_, i) => { order[i] = best.order[i]; });
-  best.members.forEach((v, k) => members.set(k, v));
+  if (best) {
+    order.forEach((_, i) => { order[i] = best.order[i]; });
+    best.members.forEach((v, k) => members.set(k, v));
+  }
+  const byParents = new Map();
+  for (const id of [...here].sort(eldestFirst)) {
+    const ps = rel(id, "parents"), k = [...ps].sort().join();
+    if (!ps.length) continue;
+    if (!byParents.has(k)) byParents.set(k, { parents: ps, kids: [] });
+    byParents.get(k).kids.push(id);
+  }
+  if (!same) untangle(order, members, [...byParents.values()], { effort, gentle: steady });
+  order.forEach(spread);
   // With the order fixed, pull everyone between their parents and children.
   for (let i = 0; i < 12; i++) for (const n of i % 2 ? [...order.keys()].reverse() : order.keys()) settle(order[n], "both");
+
+  // resume puts each row back in the order it was in. Someone new goes beside
+  // the brother or sister next in age, else near their parents or children.
+  function resume() {
+    const spot = new Map([...here].filter((id) => Number.isFinite(stood(id))).map((id) => [id, stood(id)]));
+    const mean = (l) => { const v = l.map((i) => spot.get(i)).filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const nextTo = (id) => {
+      const kin = [...new Set(rel(id, "parents").flatMap((p) => rel(p, "children")))].filter((s) => spot.has(s)).sort(eldestFirst), elder = kin.filter((s) => eldestFirst(s, id) < 0).at(-1), younger = kin.find((s) => eldestFirst(s, id) > 0);
+      if (elder && younger && spot.get(elder) > spot.get(younger)) return spot.get(elder) - 0.01;
+      return elder ? spot.get(elder) + 0.01 : younger ? spot.get(younger) - 0.01 : mean(rel(id, "parents")) ?? mean(rel(id, "children"));
+    };
+    for (let left = [...here].filter((id) => !spot.has(id)), n = -1; left.length && left.length !== n;) {
+      n = left.length;
+      // A husband or wife goes on the outside, away from their partner's family.
+      left = left.filter((id) => { const mate = members.get(find(id)).find((m) => spot.has(m)), v = mate !== undefined ? spot.get(mate) + 0.02 : nextTo(id); if (v === null) return true; spot.set(id, v); return false; });
+    }
+    for (const m of members.values()) if (m.length === 2 && m.every((i) => spot.has(i))) m.sort((a, b) => spot.get(a) - spot.get(b));
+    order.forEach((r, i) => { const at = new Map(r.map((h, j) => [h, mean(members.get(h).filter((m) => Number.isFinite(stood(m)))) ?? mean(members.get(h)) ?? 1e6 + j])); order[i] = [...r].sort((a, b) => at.get(a) - at.get(b)); });
+  }
 
   const lo = Math.min(...x.values()), hi = Math.max(...x.values());
   const at = new Map([...here].map((id) => [id, { x: x.get(id) - (lo + hi) / 2, row: row.get(find(id)) }]));
@@ -181,5 +219,7 @@ export function layout(g, ids) {
   }
   const couples = [];
   for (const id of here) for (const q of rel(id, "partners")) if (id < q) couples.push([id, q].sort((a, b) => x.get(a) - x.get(b)));
-  return { at, families: [...families.values()], couples, rows };
+  return { at, families: [...families.values()], couples, rows, key: hash(key), x: Object.fromEntries([...x].map(([id, v]) => [id, Math.round((v - (lo + hi) / 2) * 100) / 100])) };
 }
+
+const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return `${s.length}-${h.toString(36)}`; };
