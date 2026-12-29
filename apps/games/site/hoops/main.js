@@ -1,6 +1,6 @@
 // Hardwood: the menus, and everything around a game while it's being played.
 import { Game, STEP } from "./sim/game.js";
-import { Stage } from "./render/stage.js";
+import { Stage, PLAYER_MARK_COLORS } from "./render/stage.js";
 import { ink, TONES, HAIR, BEARDS, HAIR_COLORS, lookOf } from "./render/look.js";
 import { Input } from "./ui/input.js";
 import { Menu } from "./ui/menu.js";
@@ -166,10 +166,53 @@ function practice() {
   draw(); show(head("Practice", home), el("div", { class: "panel" }, el("p", { class: "note" }, "Hold shoot and let go when the bar reaches the green. Better shooters get a wider green. The number is each player's three-point rating."), el("div", { class: "row" }, pick), el("br"), list));
 }
 
-function help() {
-  const row = (a, b, c) => [el("b", {}, a), el("span", {}, b), el("i", { class: "pad" }, c)];
-  show(head("How to play", home), el("div", { class: "two" }, el("div", { class: "panel" }, el("h3", {}, "Buttons"), el("br"), el("div", { class: "keys" }, row("Move", "WASD or arrows", "Left stick"), row("Shoot / Block", "Hold Space, let go in the green", "A or ✕"), row("Pass / Steal", "J or E, aimed with your direction", "B or ○"), row("Cross over / Switch", "L or F", "Y or △"), row("Sprint", "Shift", "Right trigger"), row("Pause", "P or Esc", "Start"))),
-    el("div", { class: "panel" }, el("h3", {}, "Good to know"), el("ul", {}, ["On a phone or tablet, move with your left thumb anywhere on the left side. Push the stick past its edge to sprint.", "On a TV remote, arrows move. Tap OK to pass or steal; hold it to shoot, and let go in the green.", "A quick tap of shoot is a pump fake. It gets defenders in the air.", "Near the basket there's no meter. Run at the rim and shoot for a layup or a dunk.", "The white ring shows who your pass would go to.", "Tired players miss more and run slower. The bench comes on when play stops.", "Two people can play on one screen: two gamepads, or one gamepad and the keyboard."].map((x) => el("li", {}, x))))));
+const DEFENSE_CONTROLS = {
+  keys: "E or J steal · Space block · C switch",
+  pad: "B or ○ steal · A or ✕ block · Y or △ switch",
+  touch: "Tap Steal, Block or Switch",
+  remote: "Tap OK to steal or switch · Hold OK to block",
+};
+
+function help(back = home) {
+  const section = (title, entries) => el("div", { class: "panel" }, el("h3", {}, title),
+    el("ul", {}, entries.map(([label, detail]) => el("li", {}, el("b", {}, label), " ", detail))));
+  show(head("How to play", back),
+    el("div", { class: "two controls-guide" },
+      section("Defense", [
+        ["Guard the ball.", "Get between the ball handler and the basket. Stay within arm's reach."],
+        ["Steal.", "Tap as the ball is exposed during a dribble. Reaching can draw a foul."],
+        ["Block.", "When the shooter rises, jump from nearby with a hand between the ball and the rim."],
+        ["Switch.", "Take over a teammate near the ball. The labeled P1 or P2 ring follows the player you control."],
+      ]),
+      section("Offense", [
+        ["Shoot.", "Hold Shoot and release in the green. A quick tap fakes a jump shot. Drive to the rim for a layup or dunk."],
+        ["Pass.", "Aim with your movement control. The dashed white ring marks the receiver."],
+        ["Two players.", "Use two controllers, or use a controller with the keyboard or touch controls."],
+      ]),
+      section("Keyboard", [
+        ["Move and sprint.", "WASD or arrows, Shift to sprint."],
+        ["With the ball.", "Hold Space to shoot, E or J to pass, F or L to cross over."],
+        ["On defense.", DEFENSE_CONTROLS.keys + "."],
+        ["Pause.", "P or Esc."],
+      ]),
+      section("Controller", [
+        ["Move and sprint.", "Left stick or D-pad, right trigger to sprint."],
+        ["With the ball.", "Hold A or ✕ to shoot, B or ○ to pass, Y or △ to cross over."],
+        ["On defense.", DEFENSE_CONTROLS.pad + "."],
+        ["Pause.", "Start."],
+      ]),
+      section("Touch", [
+        ["Move and sprint.", "Drag on the left. Push the stick past its edge to sprint."],
+        ["With the ball.", "Use Shoot, Pass and Cross."],
+        ["On defense.", DEFENSE_CONTROLS.touch + "."],
+        ["Pause.", "Tap the pause button."],
+      ]),
+      section("TV remote", [
+        ["Move.", "Use the arrows."],
+        ["With the ball.", "Tap OK to pass. Hold to shoot and release in the green."],
+        ["On defense.", "Tap OK to steal when close and switch players when farther away. Hold OK to jump for a block."],
+        ["Pause.", "Use Back."],
+      ])));
 }
 
 function settings(back) {
@@ -253,25 +296,112 @@ function seasonScreen() {
 
 // ---- During a game -------------------------------------------------------------------------------------------------
 
-const bug = { sides: [$('.bug [data-team="0"]'), $('.bug [data-team="1"]')], period: $(".bug .period"), clock: $(".bug .clock"), shot: $(".bug .shotclock") }, meter = $(".meter"), verdict = $(".verdict"), banner = $(".banner"), tick = $(".ticker"), who = $(".who");
+const bug = { sides: [$('.bug [data-team="0"]'), $('.bug [data-team="1"]')], period: $(".bug .period"), clock: $(".bug .clock"), shot: $(".bug .shotclock") }, meter = $(".meter"), verdict = $(".verdict"), banner = $(".banner"), tick = $(".ticker");
+const controlled = $(".controlled"), courtMarkers = $(".court-markers");
 const text = (n, v) => { if (n.textContent !== String(v)) n.textContent = v; };
-let tickerOff = 0;
+let tickerOff = 0, controllers = [];
 function ticker(t) { tick.textContent = t; tick.classList.add("on"); clearTimeout(tickerOff); tickerOff = setTimeout(() => tick.classList.remove("on"), 2900); }
 function shout(t, node = banner) { node.textContent = t; node.classList.remove("on"); void node.offsetWidth; node.classList.add("on"); }
 
+function controllerCard(t, slot) {
+  const club = game.teams[t], tag = `P${slot + 1}`, accent = PLAYER_MARK_COLORS[slot];
+  const name = el("b", { class: "who-name" }), number = el("span", { class: "who-number" }), role = el("small", { class: "who-role" });
+  const energy = el("em"), binds = el("small", { class: "who-binds", hidden: true }), coach = el("small", { class: "who-coach", hidden: true });
+  const card = el("div", { class: "who", style: { ...colors(club), "--player-mark": accent } },
+    el("div", { class: "who-id" }, el("span", { class: "player-tag" }, tag),
+      el("span", { class: "who-team", title: `${club.city} ${club.name}` }, club.short), number, name, role),
+    el("i", { class: "who-energy", "aria-hidden": "true" }, energy), binds, coach);
+  const marker = el("div", { class: "player-tag court-marker", style: { "--player-mark": accent }, hidden: true }, tag);
+  return { t, card, marker, name, number, role, energy, binds, coach, notice: "", until: 0, nextHint: 0, result: false };
+}
+
 function dressHud() {
   game.teams.forEach((t, i) => { for (const [k, v] of Object.entries(colors(t))) bug.sides[i].style.setProperty(k, v); text($(".short", bug.sides[i]), t.short); });
-  $(".bug").hidden = !!game.practice; who.hidden = !game.humans.length; hud.classList.toggle("touching", input.kind === "touch" && game.humans.length > 0); tick.classList.remove("on"); banner.classList.remove("on"); made = tried = row = 0;
+  controllers = game.humans.map(controllerCard);
+  controlled.replaceChildren(...controllers.map((c) => c.card));
+  courtMarkers.replaceChildren(...controllers.map((c) => c.marker));
+  hud.classList.toggle("two-controllers", controllers.length === 2);
+  hud.classList.toggle("touching", controllers.length > 0 && input.kindFor(0, controllers.length) === "touch");
+  $(".bug").hidden = !!game.practice;
+  for (const node of [tick, banner, meter, verdict]) node.classList.remove("on");
+  made = tried = row = 0;
 }
-input.onKind = () => { if (game?.humans.length) hud.classList.toggle("touching", input.kind === "touch"); };
 let made = 0, tried = 0, row = 0;
+
+const DEFENSE_HINTS = {
+  busy: "Finish your move first",
+  "no-target": "Get to the ball",
+  "steal-far": "Out of reach. Move closer or switch.",
+  "steal-missed": "Missed the steal. Reach as the ball bounces.",
+  "block-late": "Shot released. Go for the rebound.",
+  "block-far": "Get closer to the shooter before jumping",
+  "block-early": "Wait for the shooter to rise",
+  contesting: "Contesting the shot",
+};
+
+function defenseNotice(e) {
+  const slot = controllers.find((c) => c.t === e.player?.team);
+  if (!slot || (e.type !== "defenseHint" && !game.isHuman(e.player))) return;
+  const result = e.type !== "defenseHint";
+  if (!result && game.time < slot.nextHint) return;
+  let message;
+  if (e.type === "defenseHint") message = DEFENSE_HINTS[e.reason];
+  if (e.type === "block") message = "Shot blocked";
+  if (e.type === "steal") message = game.holder === e.player ? "Steal" : "Ball knocked loose";
+  if (e.type === "foul") message = e.shooting ? "Shooting foul" : "Reaching foul";
+  if (!message) return;
+  slot.notice = message;
+  slot.until = game.time + (result ? 2.1 : 1.5);
+  slot.nextHint = result ? slot.until : game.time + 1.1;
+  slot.result = result;
+}
+
+function defenseCue(g, player) {
+  const h = g.holder;
+  if (g.ball.state === "shot") return "Shot up. Get the rebound.";
+  if (!h || h.team === player.team) return "Move toward the ball or switch";
+  if (h.act?.type === "shot") return g.nearShooter(player) ? "Jump as the shooter rises" : "Close in on the shooter";
+  if (!g.canReachBall(player)) return "Close the gap or switch";
+  if (!player.act && player.stun <= 0 && g.stealWindow()) return "Steal now · ball exposed";
+  return h.dribble ? "In reach. Time the bounce." : "In reach. Watch for the dribble.";
+}
+
+function drawController(slot, index) {
+  const g = game, p = g.players[g.control[slot.t]], f = stage.figures[p.id];
+  const defending = !g.practice && g.possession !== slot.t, liveDefense = defending && g.phase === "live";
+  const device = input.kindFor(index, controllers.length);
+  text(slot.name, p.data.name);
+  text(slot.number, `#${p.data.number}`);
+  text(slot.role, g.practice ? "Practice" : g.phase === "tip" ? "Jump ball" : defending ? "Defense" : "Offense");
+  slot.energy.style.width = `${Math.round(p.member.energy * 100)}%`;
+  slot.binds.hidden = !liveDefense;
+  if (liveDefense) text(slot.binds, DEFENSE_CONTROLS[device]);
+  const recent = g.time < slot.until;
+  slot.coach.hidden = !recent && !liveDefense;
+  if (!slot.coach.hidden) text(slot.coach, recent ? slot.notice : defenseCue(g, p));
+  slot.coach.classList.toggle("result", recent && slot.result);
+
+  const point = stage.toScreen(f.at.x, p.data.height + p.h + 0.24, f.at.z);
+  slot.marker.hidden = !point.seen || stage.replay || ["break", "final"].includes(g.phase) ||
+    point.x < 16 || point.x > innerWidth - 16 || point.y < 14 || point.y > innerHeight - 8;
+  if (!slot.marker.hidden) slot.marker.style.transform = `translate(${point.x}px, ${point.y}px) translate(-50%, -100%)`;
+
+  if (index === 0) {
+    hud.classList.toggle("defending", defending);
+    hud.classList.toggle("touching", device === "touch");
+    hud.classList.toggle("steal-ready", liveDefense && !p.act && p.stun <= 0 && g.canReachBall(p) && g.stealWindow());
+  }
+}
 
 function heard(e) {
   if (attract) return;
   sound.on(e, game);
   if (game.practice) {
     if (e.type === "score") { made++; tried++; row++; ticker(`${made} of ${tried} · ${row} in a row`); } else if (e.type === "miss") { tried++; row = 0; ticker(`${made} of ${tried}`); }
-  } else talk.on(e);
+  } else {
+    talk.on(e);
+    if (["defenseHint", "steal", "block", "foul"].includes(e.type)) defenseNotice(e);
+  }
   if (e.type === "release" && game.humans.includes(e.player.team) && game.isHuman(e.player) && ["jumper", "free"].includes(e.shot.kind)) {
     const a = e.player.act, off = (a.let ?? a.t) - a.ideal, perfect = e.shot.timing === 1; verdict.style.color = perfect ? "var(--good)" : e.shot.timing > 0.6 ? "#ffd54a" : "var(--bad)";
     shout(perfect ? "Perfect" : off < 0 ? (e.shot.timing > 0.6 ? "Slightly early" : "Early") : e.shot.timing > 0.6 ? "Slightly late" : "Late", verdict); meter.classList.toggle("hit", perfect); if (perfect) navigator.vibrate?.(18);
@@ -287,9 +417,7 @@ function drawHud() {
   const g = game; text($(".pts", bug.sides[0]), g.score[0]); text($(".pts", bug.sides[1]), g.score[1]); bug.sides.forEach((s, i) => s.classList.toggle("has", g.possession === i && g.phase !== "tip"));
   text(bug.period, g.period > g.quarters ? `OT${g.period - g.quarters > 1 ? g.period - g.quarters : ""}` : `Q${g.period}`); text(bug.clock, g.clock < 60 ? g.clock.toFixed(1) : `${Math.floor(g.clock / 60)}:${String(Math.floor(g.clock % 60)).padStart(2, "0")}`); text(bug.shot, Math.ceil(Math.min(g.shotClock, 24))); bug.shot.classList.toggle("low", g.shotClock < 5 && g.phase === "live"); bug.shot.style.visibility = g.clock < g.shotClock ? "hidden" : "";
   if (!g.humans.length) return;
-  const t = g.humans[0], p = g.players[g.control[t]]; hud.classList.toggle("defending", g.possession !== t && !g.practice);
-  text($("b", who), p.data.name); text($("span", who), `#${p.data.number}`); $("em", who).style.width = `${Math.round(p.member.energy * 100)}%`;
-  stage.passTo = g.holder === p && !g.practice ? g.passTarget(p, was[t]?.x, was[t]?.z) : null;
+  controllers.forEach(drawController);
   // The meter sits beside whoever is shooting.
   const shooter = g.humans.map((x) => g.players[g.control[x]]).find((x) => x.act?.type === "shot" && ["jumper", "free"].includes(x.act.kind) && x.act.t < x.act.ideal + 0.45), a = shooter?.act; meter.classList.toggle("on", !!a && !stage.replay);
   if (a) {
@@ -300,14 +428,14 @@ function drawHud() {
   }
 }
 
-let was = [{}, {}], then = performance.now();
+let then = performance.now();
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min(0.25, (now - then) / 1000); then = now; menus.poll(now); if (!stage || !game) return;
   if (input.pressedStart(game.humans.length)) input.onPause();
   let read = false;
   stage.frame(dt, {
     paused: paused || document.hidden,
-    inputs: () => { if (attract) return [{}, {}]; const all = [{}, {}]; game.humans.forEach((t, n) => { all[t] = input.read(n, game.humans.length, (x, y) => stage.toCourt(x, y)); }); if (read === false) { read = true; input.spent(); } was = all; return all; },
+    inputs: () => { if (attract) return [{}, {}]; const all = [{}, {}]; game.humans.forEach((t, n) => { all[t] = input.read(n, game.humans.length, (x, y) => stage.toCourt(x, y)); }); if (read === false) { read = true; input.spent(); } return all; },
     on: heard,
   });
   if (stage.pending && (!prefs.replays || attract)) stage.pending = null;
@@ -327,7 +455,8 @@ function pause() {
   paused = true; input.playing = false; sound.hush(true); window.speechSynthesis?.cancel(); document.body.classList.remove("playing");
   const carryOn = button("Carry on", resume, "main");
   carryOn.dataset.menuBack = "";
-  show(head("Paused", null), game.practice ? el("p", { class: "note" }, `${made} of ${tried} made`) : scoreline(), el("div", { class: "row" }, carryOn, button("Settings", () => settings(() => { paused = false; pause(); })), button(mode === "season" ? "Leave (the game won't count)" : "Leave the game", quit)), el("br"), game.practice ? el("span") : el("div", { class: "two" }, box(1), box(0)));
+  const back = () => { paused = false; pause(); };
+  show(head("Paused", null), game.practice ? el("p", { class: "note" }, `${made} of ${tried} made`) : scoreline(), el("div", { class: "row" }, carryOn, button("How to play", () => help(back)), button("Settings", () => settings(back)), button(mode === "season" ? "Leave (the game won't count)" : "Leave the game", quit)), el("br"), game.practice ? el("span") : el("div", { class: "two" }, box(1), box(0)));
 }
 function resume() { paused = false; input.playing = true; input.keys.clear(); sound.hush(false); document.body.classList.add("playing"); ui.replaceChildren(); document.activeElement?.blur(); }
 function quit() { input.playing = false; paused = false; wake?.release?.(); wake = null; if (document.fullscreenElement) document.exitFullscreen?.(); const back = mode === "season" ? seasonScreen : home; attract = false; demo(); back(); }

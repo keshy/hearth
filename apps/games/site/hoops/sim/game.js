@@ -8,6 +8,8 @@ import { think } from "./ai.js";
 export const STEP = 1 / 60;
 export const SHOT = { jumper: 0.62, free: 0.80, layup: 0.52, dunk: 0.56 };   // seconds from start to ideal release
 const LAND = { jumper: 0.55, free: 0.6, layup: 0.55, dunk: 0.75 };           // and from release to moving again
+const STEAL_REACH = 1.35;
+const CONTEST_NEAR = 1.65;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -204,6 +206,21 @@ export class Game {
 
   // ---- Passing, stealing, jumping ----------------------------------------------------------------
 
+  canReachBall(defender) {
+    const h = this.holder;
+    return this.phase === "live" && !!h && h.team !== defender.team && dist(h.p, defender.p) <= STEAL_REACH;
+  }
+
+  stealWindow() {
+    const h = this.holder;
+    return !!h?.dribble && !h.act && Math.abs(h.phase - 0.5) <= 0.24;
+  }
+
+  nearShooter(defender) {
+    const h = this.holder;
+    return !!h && h.team !== defender.team && dist(h.p, defender.p) <= CONTEST_NEAR;
+  }
+
   pass(p, to) {
     if (this.holder !== p || !to || to === p || p.stun > 0 || (p.act && !(p.act.type === "shot" && !p.act.released && p.act.kind !== "dunk")) || this.phase === "free") return false;
     const b = this.ball, from = { x: p.p.x + Math.sin(facing(p.p, to.p)) * 0.4, y: 1.35 + p.h, z: p.p.z + Math.cos(facing(p.p, to.p)) * 0.4 };
@@ -246,18 +263,20 @@ export class Game {
   }
 
   steal(d) {
-    if (d.act || d.stun > 0) return;
-    d.act = { type: "reach", t: 0, long: 0.42 };
+    if (d.act || d.stun > 0) return "busy";
     const h = this.holder;
-    if (!h || h.team === d.team || this.phase !== "live" || dist(h.p, d.p) > 1.35) return;
+    if (!h || h.team === d.team || this.phase !== "live") return "no-target";
+    if (!this.canReachBall(d)) return "steal-far";
+    d.act = { type: "reach", t: 0, long: 0.42 };
     d.face = facing(d.p, h.p);
     const skill = (d.data.steal - h.data.handle) * 0.0022, exposed = h.act?.type === "cross" ? 0.05 : h.dribble ? 0.02 : -0.02;
-    const hit = this.rand(), win = clamp(0.022 + skill + exposed, 0.008, 0.16);
+    const timed = this.isHuman(d) && this.stealWindow();
+    const hit = this.rand(), win = clamp(0.022 + skill + exposed + (timed ? 0.11 : 0), 0.008, timed ? 0.25 : 0.16);
     if (hit < win) {
       d.stats.stl++; h.stats.to++;
       this.loosen(h, d); this.emit("steal", { player: d, from: h });
     } else if (hit > 0.92) this.foul(d, h, false);
-    else d.stun = 0.3;
+    else { d.stun = 0.3; return "steal-missed"; }
   }
 
   loosen(h, d) {
@@ -269,9 +288,10 @@ export class Game {
   }
 
   jump(p) {
-    if (p.act || p.stun > 0 || this.holder === p) return;
+    if (p.act || p.stun > 0 || this.holder === p) return false;
     const rise = this.leap(p), up = Math.sqrt((2 * rise) / GRAVITY);
     p.act = { type: "jump", t: 0, crouch: 0.10, up, rise, long: 0.10 + up * 2 + 0.16 };
+    return true;
   }
 
   cross(p) {
@@ -492,18 +512,35 @@ export class Game {
     }
     if (mine) {
       if (hit("shoot") && this.phase !== "inbound") this.startShot(p);
-      if (hit("pass") || i.passTo != null) this.pass(p, i.passTo != null ? this.players[i.passTo] : this.passTarget(p, i.x, i.z));
+      if (hit("pass") || hit("okTap") || i.passTo != null) this.pass(p, i.passTo != null ? this.players[i.passTo] : this.passTarget(p, i.x, i.z));
       if (hit("cross") && this.phase === "live") this.cross(p);
     } else if (this.phase === "live") {
-      // The same three buttons without the ball: block or rebound, steal, change player.
-      if (hit("shoot")) this.jump(p);
-      if (hit("pass") || hit("steal")) this.steal(p);
-      if (hit("cross") || hit("change")) this.change(t);
+      const defending = this.possession !== t;
+      const ok = defending && hit("okTap"), okSteal = ok && this.canReachBall(p);
+      if (hit("shoot")) {
+        const jumped = this.jump(p);
+        if (defending) this.coachJump(p, jumped);
+      }
+      if (defending && (hit("pass") || hit("steal") || okSteal)) {
+        const reason = this.steal(p);
+        if (reason) this.emit("defenseHint", { player: p, reason });
+      }
+      if (hit("cross") || hit("change") || (ok && !okSteal)) this.change(t);
     }
   }
 
+  coachJump(p, jumped) {
+    const h = this.holder;
+    let reason;
+    if (!jumped) reason = "busy";
+    else if (this.ball.state === "shot") reason = "block-late";
+    else if (h && !this.nearShooter(p)) reason = "block-far";
+    else if (h) reason = h.act?.type === "shot" ? "contesting" : "block-early";
+    if (reason) this.emit("defenseHint", { player: p, reason });
+  }
+
   change(t) {
-    const b = this.ball.p, now = this.control[t];
+    const b = this.holder?.p ?? this.ball.p, now = this.control[t];
     const best = this.team(t).filter((p) => p.id !== now).sort((x, y) => dist(x.p, b) - dist(y.p, b))[0];
     this.control[t] = best.id;
   }

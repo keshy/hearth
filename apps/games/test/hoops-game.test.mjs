@@ -98,6 +98,29 @@ test("a person's release timing decides the shot's quality", () => {
   assert.ok(!at(0.05), "a quick tap is a pump fake");
 });
 
+test("a defender's reach has a better chance while the ball is bouncing", () => {
+  const reach = (phase, gap, roll) => {
+    const g = live(make({ humans: [0, 1] })), handler = g.holder, defender = g.team(1 - handler.team)[0];
+    handler.data = { ...handler.data, handle: 75 };
+    handler.dribble = true;
+    handler.phase = phase;
+    handler.act = null;
+    defender.data = { ...defender.data, steal: 75 };
+    defender.p = { x: handler.p.x + gap, z: handler.p.z };
+    defender.act = null;
+    defender.stun = 0;
+    g.control[defender.team] = defender.id;
+    g.rand = () => roll;
+    g.drain();
+    const result = g.steal(defender);
+    return { result, events: g.drain().map((e) => e.type) };
+  };
+  assert.equal(reach(0.06, 1, 0.09).result, "steal-missed");
+  assert.ok(reach(0.5, 1, 0.09).events.includes("steal"));
+  assert.equal(reach(0.5, 2, 0.09).result, "steal-far");
+  assert.ok(reach(0.5, 1, 0.97).events.includes("foul"));
+});
+
 test("a foul on a missed three earns three free throws, and a made basket earns one", () => {
   for (const [made, points, shots] of [[false, 3, 3], [false, 2, 2], [true, 2, 1]]) {
     const g = live(make()), p = g.holder, d = g.team(1 - p.team)[0];

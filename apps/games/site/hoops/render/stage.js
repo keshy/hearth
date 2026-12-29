@@ -12,6 +12,7 @@ export const QUALITY = {
   medium: { ratio: 1.5, crowd: 0.55, mirror: 768, court: 2048, shadow: 2048, detail: 1, msaa: true },
   high: { ratio: 2, crowd: 1, mirror: 1536, court: 4096, shadow: 4096, detail: 0, msaa: true },
 };
+export const PLAYER_MARK_COLORS = ["#ffe16b", "#79edff"];
 
 /** A sensible starting point for this device; the frame rate then adjusts the sharpness. */
 export function guessQuality() {
@@ -46,9 +47,9 @@ export class Stage {
     this.arena = new Arena(this.renderer, game.teams, this.q); this.scene.add(this.arena.group); this.scene.environment = this.arena.env; this.scene.environmentIntensity = 0.55;
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(COURT.ballRadius, 32, 20), new THREE.MeshStandardMaterial({ map: drawBall(), roughness: 0.62, bumpMap: pebble(), bumpScale: 0.6 })); this.ball.castShadow = true; this.scene.add(this.ball);
     this.figures = game.players.map((p) => this.figure(p));
-    // Rings under the players people control, and an arrow over whoever a pass would find.
-    const ring = (color, inner, outer) => { const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.y = 0.012; m.renderOrder = 2; m.visible = false; this.scene.add(m); return m; };
-    this.rings = [ring("#ffd54a", 0.40, 0.49), ring("#58c7ff", 0.40, 0.49)]; this.hint = ring("#ffffff", 0.30, 0.34);
+    this.rings = PLAYER_MARK_COLORS.map(playerRing);
+    this.hint = passRing();
+    this.scene.add(...this.rings, this.hint);
     this.tape = []; this.tapeAt = 0; this.replay = null; this.left = 0; this.way = game.side(game.possession); this.spin = new THREE.Vector3(1, 0, 0);
     this.renderer.compile(this.scene, this.camera);
   }
@@ -132,13 +133,27 @@ export class Stage {
   }
 
   /** Where a point on the court appears on screen, in CSS pixels. */
-  toScreen(x, y, z) { const v = new THREE.Vector3(x, y, z).project(this.camera); return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, seen: v.z < 1 }; }
+  toScreen(x, y, z) { const v = new THREE.Vector3(x, y, z).project(this.camera); return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, seen: v.z > -1 && v.z < 1 }; }
 
   marks() {
     const g = this.game;
-    this.rings.forEach((r, t) => { r.visible = g.humans.includes(t) && !["final", "break"].includes(g.phase); if (r.visible) { const f = this.figures[g.control[t]]; r.position.x = f.at.x; r.position.z = f.at.z; } });
-    const h = g.holder, on = h && g.isHuman(h) && g.phase !== "free" && this.passTo; this.hint.visible = !!on;
-    if (on) { const f = this.figures[this.passTo.id]; this.hint.position.x = f.at.x; this.hint.position.z = f.at.z; }
+    this.rings.forEach((ring, slot) => {
+      const team = g.humans[slot];
+      ring.visible = !this.replay && team !== undefined && g.phase !== "final" && g.phase !== "break";
+      if (ring.visible) {
+        const f = this.figures[g.control[team]];
+        ring.position.set(f.at.x, 0, f.at.z);
+      }
+    });
+    const h = g.holder;
+    const direction = h && g.last?.[h.team];
+    const target = h && g.isHuman(h) && !g.practice && !this.replay && ["live", "inbound"].includes(g.phase)
+      ? g.passTarget(h, direction?.x, direction?.z) : null;
+    this.hint.visible = !!target;
+    if (target) {
+      const f = this.figures[target.id];
+      this.hint.position.set(f.at.x, 0, f.at.z);
+    }
   }
 
   // ---- Replay ------------------------------------------------------------------------------------------
@@ -177,6 +192,32 @@ export class Stage {
     if (Math.abs(this.ratio - was) > 0.01) this.resize();
     if (this.ratio <= 0.66 && this.arena.floor.on && this.auto) { this.arena.floor.on = false; }
   }
+}
+
+function ringPart(color, inner, outer, level, start = 0, arc = Math.PI * 2) {
+  const part = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 48, 1, start, arc),
+    new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+  part.rotation.x = -Math.PI / 2;
+  part.position.y = 0.012 + level * 0.004;
+  part.renderOrder = 2 + level;
+  return part;
+}
+
+function playerRing(color) {
+  const ring = new THREE.Group();
+  ring.add(ringPart("#090c12", 0.38, 0.80, 0), ringPart("#ffffff", 0.43, 0.75, 1), ringPart(color, 0.47, 0.71, 2));
+  ring.visible = false;
+  return ring;
+}
+
+function passRing() {
+  const ring = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const start = i * Math.PI / 2;
+    ring.add(ringPart("#090c12", 0.30, 0.49, 0, start, 0.95), ringPart("#ffffff", 0.34, 0.45, 1, start, 0.95));
+  }
+  ring.visible = false;
+  return ring;
 }
 
 function drawBall() {
