@@ -9,7 +9,10 @@ import { playing, styleOf, STYLES, BOT_NAMES } from "./characters.js";
 import { eyeHeight } from "./world.js";
 
 export const SKILL = {
-  easy: { name: "Easy", reaction: 0.8, turn: 3.5, error: 6.5, head: 0.1, burst: 3, stopToShoot: 0.15, view: 0.6 },
+  easy: {
+    name: "Easy", reaction: 1.9, minReaction: 1.4, turn: 2.25, error: 17, head: 0, burst: 1, stopToShoot: 0.15, view: 0.65,
+    pace: 0.64, shotGap: 0.62, fireAngle: 0.48, grenades: 0.25,
+  },
   normal: { name: "Normal", reaction: 0.45, turn: 7, error: 3.4, head: 0.25, burst: 4, stopToShoot: 0.5, view: 0.5 },
   hard: { name: "Hard", reaction: 0.22, turn: 14, error: 1.4, head: 0.5, burst: 6, stopToShoot: 0.9, view: 0.35 },
 };
@@ -212,7 +215,9 @@ export class Bots {
     if (best) {
       if (b.target !== best.q.id) {
         b.target = best.q.id;
-        b.reactAt = g.time + b.s.reaction * (0.7 + g.rand() * 0.6);
+        const delay = b.s.reaction * (0.7 + g.rand() * 0.6);
+        const freeze = this.skill.minReaction && g.round.phase === "freeze" ? g.round.timer : 0;
+        b.reactAt = g.time + freeze + Math.max(this.skill.minReaction ?? 0, delay);
         b.burst = 0;
       }
       b.lastSeen = { pos: [...best.q.pos], at: g.time };
@@ -243,10 +248,14 @@ export class Bots {
     const eye = g.eye(p);
     const wantYaw = yawTo(eye, pt);
     const wantPitch = Math.atan2(pt[1] - eye[1], flat(eye, pt));
+    const dist = flat(p.pos, q.pos);
+    const gap = this.skill.shotGap;
     // Wobble the aim by skill, a little less the longer we hold on them.
-    const settle = Math.min(1, (g.time - b.reactAt + 0.3) / 0.8);
+    const elapsed = (g.time - b.reactAt + 0.3) / 0.8;
+    const settle = Math.min(1, gap ? Math.max(0, elapsed) : elapsed);
     const err = (s.error * (1.2 - settle * 0.6) * Math.PI) / 180;
-    const ey = Math.sin(g.time * 3.1 + mark(p.id)) * err;
+    const sway = gap ? Math.max(err, Math.atan2(0.58, dist)) : err;
+    const ey = Math.sin(g.time * 3.1 + mark(p.id)) * sway;
     const ep = Math.cos(g.time * 2.3 + mark(p.id)) * err * 0.6;
     const turn = s.turn * (1 / 64);
     b.yaw += Math.max(-turn, Math.min(turn, wrap(wantYaw + ey - b.yaw)));
@@ -258,12 +267,19 @@ export class Bots {
     cmd.pitch = b.pitch - comp;
     if (g.time < b.reactAt) return this.sidestep(p, b, cmd, moveDir, q);
     const off = Math.abs(wrap(wantYaw - b.yaw)) + Math.abs(wantPitch - b.pitch);
-    const dist = flat(p.pos, q.pos);
     // Stop to shoot (good players counter-strafe).
     if (!b.back && g.rand() < s.stopToShoot) moveDir.stop = true;
     if (w?.kind === "knife") {
       moveDir.chase = q.pos;
       if (dist < 1.6) cmd.fire = true;
+      return;
+    }
+    if (gap) {
+      const sniper = w?.kind === "sniper";
+      if (sniper && !p.zoom && b.n % 6 === 0) cmd.alt = true;
+      // Easy bots commit to imperfect shots and pause between rounds fired.
+      const ready = !p.reloadEnd && g.time >= Math.max(p.nextFire, p.drawEnd, p.lastShot + gap);
+      if (w?.mag && ready && (!sniper || p.zoom) && off < this.skill.fireAngle) cmd.fire = true;
       return;
     }
     if (w?.kind === "sniper") {
@@ -325,7 +341,7 @@ export class Bots {
   // spam: some keep firing for a moment at where someone just was.
   spam(p, b, cmd) {
     const g = this.g;
-    if (!b.st.spam || !b.lastSeen || p.using || g.time - b.lastSeen.at > 0.3 + b.st.spam) return;
+    if (this.skill.shotGap || !b.st.spam || !b.lastSeen || p.using || g.time - b.lastSeen.at > 0.3 + b.st.spam) return;
     const w = WEAPONS[p.slots[p.active]?.id];
     if (!w?.mag || w.kind === "sniper") return;
     const eye = g.eye(p);
@@ -357,7 +373,7 @@ export class Bots {
       if (!nades.length || (b.n + mark(p.id)) % 16 || p.using || g.round.phase !== "live" || g.time < this.nadeAt[p.side]) return false;
       const spot = b.lastSeen && g.time - b.lastSeen.at < 4 ? b.lastSeen.pos : b.heard && g.time - b.heard.at < 3 ? b.heard.pos
         : b.st.nades > 1 && b.goal && !b.via ? b.goal : null; // the keen ones clear the way first
-      if (!spot || g.rand() > b.st.nades * 0.4) return false;
+      if (!spot || g.rand() > b.st.nades * 0.4 * (this.skill.grenades ?? 1)) return false;
       const d = flat(p.pos, spot);
       if (d < 10 || d > 28) return false;
       const id = nades[Math.floor(g.rand() * nades.length)];
@@ -639,5 +655,10 @@ export class Bots {
     const r = [Math.cos(cmd.yaw), -Math.sin(cmd.yaw)];
     cmd.fwd = Math.max(-1, Math.min(1, (dir[0] * f[0] + dir[1] * f[1]) * 1.5));
     cmd.side = Math.max(-1, Math.min(1, (dir[0] * r[0] + dir[1] * r[1]) * 1.5));
+    if (this.skill.pace) {
+      const scale = this.skill.pace / Math.max(1, Math.hypot(cmd.fwd, cmd.side));
+      cmd.fwd *= scale;
+      cmd.side *= scale;
+    }
   }
 }

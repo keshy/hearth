@@ -218,6 +218,47 @@ test("bots have characters: fixed to the name, all different, and they throw wha
   assert.ok(said > 0 && said < 45, `${said} lines`);
 });
 
+test("Easy bots give the player time to react and miss most shots", () => {
+  const drill = (skill) => {
+    const { g, t, ct } = duel("harbor");
+    Object.assign(t, { bot: true, name: "Nina", pos: [44, 0, 34], yaw: 0, pitch: 0, drawEnd: 0, money: 0, active: 1 });
+    t.slots[1] = g.fill({ id: "ak47" });
+    t.slots[5] = null;
+    // Keep the stationary target alive long enough to measure repeated shots.
+    Object.assign(ct, { pos: [44, 0, 27], hp: 10000 });
+    const bots = new Bots(g, skill), start = g.time, shots = [];
+    g.takeEvents();
+    for (let tick = 0; tick < 7 / TICK; tick++) {
+      bots.update();
+      t.cmd.fwd = t.cmd.side = 0;
+      t.cmd.jump = false;
+      g.step();
+      for (const event of g.takeEvents()) if (event.t === "shot" && event.p === t.id) {
+        shots.push({ at: g.time - start, hit: event.hit.includes("p") || event.hit.includes("hs") });
+      }
+    }
+    return shots;
+  };
+  const easy = drill("easy"), normal = drill("normal");
+  assert.ok(easy.length >= 4 && easy.length < normal.length / 2, "Easy fires occasional shots instead of spraying");
+  assert.ok(easy[0].at >= 1.4 && easy[0].at >= normal[0].at + 0.8, "the player gets an opening before the first shot");
+  assert.ok(easy.slice(1).every((shot, i) => shot.at - easy[i].at >= 0.6));
+  assert.ok(easy.filter((shot) => shot.hit).length < easy.length / 3, "even a stationary target gets plenty of misses");
+});
+
+test("Easy bots travel more slowly with the same weapon", () => {
+  const speed = (skill) => {
+    const { g, t } = duel("harbor");
+    Object.assign(t, { pos: [44, 0, 34], vel: [0, 0, 0], onGround: true, frozen: false });
+    const input = cmd();
+    new Bots(g, skill).applyMove(t, input, { dir: [0, -1] });
+    for (let i = 0; i < 64; i++) move(g.world, t, input, TICK, WEAPONS.ak47.speed);
+    return Math.hypot(t.vel[0], t.vel[2]);
+  };
+  const ratio = speed("easy") / speed("normal");
+  assert.ok(ratio > 0.5 && ratio < 0.72, `Easy moves at ${(ratio * 100).toFixed(0)}% of the normal pace`);
+});
+
 test("uneven teams: any size against any, kept through halftime and a rematch", () => {
   const cfg = { map: "sandstorm", size: "big", mode: "bomb", maxRounds: 10, ctSize: 3, tSize: 11, bots: true, skill: "easy" };
   const s = new HostSession(cfg, { id: "me", name: "Me", side: "ct" });
