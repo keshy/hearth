@@ -75,7 +75,7 @@ export class Mic {
     this.level = f.rms;
     if (!this.onFrame) return;
     const loud = f.rms > Math.max(0.006, Math.min(0.02, this.floor * 2.2));
-    this.onFrame({ t: this.ctx.currentTime, midi: f.hz && loud ? toMidi(f.hz) : null, rms: f.rms });
+    this.onFrame({ t: this.ctx.currentTime, midi: f.hz && loud ? toMidi(f.hz) : null, rms: f.rms, clarity: f.clarity });
   }
 
   close() {

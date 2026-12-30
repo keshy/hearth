@@ -12,6 +12,31 @@ main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .places a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 12px; color: var(--muted); text-decoration: none; font-weight: 600; }
 .places a[aria-current] { color: var(--accent); background: var(--accent-soft); }
 
+.transcription { max-width: 960px; }
+.transcription h2, .transcription p { margin: 0; }
+.transcription h2 { font: 600 1.45rem var(--font-display); }
+.transcription [role="status"]:empty { display: none; }
+.transcription .capture, .transcription .tune-fields { align-items: end; flex-wrap: wrap; }
+.transcription .tune-fields label:first-child { flex: 1 1 240px; }
+.transcription input[type="file"] { max-width: min(100%, 320px); }
+.transcription .saved-tunes { flex: 1 1 180px; }
+.transcription .tune-actions { flex-wrap: wrap; }
+.transcription .tune-score { border-block: 1px solid var(--line); padding: 10px 0; }
+.transcription .tune-score summary { cursor: pointer; font-weight: 600; }
+.transcription [data-sheet] { max-height: min(56vh, 520px); overflow: auto; }
+.transcription .note-scroll { overflow: auto; }
+.transcribed-notes { border-collapse: collapse; width: 100%; text-align: left; }
+.transcribed-notes :is(th, td) { border-bottom: 1px solid var(--line); padding: 5px 8px; }
+.transcribed-notes thead th { color: var(--muted); font-size: 13px; }
+.transcribed-notes tbody th small { display: block; color: var(--warn); font-weight: 500; }
+.transcribed-notes input { min-width: 70px; max-width: 100px; }
+.transcribed-notes td:last-child { white-space: nowrap; }
+.transcribed-notes button { padding-inline: 9px; }
+@media (max-width: 560px) {
+  .places { overflow-x: auto; justify-content: flex-start; }
+  .places a { flex: 1 0 auto; }
+}
+
 /* ---- front ---- */
 .front { max-width: 860px; gap: 22px; }
 .hello { display: flex; gap: 20px; align-items: center; padding-top: 8px; }

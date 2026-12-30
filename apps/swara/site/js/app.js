@@ -13,6 +13,7 @@ import { startLesson } from "./lesson.js";
 import { library, startSong } from "./bhajans.js";
 import { explore, questions } from "./explore.js";
 import { songList, startTune } from "./play.js";
+import { transcribe } from "./transcribe.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main");
@@ -70,7 +71,7 @@ async function choose(player) {
 
 // ---------- places ----------
 
-const PLACES = [["learn", "🎶", "Learn"], ["path", "🗺️", "Path"], ["songs", "🎼", "Songs"], ["bhajans", "🪔", "Bhajans"], ["explore", "🔭", "Explore"], ["ask", "💬", "Ask"]];
+const PLACES = [["learn", "🎶", "Learn"], ["path", "🗺️", "Path"], ["songs", "🎼", "Songs"], ["bhajans", "🪔", "Bhajans"], ["explore", "🔭", "Explore"], ["transcribe", "🎙", "Transcribe"], ["ask", "💬", "Ask"]];
 const go = (to) => { if (location.hash === `#/${to}`) route(); else location.hash = `#/${to}`; };
 app.go = go;
 
@@ -103,6 +104,7 @@ async function route() {
   if (place === "songs") return id ? startTune(app, id) : songList(app);
   if (place === "bhajans") return id ? startSong(app, id) : library(app);
   if (place === "explore") return explore(app, id);
+  if (place === "transcribe") return transcribe(app);
   if (place === "ask") return asking();
   const step = stepById(id || app.progress.step);
   if (app.progress.step !== step.id) { app.progress.step = step.id; app.keep(); }
