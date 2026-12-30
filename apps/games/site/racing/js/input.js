@@ -1,6 +1,10 @@
 // Keyboard, gamepad and touch, all turned into the same few numbers.
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const ease = (value) => {
+  const t = clamp(value, 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const KEYS = {
   ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "gas", KeyW: "gas", ArrowDown: "brake", KeyS: "brake", Space: "hand",
   KeyE: "up", KeyX: "up", KeyQ: "down", KeyZ: "down", KeyG: "direction", KeyC: "cam", KeyV: "cam", KeyR: "reset", KeyB: "back", KeyH: "horn", KeyL: "lights", KeyM: "music", KeyP: "pause", Tab: "board",
@@ -22,6 +26,7 @@ export class Input {
   }
 
   fire(a) { this.on[a]?.(); }
+  get fullAssist() { return (this.set.assist ?? "easy") === "easy"; }
   use(kind) {
     if (this.kind === kind) return;
     this.kind = kind;
@@ -35,9 +40,17 @@ export class Input {
     this.root.append(p);
     const st = p.querySelector(".t-steer"), kn = st.querySelector("i"); let id = null, x0 = 0;
     const move = (e) => { const w = st.clientWidth * 0.36, v = clamp((e.clientX - x0) / w, -1, 1); this.touch.steer = Math.sign(v) * Math.abs(v) ** 1.35; kn.style.transform = `translateX(${v * w}px)`; };
-    st.addEventListener("pointerdown", (e) => { id = e.pointerId; st.setPointerCapture(id); const r = st.getBoundingClientRect(); x0 = clamp(e.clientX, r.left + r.width * 0.36, r.right - r.width * 0.36); move(e); e.preventDefault(); });
+    st.addEventListener("pointerdown", (e) => {
+      id = e.pointerId;
+      st.setPointerCapture(id);
+      const r = st.getBoundingClientRect();
+      // Full assist starts at the thumb, so putting a finger down cannot steer.
+      x0 = this.fullAssist ? e.clientX : clamp(e.clientX, r.left + r.width * 0.36, r.right - r.width * 0.36);
+      move(e);
+      e.preventDefault();
+    });
     st.addEventListener("pointermove", (e) => { if (e.pointerId === id) move(e); });
-    for (const n of ["pointerup", "pointercancel"]) st.addEventListener(n, (e) => { if (e.pointerId === id) { id = null; this.touch.steer = 0; kn.style.transform = ""; } });
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) st.addEventListener(n, (e) => { if (e.pointerId === id) { id = null; this.touch.steer = 0; kn.style.transform = ""; } });
     for (const k of ["gas", "brake", "hand"]) { const b = p.querySelector(".t-" + k); const off = () => { this.touch[k] = 0; b.classList.remove("on"); }; b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); this.touch[k] = 1; b.classList.add("on"); e.preventDefault(); }); b.addEventListener("pointerup", off); b.addEventListener("pointercancel", off); }
     for (const b of p.querySelectorAll("[data-a]")) b.addEventListener("click", () => this.fire(b.dataset.a));
     p.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -58,20 +71,39 @@ export class Input {
     this.pauseHeld = pressed;
   }
 
-  // Keep a short tap gentle. A held turn or a large stick movement can reach
-  // full lock quickly at cornering speeds, with less travel on a fast straight.
   steerTo(request, speed, dt, digital = false) {
-    const blend = clamp((speed - 18) / 31, 0, 1);
-    const fast = blend * blend * (3 - 2 * blend);
-    const target = request * (1 - fast * (digital ? 0.52 : 0.28));
     const sens = clamp(this.set.sens ?? 1, 0.35, 1.6);
     const dir = Math.sign(request);
     this.turnHeld = digital && dir ? (dir === this.turnDir ? this.turnHeld : 0) + dt : 0;
     this.turnDir = dir;
+    if (this.fullAssist) return this.steerEasy(request, speed, dt, digital, sens);
+
+    const fast = ease((speed - 18) / 31);
+    const target = request * (1 - fast * (digital ? 0.52 : 0.28));
     const extra = digital ? 4.15 * clamp((this.turnHeld - 0.065) / 0.14, 0, 1) : 2.2 * Math.abs(request);
     const response = ((digital ? 2.55 : 4.65) + extra * (1 - fast)) * (1 - fast * 0.5) * sens;
     const aim = this.steer * target < 0 ? 0 : target;
     const rate = Math.abs(aim) > Math.abs(this.steer) ? response : 5.2 + (1 - fast) * 1.8;
+    this.steer += clamp(aim - this.steer, -dt * rate, dt * rate);
+    return this.steer;
+  }
+
+  steerEasy(request, speed, dt, digital, sens) {
+    // Full wheel travel is available for a slow hairpin. At road speed the
+    // same key or thumb motion is a smaller change in the car's direction.
+    const slow = 1 - ease((speed - 7) / 10);
+    const fast = ease((speed - 13) / 29);
+    const roadLock = 0.41 - fast * 0.26;
+    const lock = roadLock + (1 - roadLock) * slow;
+
+    // A tap stays a small correction. A deliberate hold grows into a turn.
+    const held = ease((this.turnHeld - 0.16) / 0.46);
+    const tap = 0.21 - fast * 0.08;
+    const analog = clamp((Math.abs(request) - 0.055) / 0.945, 0, 1) ** 1.5;
+    const target = Math.sign(request) * (digital ? tap + (lock - tap) * held : lock * analog);
+    const aim = this.steer * target < 0 ? 0 : target;
+    const response = digital ? 1.22 + held * (1.6 + slow * 2.2) : 2.1 + analog * slow * 1.4;
+    const rate = Math.abs(aim) > Math.abs(this.steer) ? response * sens * (1 - fast * 0.35) : 8.8;
     this.steer += clamp(aim - this.steer, -dt * rate, dt * rate);
     return this.steer;
   }

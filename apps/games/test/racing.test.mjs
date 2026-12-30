@@ -140,21 +140,58 @@ test("engine braking opposes motion when a car is rolling against its selected g
   assert.ok(car.vf > -11.7 && car.vf < -2, "coasting backwards in drive loses speed");
 });
 
-test("steering builds quickly into a corner and eases small or high-speed corrections", () => {
-  const input = Object.assign(Object.create(Input.prototype), { set: { sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
-  const steer = (request, speed, frames, digital = true) => {
-    for (let i = 0; i < frames; i++) input.steerTo(request, speed, 1 / 60, digital);
-    return input.steer;
-  };
+test("Some and None retain their quicker steering response", () => {
+  for (const assist of ["sport", "pro"]) {
+    const input = Object.assign(Object.create(Input.prototype), { set: { assist, sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
+    const steer = (request, speed, frames, digital = true) => {
+      for (let i = 0; i < frames; i++) input.steerTo(request, speed, 1 / 60, digital);
+      return input.steer;
+    };
+    input.show(true);
+    assert.ok(steer(1, 16, 4) < 0.18, "a brief tap is a nudge");
+    steer(0, 16, 3);
+    assert.ok(steer(-1, 16, 18) < -0.95, "holding the key reaches full lock around town speeds");
+    assert.ok(steer(1, 16, 18) > 0.45, "the steering can switch sides on a series of bends");
+    input.show(true);
+    assert.ok(steer(1, 50, 60) <= 0.5, "a held key at 180 km/h remains limited");
+    input.show(true);
+    assert.ok(steer(1, 20, 10, false) > 0.9, "a full analog turn gets a quick response");
+  }
+});
+
+function easyTurn(kind, speed, press, frames, travel = 1) {
+  const car = new Car(spec("gt3"), flat);
+  const input = Object.assign(Object.create(Input.prototype), { set: { assist: "easy", sens: 0.85 }, pad: {}, touch: {}, kind });
   input.show(true);
-  assert.ok(steer(1, 16, 4) < 0.18, "a brief tap is a nudge");
-  steer(0, 16, 3);
-  assert.ok(steer(-1, 16, 18) < -0.95, "holding the key reaches full lock around town speeds");
-  assert.ok(steer(1, 16, 18) > 0.45, "the steering can switch sides on a series of bends");
-  input.show(true);
-  assert.ok(steer(1, 50, 60) <= 0.5, "a held key at 180 km/h remains limited");
-  input.show(true);
-  assert.ok(steer(1, 20, 10, false) > 0.9, "a full analog turn gets a quick response");
+  car.place(1000, 0, speed / 3.6);
+  let peakYaw = 0;
+  for (let frame = 0; frame < frames; frame++) {
+    input.k.right = frame < press;
+    input.touch.steer = frame < press ? travel ** 1.35 : 0;
+    input.read(1 / 60, car, null);
+    for (let i = 0; i < 4; i++) {
+      car.step();
+      peakYaw = Math.max(peakYaw, Math.abs(car.w[1]) * 180 / Math.PI);
+    }
+  }
+  return { lateral: Math.abs(car.p[0]), heading: Math.abs(Math.atan2(car.m[2], car.m[8])) * 180 / Math.PI, peakYaw };
+}
+
+test("Full assist turns a short key hold into a correction at road speed", () => {
+  for (const speed of [60, 90]) {
+    const { lateral, heading, peakYaw } = easyTurn("keys", speed, 18, 72);
+    assert.ok(lateral > 0.45 && lateral < 1.55, `${speed} km/h: stays within the lane after a 0.3 second correction`);
+    assert.ok(heading > 2 && heading < 6 && peakYaw < 24, `${speed} km/h: avoids a sudden swing`);
+  }
+});
+
+test("Full assist ignores thumb jitter and preserves a slow hairpin on keyboard and touch", () => {
+  assert.ok(easyTurn("touch", 60, 15, 72, 0.08).lateral < 0.02);
+  const smallDrag = easyTurn("touch", 60, 15, 72, 0.35);
+  assert.ok(smallDrag.lateral > 0.1 && smallDrag.lateral < 0.4 && smallDrag.heading < 1.5);
+  for (const kind of ["keys", "touch"]) {
+    assert.ok(easyTurn(kind, 25, 84, 84).heading > 65, `${kind}: holding the turn still reaches low-speed lock`);
+  }
 });
 
 test("light scrapes and hard crashes damage only the panels involved", () => {
