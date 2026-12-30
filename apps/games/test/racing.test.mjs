@@ -109,6 +109,28 @@ test("keyboard and touch throttle let powerful cars creep before building speed"
   }
 });
 
+test("Full help keeps acceleration progressive through the Agera's gears", () => {
+  const car = new Car(spec("agera"), flat);
+  const input = Object.assign(Object.create(Input.prototype), { set: { assist: "easy" }, pad: {}, touch: {}, kind: "keys" });
+  input.show(true);
+  car.place(100);
+  input.k.gas = 1;
+  const reached = new Map();
+  const speeds = [75, 85, 135, 145];
+  for (let frame = 1; frame <= 1200 && reached.size < speeds.length; frame++) {
+    input.read(1 / 60, car, null);
+    for (let i = 0; i < 4; i++) car.step();
+    for (const speed of speeds) {
+      if (car.speed * 3.6 >= speed && !reached.has(speed)) reached.set(speed, frame / 60);
+    }
+  }
+  assert.equal(reached.size, speeds.length, "still accelerates past 145 km/h");
+  const accelAt80 = (10 / 3.6) / (reached.get(85) - reached.get(75));
+  const accelAt140 = (10 / 3.6) / (reached.get(145) - reached.get(135));
+  assert.ok(accelAt80 > 3 && accelAt80 < 5, "pulls steadily in the middle gears");
+  assert.ok(Math.abs(accelAt140 - accelAt80) < 1, "the accelerator delivers steady thrust as speed rises");
+});
+
 test("the car holds on a hill in drive and stops when reverse throttle is released", () => {
   const T = track("stelvio"), car = new Car(spec("gt3"), T);
   const advance = (seconds) => { for (let i = 0; i < seconds / H; i++) car.step(); };
@@ -192,6 +214,57 @@ test("Full assist ignores thumb jitter and preserves a slow hairpin on keyboard 
   for (const kind of ["keys", "touch"]) {
     assert.ok(easyTurn(kind, 25, 84, 84).heading > 65, `${kind}: holding the turn still reaches low-speed lock`);
   }
+});
+
+test("a held arrow has enough steering for a Nordschleife bend at road speed", () => {
+  const T = track("nordschleife");
+  for (const { id } of CARS) {
+    const car = new Car(spec(id), T);
+    const input = Object.assign(Object.create(Input.prototype), { set: { assist: "easy", sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
+    input.show(true);
+    car.place(3241, 0, 90 / 3.6);
+    input.k.left = 1;
+    let turnStart, roadTurn = 0;
+    for (let frame = 0; frame < 45; frame++) {
+      input.read(1 / 60, car, null);
+      for (let i = 0; i < 4; i++) car.step();
+      if (frame === 23) turnStart = Math.atan2(car.v[0], car.v[2]);
+      if (frame > 23) roadTurn += Math.abs(T.k[car.loc.i]) * Math.hypot(car.v[0], car.v[2]) / 60;
+    }
+    const headingChange = Math.atan2(car.v[0], car.v[2]) - turnStart;
+    const pathTurn = Math.atan2(Math.sin(headingChange), Math.cos(headingChange));
+    assert.ok(pathTurn >= roadTurn * 0.93, `${id} can bend at nearly the road's turn rate within 0.75 seconds`);
+    assert.ok(Math.abs(car.loc.lat) < car.loc.half - car.S.halfW, `${id} stays on the road during the turn`);
+  }
+});
+
+test("reset rolls in a usable gear at recent on-road pace", () => {
+  const T = track("nordschleife"), s = 5000;
+  const race = new Race(T, { mode: "free", manual: true }, [{ id: "me", car: "nano", kind: "me" }], { nano: JSON.parse(open("cars/nano.json")) });
+  const e = race.me, car = e.c;
+  race.reset(e, s);
+  assert.equal(car.vf, 14, "a fresh drive has a rolling fallback speed");
+  e.ghost = 0;
+  const observe = (speed) => {
+    car.place(s, 0, speed);
+    T.locate(car.p[0], car.p[2], car.loc.i, car.loc);
+    e.last = car.loc.s;
+    race.follow(e, 1);
+  };
+  observe(11);
+  observe(17);
+  const average = 11 + (17 - 11) * (1 - Math.exp(-1 / 3));
+  observe(0);
+  car.fuelCut = 0.04;
+  race.reset(e, s);
+  assert.ok(Math.abs(car.vf - average) < 0.01, "uses recent moving speed after a stop");
+  assert.ok(car.gear > 1 && car.rpm < car.S.red * 0.8, "engages a gear for that speed even in manual mode");
+  assert.equal(car.fuelCut, 0);
+
+  const tightBend = T.k.findIndex((curvature) => Math.abs(curvature) > 0.065) * T.ds;
+  assert.ok(tightBend > 0, "test track has a tighter bend");
+  race.reset(e, tightBend);
+  assert.ok(car.vf > 0 && car.vf < average, "slows the rolling reset when the road bends sharply");
 });
 
 test("light scrapes and hard crashes damage only the panels involved", () => {

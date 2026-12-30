@@ -10,7 +10,7 @@ const KEYS = {
   KeyE: "up", KeyX: "up", KeyQ: "down", KeyZ: "down", KeyG: "direction", KeyC: "cam", KeyV: "cam", KeyR: "reset", KeyB: "back", KeyH: "horn", KeyL: "lights", KeyM: "music", KeyP: "pause", Tab: "board",
 };
 const PAD_ACTIONS = { 0: "up", 2: "down", 3: "cam", 8: "reset", 5: "up", 4: "down", 12: "cam", 10: "horn", 13: "lights", 14: "direction" };
-const ACCEL_LIMIT = { easy: 3.6, sport: 5.25 }; // metres per second squared of engine thrust
+const FULL_THRUST = { easy: 3.6, sport: 5.25 }; // m/s² before driving help softens the extra thrust
 
 export class Input {
   constructor(root, settings) {
@@ -32,7 +32,7 @@ export class Input {
     this.kind = kind;
     this.pad.hidden = !(this.active && kind === "touch");
   }
-  show(v) { this.active = v; this.k = {}; this.steer = this.gas = this.brake = 0; this.turnDir = this.turnHeld = 0; Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 }); this.pad.hidden = !(v && this.kind === "touch"); }
+  show(v) { this.active = v; this.k = {}; this.steerRequest = this.steer = this.gas = this.brake = 0; this.turnDir = this.turnHeld = 0; Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 }); this.pad.hidden = !(v && this.kind === "touch"); }
 
   buildTouch() {
     const p = (this.pad = document.createElement("div")); p.className = "touch"; p.hidden = true;
@@ -73,6 +73,7 @@ export class Input {
 
   steerTo(request, speed, dt, digital = false) {
     const sens = clamp(this.set.sens ?? 1, 0.35, 1.6);
+    this.steerRequest = request;
     const dir = Math.sign(request);
     this.turnHeld = digital && dir ? (dir === this.turnDir ? this.turnHeld : 0) + dt : 0;
     this.turnDir = dir;
@@ -89,22 +90,18 @@ export class Input {
   }
 
   steerEasy(request, speed, dt, digital, sens) {
-    // Full wheel travel is available for a slow hairpin. At road speed the
-    // same key or thumb motion is a smaller change in the car's direction.
-    const slow = 1 - ease((speed - 7) / 10);
-    const fast = ease((speed - 13) / 29);
-    const roadLock = 0.41 - fast * 0.26;
-    const lock = roadLock + (1 - roadLock) * slow;
-
-    // A tap stays a small correction. A deliberate hold grows into a turn.
-    const held = ease((this.turnHeld - 0.16) / 0.46);
-    const tap = 0.21 - fast * 0.08;
-    const analog = clamp((Math.abs(request) - 0.055) / 0.945, 0, 1) ** 1.5;
+    // The tyres already limit wheel angle at speed. Keep taps light while
+    // giving a sustained turn enough travel to use the available grip.
+    const fast = ease((speed - 8) / 32);
+    const lock = 1 - fast * 0.44;
+    const held = ease((this.turnHeld - 0.16) / 0.34);
+    const tap = 0.18 - fast * 0.045;
+    const analog = clamp((Math.abs(request) - 0.055) / 0.945, 0, 1) ** 1.8;
     const target = Math.sign(request) * (digital ? tap + (lock - tap) * held : lock * analog);
-    const aim = this.steer * target < 0 ? 0 : target;
-    const response = digital ? 1.22 + held * (1.6 + slow * 2.2) : 2.1 + analog * slow * 1.4;
-    const rate = Math.abs(aim) > Math.abs(this.steer) ? response * sens * (1 - fast * 0.35) : 8.8;
-    this.steer += clamp(aim - this.steer, -dt * rate, dt * rate);
+    const unwinding = this.steer * target < 0 || Math.abs(target) < Math.abs(this.steer);
+    const response = digital ? 7 + held * 13 : 10 + analog * 10;
+    const rate = unwinding ? 20 : response * sens;
+    this.steer += (target - this.steer) * (1 - Math.exp(-dt * rate));
     return this.steer;
   }
 
@@ -117,7 +114,7 @@ export class Input {
 
   read(dt, car, g = this.gamepad()) {
     const k = this.k, I = car.in;
-    I.accelLimit = ACCEL_LIMIT[this.set.assist ?? "easy"];
+    I.fullThrust = FULL_THRUST[this.set.assist ?? "easy"];
     if (g) {
       const b = (i) => g.buttons[i]?.pressed;
       const used = Math.abs(g.axes[0]) > 0.14 || g.buttons.some((x) => x.pressed); if (used) this.use("pad");

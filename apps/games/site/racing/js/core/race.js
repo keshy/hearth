@@ -2,7 +2,7 @@
 // clock says. Runs the same with or without graphics.
 
 import { CAR } from "./cars.js";
-import { Car, carSpec, cleanPanels, collide, ASSISTS, H, PANEL } from "./physics.js";
+import { Car, carSpec, cleanPanels, collide, bendPace, ASSISTS, H, PANEL } from "./physics.js";
 import { Driver, DRIVERS } from "./driver.js";
 import { rng } from "./track.js";
 
@@ -152,9 +152,15 @@ export class Race {
     if (e.cut > 260 && !e.c.remote && this.mode !== "free") { e.prog -= e.cut; if (e === this.me) this.emit("cut"); const back = T.startAt + e.prog; e.cut = 0; this.reset(e, back); }
     if (e.cut && e.c.loc.d < e.c.loc.half) { e.cutT = (e.cutT || 0) + dt; if (e.cutT > 20) e.cut = e.cutT = 0; }
     e.top = Math.max(e.top, e.c.speed);
+    const c = e.c;
+    if (this.phase === "go" && !e.done && !c.remote && e.ghost <= 0 && c.vf > 4 &&
+        !c.air && !c.broken && c.m[4] > 0.65 && c.loc.d < c.loc.half) {
+      const previous = e.recentSpeed ?? c.vf;
+      e.recentSpeed = previous + (c.vf - previous) * (1 - Math.exp(-dt / 3));
+    }
     if (this.mode === "free" || this.phase !== "go" || e.done) return;
     // Wrong way?
-    if (e === this.me) { const c = e.c, away = c.vf > 4 && c.m[2] * c.loc.tx + c.m[8] * c.loc.tz < -0.4 && c.loc.d < 20; this.wrong = away ? (this.wrong || 0) + dt : 0; }
+    if (e === this.me) { const away = c.vf > 4 && c.m[2] * c.loc.tx + c.m[8] * c.loc.tz < -0.4 && c.loc.d < 20; this.wrong = away ? (this.wrong || 0) + dt : 0; }
     const L = T.loop ? T.length : T.runM, lap = Math.floor(e.prog / L);
     if (lap > e.lap && !e.c.remote) {
       const over = (e.prog - lap * L) / Math.max(1, e.c.speed), at = this.t - over, t = at - e.lapT; e.lap = lap; e.lapT = at; e.laps.push(t);
@@ -176,8 +182,7 @@ export class Race {
     o.forEach((e, i) => { e.pos = i + 1; });
   }
 
-  // Back on the road where they left it, pointing the right way, and out of
-  // everyone's way for a moment.
+  // Resume at recent on-road pace, with room to react to the next bend.
   reset(e, s = e.c.loc.s ?? e.last) {
     const T = this.T, c = e.c; if (c.remote) return;
     if (c.upside > 1.5) c.damagePanel(PANEL.roof, 0.6);
@@ -186,7 +191,10 @@ export class Race {
       c.damagePanel(PANEL.rear, 0.35);
     }
     if (!T.loop) s = clamp(s, 4, T.length - 12);
-    c.place(s, clamp(c.loc.lat || 0, -1.5, 1.5), 0); T.locate(c.p[0], c.p[2], -1, c.loc);
+    const cruise = clamp(e.recentSpeed ?? 14, 8, 18);
+    const { curvature } = T.bendAhead(s, Math.max(12, cruise * 0.8));
+    const speed = this.phase === "go" && !e.done ? Math.min(cruise, bendPace(T, c.S, curvature)) : 0;
+    c.place(s, clamp(c.loc.lat || 0, -1.5, 1.5), speed); T.locate(c.p[0], c.p[2], c.loc.i, c.loc);
     e.last = c.loc.s; e.ghost = 3; c.lost = c.broken = false; c.side = null; if (e.d) { e.d.fails = e.d.stuck = e.d.back = 0; }
     this.emit("reset", { e });
   }

@@ -60,6 +60,12 @@ export const ASSISTS = {
   pro: { steer: 0.3, tc: 0, abs: 0, stab: 0 },
 };
 
+// A conservative corner speed estimate from the centreline and road grip.
+export function bendPace(track, spec, curvature) {
+  const lateralGrip = spec.mu * (track.wet?.mu ?? 1) * G * 0.72;
+  return Math.min(spec.limit, Math.sqrt(lateralGrip / Math.abs(curvature)));
+}
+
 export class Car {
   constructor(spec, track, assist = ASSISTS.easy) {
     this.S = spec; this.T = track; this.A = assist;
@@ -96,8 +102,14 @@ export class Car {
     this.v = [m[2] * speed, m[5] * speed, m[8] * speed]; this.w = [0, 0, 0];
     for (const [i, w] of this.wh.entries()) { w.om = speed / S.wheels[i].r; w.loc = { i: r.i }; w.c = 0; w.slip = 0; }
     this.loc = { i: r.i };
-    this.gear = 1; this.steer = 0; this.upside = 0; this.air = 0; this.shift = 0; this.wetT = 0;
-    this.speed = speed;
+    // A rolling recovery needs a gear and revs for its road speed immediately.
+    const rpmPerRatio = (speed / S.r) * 30 / Math.PI;
+    this.gear = S.ratios.findIndex((ratio) => rpmPerRatio * ratio <= S.red * 0.8) + 1 || S.gears;
+    this.rpm = Math.max(S.idle, Math.abs(rpmPerRatio) * S.ratios[this.gear - 1]);
+    this.steer = 0; this.upside = 0; this.air = 0; this.shift = 0; this.wetT = 0;
+    this.fuelCut = this.boost = 0;
+    this.grip = this.T.wet?.mu ?? SURF.road.mu;
+    this.speed = Math.abs(speed); this.vf = speed; this.vl = 0;
   }
 
   mat() {
@@ -203,10 +215,13 @@ export class Car {
       if (rpmW > S.red) this.fuelCut = 0.045;
       if (this.fuelCut > 0) this.fuelCut -= H;
       const gearing = ratio * 0.9;
-      const limit = (inp.accelLimit ?? Infinity) * S.kg * S.r;
+      const limit = (inp.fullThrust ?? Infinity) * S.kg * S.r;
       const available = torque(S, Math.min(rpm, S.red)) * gearing * lag;
-      const highSpeed = clamp((sp - 25) / 20, 0, 1);
-      let drive = this.fuelCut > 0 ? 0 : lerp(Math.min(available, limit), available, highSpeed) * gas;
+      // Full and Some help soften surplus torque through every gear. Releasing
+      // the cap as speed rises makes acceleration surge on the fastest cars.
+      const surplus = Math.max(0, available - limit);
+      const assisted = Math.min(available, limit) + surplus / (3 * (1 + surplus / limit));
+      let drive = this.fuelCut > 0 ? 0 : assisted * gas;
       if (rev) drive *= clamp((5.6 + vf) / 1.6, 0, 1);
       const drag = S.ev ? S.nm * 0.12 * (1 - gas) * clamp(rpmW / 600, 0, 1) : S.nm * 0.13 * (1 - gas) * clamp((rpmW - S.idle) / S.red, 0, 1) * 1.6;
       tq = drive * sg - drag * gearing * Math.sign(om);

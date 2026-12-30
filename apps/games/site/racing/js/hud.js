@@ -1,6 +1,14 @@
 // What's on the glass: speed, revs, where you are, who's ahead.
 
+import { bendPace } from "./core/physics.js";
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const DEGREES = 180 / Math.PI;
+const turn = (value, unit, digits = 0) => {
+  if (value === null) return "—";
+  const amount = Math.abs(value).toFixed(digits);
+  return `${amount}${unit}${Number(amount) ? (value > 0 ? " R" : " L") : ""}`;
+};
 export const clock = (t, d = 3) => { if (!(t > 0)) return "–:––"; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(d).padStart(d ? 3 + d : 2, "0")}`; };
 const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
 const COL = ["#ff5a1f", "#4cc2ff", "#ffd23f", "#7ee081", "#d58cff", "#ff8fb1", "#8be0d4", "#c7c9cf"];
@@ -11,9 +19,18 @@ export class Hud {
     e.innerHTML = `<div class="h-tl"><div class="h-pos"><b></b><span></span></div><div class="h-lap"></div><ol class="h-board"></ol></div>
       <div class="h-tr"><div class="h-time"></div><dl class="h-laps"></dl><div class="h-delta"></div></div>
       <div class="h-sect"></div><div class="h-msg"></div><div class="h-count"></div><canvas class="h-map"></canvas>
-      <div class="h-dash"><canvas class="h-tach"></canvas><div class="h-gear"></div><div class="h-speed"><b></b><span></span></div><button class="h-shift" type="button" aria-keyshortcuts="G">Shift to reverse</button></div><div class="h-tags"></div><div class="h-hint"></div>`;
+      <div class="h-dash"><canvas class="h-tach"></canvas><div class="h-gear"></div><div class="h-speed"><b></b><span></span></div><button class="h-shift" type="button" aria-keyshortcuts="G">Shift to reverse</button></div><div class="h-tags"></div><div class="h-hint"></div>
+      <aside class="h-handling" aria-label="Handling readout" hidden><dl>
+        <dt>Steer / wheels</dt><dd data-handling="steering"></dd>
+        <dt>Path / road turn</dt><dd data-handling="turning"></dd>
+        <dt>Acceleration</dt><dd data-handling="acceleration"></dd>
+        <dt>Bend pace</dt><dd data-handling="pace"></dd>
+        <dt>Road position</dt><dd data-handling="position"></dd>
+      </dl></aside>`;
     root.append(e); this.q = (s) => e.querySelector(s); this.D = { pos: this.q(".h-pos b"), of: this.q(".h-pos span"), lap: this.q(".h-lap"), board: this.q(".h-board"), time: this.q(".h-time"), laps: this.q(".h-laps"), delta: this.q(".h-delta"), sect: this.q(".h-sect"), msg: this.q(".h-msg"), count: this.q(".h-count"), gear: this.q(".h-gear"), speed: this.q(".h-speed b"), unit: this.q(".h-speed span"), tags: this.q(".h-tags"), hint: this.q(".h-hint") };
     this.D.shift = this.q(".h-shift");
+    this.D.handling = this.q(".h-handling");
+    for (const cell of e.querySelectorAll("[data-handling]")) this.D[cell.dataset.handling] = cell;
     this.map = this.q(".h-map"); this.tach = this.q(".h-tach"); this.txt = new Map(); this.tags = new Map(); this.f = 0;
   }
   t(k, v) { if (this.txt.get(k) !== v) { this.txt.set(k, v); this.D[k].textContent = v; } }
@@ -21,6 +38,7 @@ export class Hud {
   start(T, race) {
     this.T = T; this.R = race; this.el.hidden = false; this.txt.clear(); for (const k of ["sect", "msg", "count", "delta", "lap", "hint"]) this.D[k].textContent = ""; this.D.board.innerHTML = ""; this.D.laps.innerHTML = ""; this.D.tags.innerHTML = ""; this.tags.clear(); this.sect = ""; this.el.dataset.mode = race.mode; this.col = new Map(race.all.map((e, i) => [e.id, e === race.me ? COL[0] : COL[1 + (i % 7)]]));
     this.rows = race.all.map((e) => { const l = document.createElement("li"), n = document.createElement("b"), g = document.createElement("span"); n.textContent = e.name; l.append(n, g); l.style.setProperty("--c", this.col.get(e.id)); if (e === race.me) l.className = "me"; this.D.board.append(l); return { e, l, g }; }); this.D.board.hidden = race.mode !== "race" || race.all.length < 2;
+    this.D.handling.hidden = true; this.handlingSample = null; this.handlingElapsed = 0;
     this.outline();
   }
   hide() { this.el.hidden = true; this.D.tags.innerHTML = ""; this.tags.clear(); }
@@ -36,12 +54,13 @@ export class Hud {
   count(v) { const c = this.D.count; c.textContent = v; c.classList.remove("on"); void c.offsetWidth; c.className = "h-count on" + (v === "GO" ? " go" : ""); }
   delta(d) { const e = this.D.delta; e.textContent = (d > 0 ? "+" : "−") + Math.abs(d).toFixed(2); e.className = "h-delta on " + (d > 0 ? "slow" : "fast"); clearTimeout(this.dt); this.dt = setTimeout(() => { e.className = "h-delta"; }, 3000); }
 
-  update(dt, cam) {
+  update(dt, cam, steerRequest) {
     const R = this.R, me = R.me, c = me.c, T = this.T, mph = this.set.units === "mph"; this.f++;
     this.t("speed", String(Math.round(c.speed * (mph ? 2.237 : 3.6)))); this.t("unit", mph ? "mph" : "km/h"); this.t("gear", c.frozen ? "N" : c.gear < 0 ? "R" : c.S.ev ? "D" : String(c.gear)); this.dial(c);
     this.t("shift", c.gear < 0 ? "Shift to drive" : "Shift to reverse");
     this.D.shift.disabled = R.phase !== "go" || !!me.done;
     this.D.gear.classList.toggle("reverse", c.gear < 0);
+    if (this.set.handling || !this.D.handling.hidden) this.updateHandling(dt, steerRequest, mph);
     if (this.f % 3 === 0) this.dots();
     if (this.f % 6 === 0) {
       if (R.mode === "race") { this.t("pos", ord(me.pos)); this.t("of", "of " + R.all.length); this.t("lap", T.loop ? `Lap ${clamp(me.lap + 1, 1, R.cfg.laps)}/${R.cfg.laps}` : `${Math.max(0, (R.total - me.prog) / 1000).toFixed(1)} km to go`); }
@@ -52,6 +71,51 @@ export class Hud {
     }
     if (R.mode !== "free") this.t("time", clock(me.done || Math.max(0, R.t - (T.loop && R.mode !== "race" ? me.lapT : 0)) || 0.0001, me.done ? 3 : 1)); else this.t("time", "");
     this.names(cam);
+  }
+
+  updateHandling(dt, steerRequest, mph) {
+    if (!this.set.handling) {
+      this.D.handling.hidden = true;
+      this.handlingSample = null;
+      this.handlingElapsed = 0;
+      return;
+    }
+    const me = this.R.me, car = me.c, loc = car.loc, track = this.T;
+    const previous = this.handlingSample;
+    const elapsed = (this.handlingElapsed += dt);
+    const reset = previous && me.ghost > previous.ghost;
+    if (previous && !reset && elapsed < 0.16) return;
+
+    // Use the path of the car, since a sliding car can point into the bend
+    // while its direction of travel is still taking it wide.
+    const speed = Math.hypot(car.v[0], car.v[2]);
+    const heading = Math.atan2(-car.v[0], car.v[2]);
+    const deltaHeading = heading - (previous?.heading ?? heading);
+    const continuous = previous && !reset && elapsed > 0;
+    const pathTurn = continuous && speed > 1.5 && previous.speed > 1.5
+      ? Math.atan2(Math.sin(deltaHeading), Math.cos(deltaHeading)) * DEGREES / elapsed : null;
+    const accel = continuous ? (speed - previous.speed) / elapsed : null;
+    const onRoad = loc.s !== undefined && loc.d < loc.half && car.gear > 0;
+    const roadTurn = onRoad ? speed * track.k[loc.i] * DEGREES : null;
+    const bend = onRoad ? track.bendAhead(loc.s, clamp(speed * 1.4, 14, 56)) : null;
+    let pace = "—";
+    if (bend) {
+      pace = "Open road";
+      if (Math.abs(bend.curvature) >= 0.003) {
+        const estimate = bendPace(track, car.S, bend.curvature) * (mph ? 2.237 : 3.6);
+        const direction = bend.curvature > 0 ? "R" : "L";
+        const distance = bend.distance > 1 ? ` · ${Math.round(bend.distance)} m ahead` : "";
+        pace = `${direction} ≈${Math.round(estimate)} ${mph ? "mph" : "km/h"}${distance}`;
+      }
+    }
+    this.t("steering", `${turn(steerRequest * 100, "%")} / ${turn(-car.steer * DEGREES, "°", 1)}`);
+    this.t("turning", `${turn(pathTurn, "°/s")} / ${turn(roadTurn, "°/s")}`);
+    this.t("acceleration", accel === null ? "—" : `${accel >= 0.05 ? "+" : ""}${accel.toFixed(1)} m/s²`);
+    this.t("pace", pace);
+    this.t("position", loc.s === undefined ? "—" : `${(loc.s / 1000).toFixed(2)} km`);
+    this.handlingSample = { speed, heading, ghost: me.ghost };
+    this.handlingElapsed = 0;
+    this.D.handling.hidden = false;
   }
 
   dial(c) {

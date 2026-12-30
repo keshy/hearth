@@ -237,6 +237,20 @@ export class Track {
     for (let i = 0; i < n; i++) if (Math.abs(k[i]) > 0.009) for (let j = -4; j <= 4; j++) this.kerb[this.idx(i + j)] = 1;
   }
 
+  bendAhead(s, metres) {
+    const start = Math.floor(s / this.ds);
+    const end = Math.floor((s + metres) / this.ds);
+    let curvature = this.k[this.idx(start)], distance = 0;
+    for (let i = start + 1; i <= end; i++) {
+      const k = this.k[this.idx(i)];
+      if (Math.abs(k) > Math.abs(curvature)) {
+        curvature = k;
+        distance = i * this.ds - s;
+      }
+    }
+    return { curvature, distance };
+  }
+
   // ---- barriers, only where they'd really be ----
 
   rails() {

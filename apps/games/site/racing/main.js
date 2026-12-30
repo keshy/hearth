@@ -30,7 +30,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem("racing
 
 const phone = matchMedia("(pointer: coarse)").matches;
 const quietCamera = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 0.85, autoGas: false, camera: "chase", motion: quietCamera ? 0 : 0.4, names: true, ...store.get("settings", {}) };
+const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 0.85, autoGas: false, camera: "chase", motion: quietCamera ? 0 : 0.4, names: true, handling: false, ...store.get("settings", {}) };
 if (!VIEWS.includes(set.camera)) set.camera = "chase";
 const CAMERA_LABEL = { chase: "Chase", far: "Wide chase", bonnet: "Bonnet", bumper: "Bumper" };
 const save = () => store.set("settings", set);
@@ -179,7 +179,7 @@ function wire() {
     else hud.say("Brake to a stop before shifting direction", 1500, "small");
   });
   hud.D.shift.addEventListener("click", () => input.fire("direction"));
-  input.on.reset = live(() => { const R = game.race; if (R.phase !== "go" || R.me.done) return; if (R.mode === "trial" && R.me.prog < 60) return again(); R.reset(R.me); stage.cut = true; });
+  input.on.reset = live(() => { const R = game.race; if (R.phase !== "go" || R.me.done) return; R.reset(R.me); stage.cut = true; });
   input.on.up = live(() => game.race.me.c.changeGear(1)); input.on.down = live(() => game.race.me.c.changeGear(-1));
   input.on.lights = live(() => stage.setLights(!stage.lights)); input.on.horn = live(() => { const me = game.race.me; sound.horn(me.c.S); net?.send({ t: "horn", id: me.id }); });
   input.on.music = () => { set.music = set.music > 0 ? 0 : 0.6; save(); sound.volume(set.sfx, set.music * 0.8); };
@@ -208,7 +208,7 @@ function driveTick(dt) {
     if (R.wrong > 1.4 && !G.wrong) { G.wrong = 1; hud.say("Wrong way", 1600, "warn"); } else if (!R.wrong) G.wrong = 0;
     const out = R.T.outside(c.p[0], c.p[2]); if (out > 0) { if (!G.out) hud.say("That's as far as it goes. Turn back.", 2600, "warn"); G.out = 1; if (out > 130) { R.reset(me); stage.cut = true; } } else G.out = 0;
   }
-  stage.frame(dt, { tv: !!me.done || (R.phase === "wait" && !net && false) || G.tv, paused: false }); hud.update(dt, gfx.cam);
+  stage.frame(dt, { tv: !!me.done || (R.phase === "wait" && !net && false) || G.tv, paused: false }); hud.update(dt, gfx.cam, input.steerRequest);
   if ((G.mt = (G.mt || 0) + dt) > 0.5) { G.mt = 0; music.intensity(stakes(R)); }
 }
 
@@ -400,6 +400,7 @@ function settings() {
     field("Camera shake and blur", chips([["On", 1], ["Less", 0.4], ["Off", 0]], set.motion, (v) => { set.motion = v; stage.motion = v; save(); })),
     field("Picture", chips(Object.keys(QUALITY).map((q) => [q[0].toUpperCase() + q.slice(1), q]), set.quality, (v) => { set.quality = v; save(); gfx.setQuality(v); if (game) toast("The rest changes at the next race."); })),
     field("Speed", chips([["km/h", "km"], ["mph", "mph"]], set.units, (v) => { set.units = v; save(); })),
+    field("Handling readout", chips([["On", true], ["Off", false]], set.handling, (v) => { set.handling = v; save(); })),
     field("Driving help", chips([["Full", "easy"], ["Some", "sport"], ["None", "pro"]], set.assist, (v) => {
       set.assist = v; save();
       if (game) { game.cfg.assist = v; game.race.me.c.A = ASSISTS[v]; }
@@ -412,9 +413,9 @@ function settings() {
     field("Names over cars", chips([["On", true], ["Off", false]], set.names, (v) => { set.names = v; save(); })),
     phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
     h("div.keys", null, h("h3", null, "Driving controls"),
-      h("p", null, "Full driving help softens acceleration and steering. Tap to make a small correction. Slow down and hold the turn for hairpins."),
+      h("p", null, "With Full driving help, tap to make a small correction and hold to build steering. Use the handling readout to compare your turn with the road ahead."),
       h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Hold the accelerator to back up and release it to stop."),
-      h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R resets to the road, and Esc opens the menu."),
+      h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R puts you back on the road at a rolling pace, and Esc opens the menu."),
       h("p", null, "On a gamepad, use the triggers and left stick to drive, B for handbrake, Y for camera, and Start for the menu.")));
   const c = s.close; s.close = () => { c(); if (q0 !== set.quality && !game && screen_ === "home") { garage.enter(); } };
 }

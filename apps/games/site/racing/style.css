@@ -110,6 +110,10 @@ body:has(.results) .hud > *, body:has(.pause) .hud > *, body:has(.pause) .touch,
 .h-map { position: absolute; left: 20px; bottom: 20px; width: 200px; height: 200px; }
 .h-dash { position: absolute; right: 22px; bottom: 16px; width: 216px; height: 216px; } .h-tach { width: 100%; height: 100%; } .h-gear { position: absolute; left: 0; right: 0; top: 23%; text-align: center; font-size: 66px; font-weight: 800; font-style: italic; line-height: 1; } .h-gear.hot { color: var(--hot); } .h-speed { position: absolute; left: 0; right: 0; top: 57%; text-align: center; } .h-speed b { font-size: 40px; font-weight: 700; font-style: italic; font-variant-numeric: tabular-nums; line-height: 1; } .h-speed span { display: block; font-size: 14px; opacity: .8; margin-top: -2px; }
 .h-gear.reverse { color: var(--gold); }
+.h-handling { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 122px; max-width: calc(100% - 32px); padding: 9px 12px; border: 1px solid #ffffff40; border-radius: 8px; background: #141519e8; font-size: 13px; font-variant-numeric: tabular-nums; }
+.h-handling dl { display: grid; grid-template-columns: auto auto; gap: 3px 12px; margin: 0; }
+.h-handling dt { color: #d7dae1; }
+.h-handling dd { margin: 0; text-align: right; }
 .h-shift { position: absolute; bottom: 38px; right: calc(100% + 4px); pointer-events: auto; min-height: 36px; padding: 0 12px; font-size: 14px; white-space: nowrap; background: #141519db; border-color: #ffffff70; }
 .h-hint { position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%); font-size: 15px; opacity: 0; transition: opacity .6s; white-space: nowrap; } .h-hint.on { opacity: .92; }
 .tag { position: absolute; left: 0; top: 0; padding: 1px 8px; font: 600 14px var(--face); background: rgba(9, 10, 13, .55); border-bottom: 2px solid var(--c); white-space: nowrap; will-change: transform; } .tag.bot { font-weight: 500; background: rgba(9, 10, 13, .35); }
@@ -120,6 +124,7 @@ body:has(.results) .hud > *, body:has(.pause) .hud > *, body:has(.pause) .touch,
 .t-top { top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; } .t-top button { background: rgba(9, 10, 13, .45); font-size: 14px; }
 body:has(.touch:not([hidden])) .h-map { bottom: auto; top: 118px; left: 16px; width: 120px; height: 120px; } body:has(.touch:not([hidden])) .h-dash { bottom: auto; top: 84px; right: 8px; width: 136px; height: 136px; } body:has(.touch:not([hidden])) .h-gear { font-size: 40px; } body:has(.touch:not([hidden])) .h-speed b { font-size: 26px; } body:has(.touch:not([hidden])) .h-board, body:has(.touch:not([hidden])) .h-hint { display: none; } body:has(.touch:not([hidden])) .h-sect { top: 66px; font-size: 20px; }
 body:has(.touch:not([hidden])) .h-shift { top: 100%; right: 0; bottom: auto; min-height: 44px; }
+body:has(.touch:not([hidden])) .h-handling { top: auto; right: auto; left: 50%; bottom: 148px; transform: translateX(-50%); width: max-content; }
 
 @media (max-width: 900px) {
   .body, .two, .lob { grid-template-columns: 1fr; overflow-y: auto; align-content: start; inset: 72px 14px 14px; gap: 18px; } .cards { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); overflow: visible; } aside, .people, .where2 { overflow: visible; }
