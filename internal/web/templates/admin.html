@@ -5,6 +5,7 @@
   <button class="theme-toggle" data-hearth-theme-toggle></button>
   <a class="btn ghost" href="/feedback">Feedback{{if .Unread}} <span class="count">{{.Unread}}</span>{{end}}</a>
   <a class="btn ghost" href="/api-access">API access</a>
+  {{if .GameRoom}}<a class="btn ghost" href="/games">Game access</a>{{end}}
   <a class="btn ghost" href="{{.PortalURL}}">Open portal</a>
   <form method="post" action="/deploy"><button class="btn">Deploy now</button></form>
 </header>
@@ -42,6 +43,7 @@
             {{if .Disabled}}<div class="sub">Disabled</div><button class="btn ghost" name="access" value="enable" aria-label="Enable {{.Title}}">Enable</button>
             {{else}}<div class="sub">Enabled</div><button class="btn ghost" name="access" value="disable" aria-label="Disable {{.Title}}">Disable</button>{{end}}
           </form>
+          {{if eq .Name "games"}}<a class="sub" href="/games">Manage games</a>{{end}}
         </td>
         <td>{{if .Short}}<code>{{.Short}}</code> <a class="sub" href="/logs/{{.Name}}">log</a>{{else}}<span class="sub">n/a</span>{{end}}</td>
         <td class="sub">{{ago .Updated}}</td>

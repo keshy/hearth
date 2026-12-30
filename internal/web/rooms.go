@@ -109,8 +109,7 @@ func (s *Server) roomsFor(app string) map[string]*room {
 func (s *Server) changed(app string, r *room) error {
 	r.Version++
 	r.Updated = time.Now()
-	close(r.wake)
-	r.wake = make(chan struct{})
+	r.notify()
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -121,10 +120,14 @@ func (s *Server) changed(app string, r *room) error {
 	return config.WriteFileAtomic(filepath.Join(s.roomDir(app), r.ID+".json"), b, 0o644)
 }
 
+func (r *room) notify() {
+	close(r.wake)
+	r.wake = make(chan struct{})
+}
+
 func (s *Server) dropRoom(app string, rooms map[string]*room, id string) {
 	if r := rooms[id]; r != nil {
-		close(r.wake)
-		r.wake = make(chan struct{})
+		r.notify()
 	}
 	delete(rooms, id)
 	os.Remove(filepath.Join(s.roomDir(app), id+".json"))
@@ -227,12 +230,15 @@ func (s *Server) roomList(w http.ResponseWriter, r *http.Request) {
 	defer s.rooms.mu.Unlock()
 	rooms := s.roomsFor(a.Name)
 	list := []*room{}
+	st := s.engine.State()
 	for id, rm := range rooms {
 		if time.Since(rm.Updated) > roomIdle {
 			s.dropRoom(a.Name, rooms, id)
 			continue
 		}
-		list = append(list, rm)
+		if !st.GameDisabled(a.Name, rm.Game) {
+			list = append(list, rm)
+		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Updated.After(list[j].Updated) })
 	out := make([]map[string]any, 0, len(list))
@@ -289,6 +295,10 @@ func (s *Server) roomCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.rooms.mu.Lock()
 	defer s.rooms.mu.Unlock()
+	if s.engine.State().GameDisabled(a.Name, req.Game) {
+		gameUnavailable(w)
+		return
+	}
 	rooms := s.roomsFor(a.Name)
 	if len(rooms) >= roomsPerApp {
 		writeErr(w, http.StatusInsufficientStorage, "there are too many rooms open; close an old one first")
@@ -316,6 +326,10 @@ func (s *Server) findRoom(w http.ResponseWriter, r *http.Request, app string) (m
 	rm := rooms[strings.ToUpper(r.PathValue("id"))]
 	if rm == nil {
 		writeErr(w, http.StatusNotFound, "that room is gone")
+		return rooms, nil, "", false
+	}
+	if s.engine.State().GameDisabled(app, rm.Game) {
+		gameUnavailable(w)
 		return rooms, nil, "", false
 	}
 	me := rm.Tokens[playerToken(r)]
@@ -352,6 +366,11 @@ func (s *Server) roomGet(w http.ResponseWriter, r *http.Request) {
 		if s.roomsFor(a.Name)[rm.ID] != rm {
 			s.rooms.mu.Unlock()
 			writeErr(w, http.StatusNotFound, "that room is gone")
+			return
+		}
+		if s.engine.State().GameDisabled(a.Name, rm.Game) {
+			s.rooms.mu.Unlock()
+			gameUnavailable(w)
 			return
 		}
 		if me != "" {

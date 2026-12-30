@@ -82,6 +82,8 @@ table.list { width: 100%; border-collapse: separate; border-spacing: 0; backgrou
 .list tr:last-child td { border-bottom: 0; }
 .list th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 650; background: var(--card-2); }
 .list td:first-child { width: 20px; padding-top: 17px; }
+.game-access tbody th { background: transparent; color: var(--fg); font-size: inherit; letter-spacing: normal; text-transform: none; }
+.game-access tr:last-child th { border-bottom: 0; }
 td.row-actions { white-space: nowrap; text-align: right; }
 td.row-actions form { display: inline; }
 
@@ -104,7 +106,7 @@ td.row-actions form { display: inline; }
   #q { max-width: none; width: 100%; order: 3; }
   main { padding: 16px; }
   .two { grid-template-columns: 1fr; }
-  .list th:nth-child(3), .list td:nth-child(3), .list th:nth-child(5), .list td:nth-child(5) { display: none; }
+  .list:not(.game-access) :is(th, td):is(:nth-child(3), :nth-child(5)) { display: none; }
   .theme-toggle .theme-label { display: none; }
 }
 

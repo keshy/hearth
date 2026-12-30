@@ -97,6 +97,9 @@ func Render(in Input) string {
 		}
 		switch a.Kind {
 		case registry.KindStatic:
+			if a.Name == registry.GameRoomApp {
+				writeGameAccess(&b, cfg)
+			}
 			writePlatformAPI(&b, cfg, a)
 			b.WriteString("\thandle {\n")
 			writeStatic(&b, "\t\t", in.LiveDir(a.Name))
@@ -117,6 +120,17 @@ func Render(in Input) string {
 	labels := strings.Count(d, ".") + 1
 	fmt.Fprintf(&b, "*.%s {\n\tredir %s/?missing={labels.%d} 302\n}\n", d, cfg.PortalURL(), labels)
 	return b.String()
+}
+
+// Authorize standalone game pages and assets before the static file handler.
+func writeGameAccess(b *strings.Builder, cfg config.Config) {
+	for _, g := range registry.GameTitles() {
+		if g.Path == "" {
+			continue
+		}
+		fmt.Fprintf(b, "\t@game_%s path %s %s/*\n\tforward_auth @game_%s %s {\n\t\turi /_api/game-access/%s\n\t\theader_up %s %s\n\t}\n",
+			g.ID, g.Path, g.Path, g.ID, cfg.AppListen, g.ID, AppHeader, registry.GameRoomApp)
+	}
 }
 
 // writePlatformAPI routes /_api/* (shared data, builder) and /_hearth/*

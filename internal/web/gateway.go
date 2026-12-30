@@ -277,8 +277,9 @@ func (s *Server) gwRoomList(w http.ResponseWriter, r *http.Request, c gwCall) {
 	s.rooms.mu.Lock()
 	defer s.rooms.mu.Unlock()
 	list := []*room{}
+	st := s.engine.State()
 	for _, rm := range s.roomsFor(a.Name) {
-		if time.Since(rm.Updated) <= roomIdle {
+		if time.Since(rm.Updated) <= roomIdle && !st.GameDisabled(a.Name, rm.Game) {
 			list = append(list, rm)
 		}
 	}
@@ -297,7 +298,7 @@ func (s *Server) gwRoomGet(w http.ResponseWriter, r *http.Request, c gwCall) {
 	s.rooms.mu.Lock()
 	defer s.rooms.mu.Unlock()
 	rm := s.roomsFor(a.Name)[strings.ToUpper(r.PathValue("id"))]
-	if rm == nil || time.Since(rm.Updated) > roomIdle {
+	if rm == nil || time.Since(rm.Updated) > roomIdle || s.engine.State().GameDisabled(a.Name, rm.Game) {
 		writeErr(w, http.StatusNotFound, "no such room")
 		return
 	}

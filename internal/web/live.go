@@ -114,6 +114,11 @@ func (s *Server) roomLive(w http.ResponseWriter, r *http.Request) {
 	key := a.Name + "/" + rm.ID
 
 	s.live.mu.Lock()
+	if s.engine.State().GameDisabled(a.Name, rm.Game) {
+		s.live.mu.Unlock()
+		ws.Close()
+		return
+	}
 	h := s.liveHub(key)
 	if old := h.conns[me]; old != nil {
 		old.close() // the same player on a new connection (a reload) replaces the old one
@@ -133,7 +138,7 @@ func (s *Server) roomLive(w http.ResponseWriter, r *http.Request) {
 	s.liveReader(a.Name, rm.ID, key, c)
 
 	s.live.mu.Lock()
-	if h.conns[me] == c {
+	if s.live.hubs[key] == h && h.conns[me] == c {
 		delete(h.conns, me)
 		for _, o := range h.conns {
 			o.queue(liveEvent(map[string]any{"t": "leave", "id": me}))
@@ -207,7 +212,7 @@ func (s *Server) liveReader(app, roomID, key string, c *liveConn) {
 		}
 		s.live.mu.Lock()
 		h := s.live.hubs[key]
-		if h != nil {
+		if h != nil && h.conns[c.id] == c {
 			if to != "" {
 				if o := h.conns[to]; o != nil && o != c {
 					o.queue(out)
@@ -241,6 +246,7 @@ func (s *Server) closeLive(app, roomID string) {
 	if h := s.live.hubs[key]; h != nil {
 		for _, c := range h.conns {
 			c.close()
+			c.ws.Close()
 		}
 		delete(s.live.hubs, key)
 	}

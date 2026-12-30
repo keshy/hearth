@@ -46,6 +46,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"PageTitle":  "Deploys · " + s.cfg.Domain,
 		"State":      st,
 		"Rows":       rows,
+		"GameRoom":   st.Apps[registry.GameRoomApp].App.Name != "",
 		"Problems":   problems,
 		"Source":     source,
 		"Poll":       s.cfg.PollSeconds,
@@ -61,13 +62,8 @@ func (s *Server) appAccess(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid access setting", http.StatusBadRequest)
-		return
-	}
-	access := r.PostForm.Get("access")
-	if access != "enable" && access != "disable" {
-		http.Error(w, "Choose enable or disable", http.StatusBadRequest)
+	access := accessChoice(w, r)
+	if access == "" {
 		return
 	}
 	if err := s.engine.SetAppEnabled(name, access == "enable"); err != nil {
@@ -80,6 +76,19 @@ func (s *Server) appAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/?msg="+url.QueryEscape(name+" "+access+"d"), http.StatusSeeOther)
+}
+
+func accessChoice(w http.ResponseWriter, r *http.Request) string {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid access setting", http.StatusBadRequest)
+		return ""
+	}
+	access := r.PostForm.Get("access")
+	if access != "enable" && access != "disable" {
+		http.Error(w, "Choose enable or disable", http.StatusBadRequest)
+		return ""
+	}
+	return access
 }
 
 func (s *Server) deployNow(w http.ResponseWriter, r *http.Request) {

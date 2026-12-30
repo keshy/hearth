@@ -1,5 +1,6 @@
 import { el, toast, sleep, shuffle } from "./js/dom.js";
 import { api, watch, profile, playerName } from "./js/rooms.js";
+import { disabledGames } from "./js/game-access.js";
 import chess from "./js/games/chess.js";
 import codenames from "./js/games/codenames.js";
 import battleship from "./js/games/battleship.js";
@@ -81,6 +82,7 @@ const STATUS = { waiting: "Waiting for players", playing: "Playing", over: "Game
 
 function lobby() {
   const rooms = el("div", { class: "rooms" }, el("p", { class: "muted" }, "Looking for games…"));
+  const tiles = el("div", { class: "tiles" }, el("p", { class: "muted" }, "Checking which games are available…"));
   const code = el("input", { type: "text", maxlength: 4, placeholder: "CODE", autocapitalize: "characters", autocomplete: "off", "aria-label": "Room code" });
   show(
     el("section", { class: "hello" },
@@ -88,22 +90,42 @@ function lobby() {
       el("div", {}, el("h2", {}, `Hi ${profile.get().name}!`), el("p", { class: "muted" }, "Start a game or jump into one below. Anyone on the home network can join.")),
       el("button", { type: "button", class: "ghost small", onclick: profileView }, "Change")),
     el("h3", { class: "section-title" }, "Start a game"),
-    el("div", { class: "tiles" }, GAMES.map((g) => el("button", { type: "button", class: `tile t-${g.id}`, onclick: () => create(g) },
-      el("span", { class: "tile-emoji" }, g.emoji),
-      el("strong", {}, g.name),
-      el("span", { class: "tile-blurb" }, g.blurb),
-      el("span", { class: "tile-players" }, g.min === g.max ? `${g.min} players` : `${g.min}–${g.max} players`, g.bots ? " · 🤖 ok" : ""))),
-    SOLO.map((g) => el("a", { class: `tile t-${g.id}`, href: g.href },
-      el("span", { class: "tile-emoji" }, g.emoji),
-      el("strong", {}, g.name),
-      el("span", { class: "tile-blurb" }, g.blurb),
-      el("span", { class: "tile-players" }, g.players)))),
+    tiles,
     el("div", { class: "section-head" },
       el("h3", { class: "section-title" }, "Games in the house"),
       el("form", { class: "join-code", onsubmit: (e) => { e.preventDefault(); if (/^[a-z]{4}$/i.test(code.value)) location.hash = `#/r/${code.value.toUpperCase()}`; } },
         code, el("button", { type: "submit", class: "ghost small" }, "Join"))),
     rooms,
   );
+
+  let accessSignature = null, checking = false;
+  async function refreshTitles() {
+    if (checking) return;
+    checking = true;
+    try {
+      const disabled = await disabledGames();
+      const signature = [...disabled].sort().join(",");
+      if (signature === accessSignature || !tiles.isConnected) return;
+      accessSignature = signature;
+      const boardGames = GAMES.filter((g) => !disabled.has(g.id)).map((g) => el("button", { type: "button", class: `tile t-${g.id}`, onclick: () => create(g) },
+        el("span", { class: "tile-emoji" }, g.emoji),
+        el("strong", {}, g.name),
+        el("span", { class: "tile-blurb" }, g.blurb),
+        el("span", { class: "tile-players" }, g.min === g.max ? `${g.min} players` : `${g.min}–${g.max} players`, g.bots ? " · 🤖 ok" : "")));
+      const standalone = SOLO.filter((g) => !disabled.has(g.id)).map((g) => el("a", { class: `tile t-${g.id}`, href: g.href },
+        el("span", { class: "tile-emoji" }, g.emoji),
+        el("strong", {}, g.name),
+        el("span", { class: "tile-blurb" }, g.blurb),
+        el("span", { class: "tile-players" }, g.players)));
+      const available = [...boardGames, ...standalone];
+      tiles.replaceChildren(...(available.length ? available : [el("p", { class: "muted" }, "No games are enabled right now.")]));
+    } catch {
+      if (accessSignature === null) tiles.replaceChildren(el("p", { class: "notice" }, "Game availability is temporarily unavailable."));
+    } finally {
+      checking = false;
+    }
+  }
+
   const refresh = async () => {
     try {
       const list = await api.list();
@@ -124,8 +146,9 @@ function lobby() {
       rooms.replaceChildren(el("p", { class: "notice" }, e.message));
     }
   };
-  refresh();
-  const t = setInterval(refresh, 4000);
+  const poll = () => { refresh(); refreshTitles(); };
+  poll();
+  const t = setInterval(poll, 4000);
   cleanup.push(() => clearInterval(t));
 }
 
@@ -303,11 +326,17 @@ function roomView(id) {
     autos();
   }
 
-  const stop = watch(id, apply, () => {
-    toast("That room has closed.");
+  const stop = watch(id, apply, (error) => {
+    toast(error?.body?.code === "game_disabled" ? error.message : "That room has closed.");
     location.hash = "#/";
   });
   cleanup.push(stop);
 }
 
 route();
+const url = new URL(location.href);
+if (url.searchParams.has("game-unavailable")) {
+  url.searchParams.delete("game-unavailable");
+  history.replaceState(null, "", url);
+  toast("That game is disabled by the administrator.", true);
+}

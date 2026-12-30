@@ -36,13 +36,14 @@ type AppState struct {
 func (s AppState) Serving() bool { return !s.App.NeedsSite() || s.Release != "" }
 
 type State struct {
-	Commit     Commit              `json:"commit"`
-	DeployedAt time.Time           `json:"deployed_at"`
-	CheckedAt  time.Time           `json:"checked_at"`
-	Apps       map[string]AppState `json:"apps"`
-	Disabled   map[string]bool     `json:"disabled_apps,omitempty"`
-	Problems   map[string]string   `json:"problems,omitempty"`
-	LastError  string              `json:"last_error,omitempty"`
+	Commit        Commit              `json:"commit"`
+	DeployedAt    time.Time           `json:"deployed_at"`
+	CheckedAt     time.Time           `json:"checked_at"`
+	Apps          map[string]AppState `json:"apps"`
+	Disabled      map[string]bool     `json:"disabled_apps,omitempty"`
+	DisabledGames map[string]bool     `json:"disabled_games,omitempty"`
+	Problems      map[string]string   `json:"problems,omitempty"`
+	LastError     string              `json:"last_error,omitempty"`
 }
 
 type Engine struct {
@@ -94,6 +95,24 @@ func (s State) readyApps(includeDisabled bool) []registry.App {
 }
 
 var ErrAppNotFound = errors.New("app not found")
+var ErrGameNotFound = errors.New("game not found")
+
+func (s State) GameDisabled(app, game string) bool {
+	return app == registry.GameRoomApp && s.DisabledGames[strings.ToLower(strings.TrimSpace(game))]
+}
+
+func withAccess(disabled map[string]bool, name string, enabled bool) map[string]bool {
+	next := maps.Clone(disabled)
+	if enabled {
+		delete(next, name)
+		return next
+	}
+	if next == nil {
+		next = map[string]bool{}
+	}
+	next[name] = true
+	return next
+}
 
 // SetAppEnabled changes only access, keeping the release and data available for
 // re-enabling. Serialize it with deploy and reload so routing cannot go stale.
@@ -108,15 +127,7 @@ func (e *Engine) SetAppEnabled(name string, enabled bool) error {
 		return nil
 	}
 	next := prev
-	next.Disabled = maps.Clone(prev.Disabled)
-	if enabled {
-		delete(next.Disabled, name)
-	} else {
-		if next.Disabled == nil {
-			next.Disabled = map[string]bool{}
-		}
-		next.Disabled[name] = true
-	}
+	next.Disabled = withAccess(prev.Disabled, name, enabled)
 	if err := e.writeState(next); err != nil {
 		return err
 	}
@@ -130,6 +141,29 @@ func (e *Engine) SetAppEnabled(name string, enabled bool) error {
 		e.publish(prev)
 		return errors.Join(err, e.applyRouting(prev))
 	}
+	return nil
+}
+
+// Game routes check access on each request, so changing one does not reload
+// Caddy or interrupt the other live games.
+func (e *Engine) SetGameEnabled(id string, enabled bool) error {
+	if _, ok := registry.GameTitleByID(id); !ok {
+		return ErrGameNotFound
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	next := e.State()
+	if _, ok := next.Apps[registry.GameRoomApp]; !ok {
+		return ErrAppNotFound
+	}
+	if next.DisabledGames[id] == !enabled {
+		return nil
+	}
+	next.DisabledGames = withAccess(next.DisabledGames, id, enabled)
+	if err := e.writeState(next); err != nil {
+		return err
+	}
+	e.publish(next)
 	return nil
 }
 
@@ -222,7 +256,7 @@ func (e *Engine) deploy(ctx context.Context, prev State, commit Commit) State {
 	repo := e.cfg.RepoPath()
 	apps, problems := registry.Discover(repo)
 	now := time.Now()
-	next := State{Commit: commit, DeployedAt: now, CheckedAt: now, Apps: map[string]AppState{}, Disabled: prev.Disabled, Problems: problems}
+	next := State{Commit: commit, DeployedAt: now, CheckedAt: now, Apps: map[string]AppState{}, Disabled: prev.Disabled, DisabledGames: prev.DisabledGames, Problems: problems}
 
 	for _, a := range apps {
 		if IsGitRepo(repo) {

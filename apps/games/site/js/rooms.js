@@ -81,7 +81,7 @@ export function watch(id, onRoom, onGone) {
         onRoom(room);
       } catch (e) {
         if (stopped) return;
-        if (e.status === 404) { onGone(); return; }
+        if (e.status === 404 || e.body?.code === "game_disabled") { stop(); onGone(e); return; }
         if (e.name !== "AbortError") await new Promise((r) => { wakeRetry = r; setTimeout(r, 2000); });
         // A poke aborts the wait: ask for the whole room, not just what's newer.
         since = 0;
