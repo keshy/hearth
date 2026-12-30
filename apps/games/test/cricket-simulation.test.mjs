@@ -2,13 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { nameOf } from "../site/cricket/sim/core/Enum.js";
+import { LengthBand, LineBand } from "../site/cricket/sim/core/Geometry.js";
 import { SimRandom } from "../site/cricket/sim/core/SimRandom.js";
 import { Vec3 } from "../site/cricket/sim/core/Vec3.js";
-import { ShotCatalog, ShotIntent } from "../site/cricket/sim/batting/ShotCatalog.js";
+import { ShotCatalog, ShotCommand, ShotIntent } from "../site/cricket/sim/batting/ShotCatalog.js";
 import { ShotResolver } from "../site/cricket/sim/batting/ShotResolver.js";
 import { CommentaryBank } from "../site/cricket/sim/commentary/CommentaryBank.js";
 import { CommentaryEngine } from "../site/cricket/sim/commentary/CommentaryEngine.js";
 import { DefaultContent } from "../site/cricket/sim/data/DefaultContent.js";
+import { MatchEvent, MatchEventKind } from "../site/cricket/sim/events/MatchEvents.js";
 import { FieldPresets, FieldValidator } from "../site/cricket/sim/fielding/FieldSetting.js";
 import {
   ContactQuality, DismissalType, ExtraType, Footwork, Handedness, MatchFormat, TimingGrade,
@@ -17,8 +19,9 @@ import { TeamKind } from "../site/cricket/sim/model/Roster.js";
 import { PitchConditions } from "../site/cricket/sim/physics/PitchConditions.js";
 import { DeliverySimulator } from "../site/cricket/sim/play/DeliverySimulator.js";
 import { MatchSession, MatchSetup, SessionState } from "../site/cricket/sim/play/MatchSession.js";
+import { BallOutcome } from "../site/cricket/sim/rules/BallOutcome.js";
 import { FormatRules } from "../site/cricket/sim/rules/FormatRules.js";
-import { InningsEndReason } from "../site/cricket/sim/rules/Innings.js";
+import { Innings, InningsEndReason } from "../site/cricket/sim/rules/Innings.js";
 import { SquadValidator } from "../site/cricket/sim/rules/SquadValidator.js";
 import { Tournament } from "../site/cricket/sim/tournaments/Tournament.js";
 
@@ -240,6 +243,70 @@ test("sim: commentary fills every token", (t) => {
   assert.ok(lines.length > 0);
   assert.equal(lines.filter((l) => l.text.includes("{")).length, 0);
   for (const l of lines.slice(0, 10)) t.diagnostic(l.text);
+});
+
+function commentaryInnings(frequency = 1) {
+  const innings = new Innings("India", "Australia", ["Sharma", "Iyer", "Rao"], FormatRules.T20());
+  const engine = new CommentaryEngine(CommentaryBank.default(), (id) => ({ id, shortName: id }), (team) => team, 6);
+  engine.colourFrequency = frequency;
+  engine._rng.chance = (probability) => probability > 0;
+  engine.onEvent(new MatchEvent(MatchEventKind.InningsStart, { innings }));
+  const analyse = (kind, outcome, fields = {}) => {
+    if (!innings.currentBowlerId) innings.startOver(innings.previousOverBowlerId === "Lynch" ? "Clarke" : "Lynch");
+    const ball = innings.apply(outcome);
+    const event = { ball, innings, batterId: ball.strikerId, bowlerId: ball.bowlerId, report: fields };
+    const lines = engine.onEvent(new MatchEvent(kind, event));
+    if (fields.edgeSafe) lines.push(...engine.onEvent(new MatchEvent(MatchEventKind.EdgeSafe, event)));
+    return lines.filter((line) => line.templateId.startsWith("line_length_"));
+  };
+  return analyse;
+}
+
+test("sim: line-and-length commentary recognises a batter's repeat scoring shot", () => {
+  const analyse = commentaryInnings();
+  const drive = {
+    incoming: { line: LineBand.Off, length: LengthBand.Full },
+    shot: { contact: ContactQuality.Middle, shot: { name: "Cover drive" } },
+  };
+  assert.deepEqual(analyse(MatchEventKind.Four, BallOutcome.four(), drive), []);
+  assert.deepEqual(analyse(MatchEventKind.Four, BallOutcome.four(), drive), []);
+  const [line] = analyse(MatchEventKind.Four, BallOutcome.four(), drive);
+  assert.match(line.text, /Sharma/);
+  assert.match(line.text, /cover drive/);
+  assert.match(line.text, /full deliveries just outside off stump/);
+
+  const later = Array.from({ length: 18 }, () => analyse(MatchEventKind.Four, BallOutcome.four(), drive)).flat();
+  assert.equal(later.some((entry) => entry.text.includes("Sharma")), false, "a scoring pattern is mentioned once per innings");
+
+  const quiet = commentaryInnings(0);
+  for (let ball = 0; ball < 6; ball++) assert.deepEqual(quiet(MatchEventKind.Four, BallOutcome.four(), drive), []);
+});
+
+test("sim: line-and-length pressure needs real dots and distinguishes a beat from a leave", () => {
+  const incoming = { line: LineBand.Off, length: LengthBand.Good };
+  const control = commentaryInnings();
+  for (let ball = 0; ball < 5; ball++) {
+    const fields = ball === 1 ? { incoming, edgeSafe: true } : { incoming, intent: { command: ShotCommand.Leave } };
+    assert.deepEqual(control(MatchEventKind.Dot, BallOutcome.dot(), fields), []);
+  }
+  const [teamLine] = control(MatchEventKind.Dot, BallOutcome.dot(), { incoming });
+  assert.match(teamLine.templateId, /^line_length_control/);
+  assert.match(teamLine.text, /6 (?:dots|dot balls) from 6/);
+
+  const testing = commentaryInnings();
+  for (let ball = 0; ball < 3; ball++) testing(MatchEventKind.Dot, BallOutcome.dot(), { incoming });
+  for (let ball = 0; ball < 2; ball++) testing(MatchEventKind.Beaten, BallOutcome.dot(), { incoming, beaten: true });
+  const [batterLine] = testing(MatchEventKind.Beaten, BallOutcome.dot(), { incoming, beaten: true });
+  assert.match(batterLine.templateId, /^line_length_beaten/);
+  assert.match(batterLine.text, /played and missed 3 times|3 times Sharma has been beaten/);
+
+  const expensive = commentaryInnings();
+  for (let ball = 0; ball < 4; ball++) expensive(MatchEventKind.Dot, BallOutcome.dot(), { incoming });
+  const calls = [expensive(MatchEventKind.Wide, BallOutcome.wide(4), { incoming }),
+    expensive(MatchEventKind.NoBall, BallOutcome.noBall(), { incoming }),
+    expensive(MatchEventKind.Dot, BallOutcome.dot(), { incoming }),
+    expensive(MatchEventKind.Dot, BallOutcome.dot(), { incoming })];
+  assert.deepEqual(calls.flat(), [], "extras and a free hit cannot be counted as evidence of control");
 });
 
 function playOut(t) {

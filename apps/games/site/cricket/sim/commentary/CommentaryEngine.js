@@ -4,6 +4,7 @@ import { ShotCommand } from "../batting/ShotCatalog.js";
 import { MatchEventKind } from "../events/MatchEvents.js";
 import { ContactQuality, DismissalType, TimingGrade } from "../model/Enums.js";
 import { Voice } from "./CommentaryBank.js";
+import { DeliveryAnalysis } from "./DeliveryAnalysis.js";
 import { SledgeBy, SledgeResult } from "../play/Sledging.js";
 
 /**
@@ -41,6 +42,7 @@ export class CommentaryEngine {
     this._teamName = teamName;
     this._rng = new SimRandom(seed);
     this._recent = [];
+    this._deliveryAnalysis = new DeliveryAnalysis();
 
     this._dotStreak = 0;
     this._boundariesThisOver = 0;
@@ -54,8 +56,12 @@ export class CommentaryEngine {
   onEvent(e) {
     const lines = [];
     const tokens = this._tokens(e);
+    const delivery = this._deliveryAnalysis.observe(e);
 
     switch (e.kind) {
+      case MatchEventKind.InningsStart:
+        this._dotStreak = this._boundariesThisOver = this._partnershipRuns = this._ballsSinceColour = 0;
+        break;
       case MatchEventKind.Four: {
         this._boundariesThisOver++;
         this._dotStreak = 0;
@@ -123,16 +129,29 @@ export class CommentaryEngine {
       case MatchEventKind.PenaltyRuns: this._say(lines, "penalty_runs", tokens, 0.7); break;
     }
 
-    if (e.kind === MatchEventKind.Four || e.kind === MatchEventKind.Six || e.kind === MatchEventKind.Dot ||
-      e.kind === MatchEventKind.Runs) {
+    const regularColour = e.kind === MatchEventKind.Four || e.kind === MatchEventKind.Six ||
+      e.kind === MatchEventKind.Dot || e.kind === MatchEventKind.Runs;
+    if (regularColour || (delivery?.dot && (e.kind === MatchEventKind.Beaten || e.kind === MatchEventKind.NearMiss))) {
       this._ballsSinceColour++;
-      this._addColour(lines, e, tokens);
+      this._addColour(lines, e, tokens, delivery, regularColour);
     }
     return lines;
   }
 
-  _addColour(lines, e, tokens) {
+  _addColour(lines, e, tokens, delivery, regularColour) {
     if (this._ballsSinceColour < 3 || !this._rng.chance(this.colourFrequency)) return;
+
+    const angle = this._deliveryAnalysis.suggest(delivery);
+    if (angle && this._rng.chance(0.65)) {
+      const analysisTokens = new Map(tokens);
+      for (const [key, value] of Object.entries(angle.tokens)) analysisTokens.set(key, value);
+      if (this._say(lines, angle.situation, analysisTokens, 0.1)) {
+        this._deliveryAnalysis.said(angle);
+        this._ballsSinceColour = 0;
+        return;
+      }
+    }
+    if (!regularColour) return;
 
     let situation;
     if (this._boundariesThisOver >= 2 && (e.kind === MatchEventKind.Four || e.kind === MatchEventKind.Six)) {
@@ -224,6 +243,7 @@ export class CommentaryEngine {
     const inn = e.innings;
     if (inn != null) {
       t.set("team", this._teamName(inn.battingTeamId));
+      if (inn.bowlingTeamId != null) t.set("bowlingTeam", this._teamName(inn.bowlingTeamId));
       t.set("score", `${inn.runs} for ${inn.wickets}`);
       t.set("overs", inn.oversText);
       t.set("runRate", inn.runRate.toFixed(1));

@@ -204,6 +204,18 @@ export class CommentaryBank {
       "This partnership is worth {partnership} now.");
     C("pressure_dots",
       "That's {count} dot balls in a row. The pressure is building.");
+    C("line_length_scoring",
+      "{batter} is scoring freely off {zone}. That's {zoneRuns} from {zoneBalls} in that area.",
+      "That's been a scoring option for {batter}. {zoneRuns} from {zoneBalls} {zone}.");
+    C("line_length_shot",
+      "The {scoringShot} is working for {batter} against {zone}. {zoneRuns} from {zoneBalls} there.",
+      "{batter} has found runs with the {scoringShot} against {zone}.");
+    C("line_length_beaten",
+      "{batter} has played and missed {misses} times at {zone}. That's been a testing area.",
+      "That's {misses} times {batter} has been beaten by {zone}.");
+    C("line_length_control",
+      "{bowlingTeam} are keeping it tight with {zone}. {zoneDots} dots from {zoneBalls} in that area.",
+      "That's {zoneDots} dot balls from {zoneBalls} {zone}. That's where {bowlingTeam} are building pressure.");
     C("run_rate",
       "The run rate is {runRate} an over.");
 
