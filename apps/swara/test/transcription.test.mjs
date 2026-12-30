@@ -43,3 +43,29 @@ test("changing Sa changes the swaras while the Western notes keep their pitches"
   const accidentals = staff(ragaById("shankarabharanam"), writtenNotes([{ midi: 66, beats: 1 }, { midi: 65, beats: 1 }]), { cancelAccidentals: true });
   assert.match(accidentals, /\uE261/, "a natural sign cancels the earlier sharp in the same bar");
 });
+
+test("a long saved tune can be extended across storage sections", async (t) => {
+  const data = new Map();
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    const key = decodeURIComponent(url.split("/").at(-1));
+    if (req.method === "PUT") {
+      assert.ok(Buffer.byteLength(req.body) <= 256 * 1024, "each value must fit Hearth storage");
+      data.set(key, JSON.parse(req.body));
+    } else if (req.method === "DELETE") data.delete(key);
+    else return data.has(key) ? Response.json(data.get(key)) : new Response(null, { status: 404 });
+    return new Response(null, { status: 200 });
+  });
+  globalThis.location = new URL("https://swara.test/");
+  t.after(() => { delete globalThis.location; });
+  const { loadTune, saveTune } = await import("../site/js/tune-storage.js");
+  const key = "transcription-test-00000000-0000-0000";
+  const notes = Array.from({ length: 8500 }, (_, i) => ({ midi: 60 + (i % 4), beats: 1, review: false }));
+  await saveTune(key, { title: "Long practice", sa: 60, tempo: 120, notes });
+  const old = data.get(key).parts;
+  assert.equal(old.length, 3);
+  const tune = await loadTune(key);
+  const extended = tune.notes.concat({ midi: 71, beats: 2 });
+  await saveTune(key, { title: tune.title, sa: tune.sa, tempo: tune.tempo, notes: extended });
+  assert.deepEqual((await loadTune(key)).notes, extended);
+  assert.ok(old.every((part) => !data.has(part)));
+});

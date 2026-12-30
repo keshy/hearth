@@ -2,9 +2,8 @@
 import { detect, toMidi } from "./pitch.js";
 
 export const DEFAULT_TEMPO = 120;
-export const LIMIT_SECONDS = 180;
-export const LIMIT_NOTES = 1000;
 export const MIN_NOTE = 33, MAX_NOTE = 96;
+export const MAX_BEATS = 512;
 
 const PITCH = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const NATURAL = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
@@ -84,15 +83,20 @@ export function transcribeFrames(frames, tempo = DEFAULT_TEMPO) {
   const last = phrases.findLastIndex((n) => n.midi !== null);
   const origin = phrases[first].start;
   let ticks = 0;
-  return phrases.slice(first, last + 1).map((n) => {
+  return phrases.slice(first, last + 1).flatMap((n) => {
     const boundary = Math.round((n.end - origin) * tempo / 15);
     const length = Math.max(1, boundary - ticks);
     ticks += length;
-    return { midi: n.midi, beats: length / 4, review: n.midi !== null && (n.score / n.count < 0.85 || n.end - n.start < 0.12) };
+    const review = n.midi !== null && (n.score / n.count < 0.85 || n.end - n.start < 0.12);
+    const parts = [];
+    for (let beats = length / 4; beats > 0; beats -= MAX_BEATS) {
+      parts.push({ midi: n.midi, beats: Math.min(beats, MAX_BEATS), review });
+    }
+    return parts;
   });
 }
 
-export function scanAudio(channels, rate) {
+export function scanAudio(channels, rate, { offset = 0, seconds = Infinity } = {}) {
   // Downsample once so the pitch analysis can run quickly on a phone.
   const stride = Math.max(1, Math.floor(rate / 11025));
   const sampleRate = rate / stride;
@@ -104,9 +108,9 @@ export function scanAudio(channels, rate) {
   }
   const window = Math.round(sampleRate * 0.047), hop = Math.round(sampleRate * 0.02);
   const frames = [];
-  for (let at = 0; at + window <= pcm.length; at += hop) {
+  for (let at = 0; at + window <= pcm.length && at < seconds * sampleRate; at += hop) {
     const pitch = detect(pcm.subarray(at, at + window), sampleRate);
-    frames.push({ t: (at + window / 2) / sampleRate, midi: pitch.hz ? toMidi(pitch.hz) : null, clarity: pitch.clarity });
+    frames.push({ t: offset + (at + window / 2) / sampleRate, midi: pitch.hz ? toMidi(pitch.hz) : null, clarity: pitch.clarity });
   }
   return frames;
 }

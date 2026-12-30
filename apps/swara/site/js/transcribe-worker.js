@@ -1,8 +1,15 @@
 import { scanAudio, transcribeFrames } from "./transcription.js";
 
-self.onmessage = ({ data: { channels, rate } }) => {
+let frames = [];
+self.onmessage = ({ data: { channels, rate, offset, seconds, final, tempo } }) => {
   try {
-    self.postMessage({ notes: transcribeFrames(scanAudio(channels, rate)) });
+    frames.push(...scanAudio(channels, rate, { offset, seconds }));
+    if (final) {
+      self.postMessage({ notes: transcribeFrames(frames, tempo) });
+      frames = [];
+    } else {
+      self.postMessage({ more: true });
+    }
   } catch {
     self.postMessage({ error: "I could not hear notes in that audio file." });
   }
