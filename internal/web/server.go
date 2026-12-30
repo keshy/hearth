@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	admin.Handle("GET /static/", static)
 	admin.HandleFunc("GET /{$}", s.dashboard)
 	admin.HandleFunc("POST /deploy", s.deployNow)
+	admin.HandleFunc("POST /apps/{name}/access", s.appAccess)
 	admin.HandleFunc("GET /logs/{name}", s.buildLog)
 	admin.HandleFunc("GET /feedback", s.feedbackInbox)
 	admin.HandleFunc("GET /feedback/images/{file}", s.feedbackImage)
@@ -173,12 +174,15 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		app := r.Header.Get(caddy.AppHeader)
 		switch {
 		case r.Host == s.cfg.AppListen:
 			internal.ServeHTTP(w, r)
+		case app != "" && s.engine.State().Disabled[app]:
+			writeErr(w, http.StatusForbidden, "This app is disabled by the administrator.")
 		case strings.HasPrefix(r.URL.Path, "/_hearth/"):
 			hearth.ServeHTTP(w, r)
-		case r.Header.Get(caddy.AppHeader) != "":
+		case app != "":
 			api.ServeHTTP(w, r)
 		case hostOnly(r.Host) == s.cfg.AdminHost():
 			w.Header().Set("X-Frame-Options", "DENY")

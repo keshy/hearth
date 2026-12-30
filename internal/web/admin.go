@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,15 +15,16 @@ import (
 
 type dashRow struct {
 	appView
-	State deploy.AppState
-	Short string
+	State    deploy.AppState
+	Short    string
+	Disabled bool
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 	st := s.engine.State()
 	var rows []dashRow
-	for _, as := range st.Apps {
-		row := dashRow{appView: s.view(as.App), State: as}
+	for name, as := range st.Apps {
+		row := dashRow{appView: s.view(as.App), State: as, Disabled: st.Disabled[name]}
 		if len(as.Hash) >= 12 {
 			row.Short = as.Hash[:12]
 		}
@@ -51,6 +53,33 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"NoFeedback": true,
 		"Unread":     s.feedback().unread(),
 	})
+}
+
+func (s *Server) appAccess(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if registry.ValidateName(name) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid access setting", http.StatusBadRequest)
+		return
+	}
+	access := r.PostForm.Get("access")
+	if access != "enable" && access != "disable" {
+		http.Error(w, "Choose enable or disable", http.StatusBadRequest)
+		return
+	}
+	if err := s.engine.SetAppEnabled(name, access == "enable"); err != nil {
+		if errors.Is(err, deploy.ErrAppNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.log.Printf("change access for %s: %v", name, err)
+		http.Error(w, "Could not apply the access change. Check the app status and try again.", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/?msg="+url.QueryEscape(name+" "+access+"d"), http.StatusSeeOther)
 }
 
 func (s *Server) deployNow(w http.ResponseWriter, r *http.Request) {

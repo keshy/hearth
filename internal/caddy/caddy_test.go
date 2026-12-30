@@ -52,3 +52,23 @@ func TestGeneratedCSPWithoutBuilder(t *testing.T) {
 		t.Fatalf("with no builder, nothing may frame generated apps: %s", csp)
 	}
 }
+
+func TestDisabledAppsBlockTheWholeHost(t *testing.T) {
+	cfg := config.Defaults(t.TempDir())
+	out := Render(Input{Cfg: cfg, Apps: []registry.App{
+		{Name: "page", Kind: registry.KindStatic},
+		{Name: "photos", Kind: registry.KindHybrid, Upstream: "http://backend:8080", APIPrefix: "/api"},
+		{Name: "external", Kind: registry.KindLink, URL: "https://example.test/"},
+	}, Disabled: map[string]bool{"page": true, "photos": true, "external": true}, LiveDir: func(name string) string { return "/live/" + name }})
+	for _, name := range []string{"page", "photos", "external"} {
+		host := cfg.AppHost(name) + " {\n"
+		if !strings.Contains(out, host+"\theader Cache-Control no-store\n\trespond \"This app is disabled by the administrator.\" 403\n}") || strings.Count(out, host) != 1 {
+			t.Errorf("expected one blocked route for %s", name)
+		}
+	}
+	for _, target := range []string{"/live/page", "backend:8080", "https://example.test/"} {
+		if strings.Contains(out, target) {
+			t.Errorf("disabled app's target was routed: %s", target)
+		}
+	}
+}

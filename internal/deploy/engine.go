@@ -6,8 +6,10 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +40,7 @@ type State struct {
 	DeployedAt time.Time           `json:"deployed_at"`
 	CheckedAt  time.Time           `json:"checked_at"`
 	Apps       map[string]AppState `json:"apps"`
+	Disabled   map[string]bool     `json:"disabled_apps,omitempty"`
 	Problems   map[string]string   `json:"problems,omitempty"`
 	LastError  string              `json:"last_error,omitempty"`
 }
@@ -45,7 +48,7 @@ type State struct {
 type Engine struct {
 	cfg      config.Config
 	log      *log.Logger
-	onChange func([]registry.App) error
+	onChange func(State) error
 
 	mu      sync.Mutex // one sync at a time
 	stateMu sync.RWMutex
@@ -54,7 +57,7 @@ type Engine struct {
 
 const buildTimeout = 15 * time.Minute
 
-func New(cfg config.Config, logger *log.Logger, onChange func([]registry.App) error) *Engine {
+func New(cfg config.Config, logger *log.Logger, onChange func(State) error) *Engine {
 	e := &Engine{cfg: cfg, log: logger, onChange: onChange, state: State{Apps: map[string]AppState{}}}
 	if b, err := os.ReadFile(cfg.StatePath()); err == nil {
 		var s State
@@ -71,17 +74,76 @@ func (e *Engine) State() State {
 	return e.state
 }
 
-// Apps returns everything Caddy should currently serve.
-func (e *Engine) Apps() []registry.App {
-	s := e.State()
+// Apps returns the apps that currently accept requests.
+func (e *Engine) Apps() []registry.App { return e.State().ServingApps() }
+
+func (s State) ServingApps() []registry.App { return s.readyApps(false) }
+
+// InstalledApps includes the releases that are disabled for network access.
+func (e *Engine) InstalledApps() []registry.App { return e.State().readyApps(true) }
+
+func (s State) readyApps(includeDisabled bool) []registry.App {
 	var out []registry.App
-	for _, st := range s.Apps {
-		if st.Serving() {
+	for name, st := range s.Apps {
+		if st.Serving() && (includeDisabled || !s.Disabled[name]) {
 			out = append(out, st.App)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+var ErrAppNotFound = errors.New("app not found")
+
+// SetAppEnabled changes only access, keeping the release and data available for
+// re-enabling. Serialize it with deploy and reload so routing cannot go stale.
+func (e *Engine) SetAppEnabled(name string, enabled bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	prev := e.State()
+	if _, ok := prev.Apps[name]; !ok {
+		return ErrAppNotFound
+	}
+	if prev.Disabled[name] == !enabled {
+		return nil
+	}
+	next := prev
+	next.Disabled = maps.Clone(prev.Disabled)
+	if enabled {
+		delete(next.Disabled, name)
+	} else {
+		if next.Disabled == nil {
+			next.Disabled = map[string]bool{}
+		}
+		next.Disabled[name] = true
+	}
+	if err := e.writeState(next); err != nil {
+		return err
+	}
+	e.publish(next)
+	if err := e.applyRouting(next); err != nil {
+		// Caddy may have written its boot config before the reload failed.
+		// Restore both the saved policy and the prior routing.
+		if restoreErr := e.writeState(prev); restoreErr != nil {
+			return errors.Join(err, restoreErr)
+		}
+		e.publish(prev)
+		return errors.Join(err, e.applyRouting(prev))
+	}
+	return nil
+}
+
+func (e *Engine) applyRouting(s State) error {
+	if e.onChange == nil {
+		return nil
+	}
+	return e.onChange(s)
+}
+
+func (e *Engine) Reload() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.applyRouting(e.State())
 }
 
 func (e *Engine) LiveDir(name string) string { return filepath.Join(e.cfg.LiveDir(), name) }
@@ -117,13 +179,11 @@ func (e *Engine) Sync(ctx context.Context, force bool) error {
 		e.log.Printf("save state: %v", err)
 	}
 	e.prune(next)
-	if e.onChange != nil {
-		if err := e.onChange(e.Apps()); err != nil {
-			e.log.Printf("caddy reload failed: %v", err)
-			next.LastError = "caddy reload failed: " + err.Error()
-			e.save(next)
-			return err
-		}
+	if err := e.applyRouting(next); err != nil {
+		e.log.Printf("caddy reload failed: %v", err)
+		next.LastError = "caddy reload failed: " + err.Error()
+		e.save(next)
+		return err
 	}
 	return nil
 }
@@ -162,7 +222,7 @@ func (e *Engine) deploy(ctx context.Context, prev State, commit Commit) State {
 	repo := e.cfg.RepoPath()
 	apps, problems := registry.Discover(repo)
 	now := time.Now()
-	next := State{Commit: commit, DeployedAt: now, CheckedAt: now, Apps: map[string]AppState{}, Problems: problems}
+	next := State{Commit: commit, DeployedAt: now, CheckedAt: now, Apps: map[string]AppState{}, Disabled: prev.Disabled, Problems: problems}
 
 	for _, a := range apps {
 		if IsGitRepo(repo) {
@@ -337,9 +397,17 @@ func (e *Engine) prune(s State) {
 }
 
 func (e *Engine) save(s State) error {
+	e.publish(s)
+	return e.writeState(s)
+}
+
+func (e *Engine) publish(s State) {
 	e.stateMu.Lock()
 	e.state = s
 	e.stateMu.Unlock()
+}
+
+func (e *Engine) writeState(s State) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

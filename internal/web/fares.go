@@ -254,7 +254,7 @@ func (s *Server) faresRound(ctx context.Context) {
 	if s.fareKey() == "" {
 		return
 	}
-	for _, a := range s.engine.Apps() {
+	for _, a := range s.engine.InstalledApps() {
 		if !a.Has(registry.CapFares) {
 			continue
 		}

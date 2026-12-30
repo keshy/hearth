@@ -27,7 +27,7 @@
   <h2>Apps</h2>
   {{if .Rows}}
   <table class="list">
-    <thead><tr><th></th><th>App</th><th>Type</th><th>Address</th><th>Release</th><th>Changed</th></tr></thead>
+    <thead><tr><th></th><th>App</th><th>Type</th><th>Address</th><th>Access</th><th>Release</th><th>Changed</th></tr></thead>
     <tbody>
     {{range .Rows}}
       <tr>
@@ -36,7 +36,13 @@
           <div class="sub">apps/{{.Name}}</div>
           {{if .State.Error}}<div class="err">{{.State.Error}} · <a href="/logs/{{.Name}}">build log</a></div>{{end}}</td>
         <td><span class="kind">{{.Kind}}</span></td>
-        <td><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a>{{if .Upstream}}<div class="sub">backend {{.Upstream}}{{if .APIPrefix}} for {{.APIPrefix}}{{end}}</div>{{end}}</td>
+        <td>{{if .Disabled}}<span class="sub">{{.URL}}</span>{{else}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a>{{end}}{{if .Upstream}}<div class="sub">backend {{.Upstream}}{{if .APIPrefix}} for {{.APIPrefix}}{{end}}</div>{{end}}</td>
+        <td>
+          <form method="post" action="/apps/{{.Name}}/access">
+            {{if .Disabled}}<div class="sub">Disabled</div><button class="btn ghost" name="access" value="enable" aria-label="Enable {{.Title}}">Enable</button>
+            {{else}}<div class="sub">Enabled</div><button class="btn ghost" name="access" value="disable" aria-label="Disable {{.Title}}">Disable</button>{{end}}
+          </form>
+        </td>
         <td>{{if .Short}}<code>{{.Short}}</code> <a class="sub" href="/logs/{{.Name}}">log</a>{{else}}<span class="sub">n/a</span>{{end}}</td>
         <td class="sub">{{ago .Updated}}</td>
       </tr>

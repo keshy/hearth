@@ -92,7 +92,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 	engine := deploy.New(cfg, log.New(os.Stderr, "", 0), nil)
-	if _, err := caddy.Write(caddyInput(cfg, engine.Apps(), engine.LiveDir)); err != nil {
+	if _, err := caddy.Write(caddyInput(cfg, engine.State(), engine.LiveDir)); err != nil {
 		return err
 	}
 
@@ -188,7 +188,7 @@ func cmdCaddyfile(args []string) error {
 		return err
 	}
 	engine := deploy.New(cfg, log.New(os.Stderr, "", 0), nil)
-	fmt.Print(caddy.Render(caddyInput(cfg, engine.Apps(), engine.LiveDir)))
+	fmt.Print(caddy.Render(caddyInput(cfg, engine.State(), engine.LiveDir)))
 	return nil
 }
 

@@ -149,7 +149,7 @@ func (s *Server) RunBackground(ctx context.Context) {
 }
 
 func (s *Server) backgroundRound(ctx context.Context, only string) {
-	for _, a := range s.engine.Apps() {
+	for _, a := range s.engine.InstalledApps() {
 		if a.Background != nil && (only == "" || only == a.Name) {
 			if err := s.nextWork(ctx, a); err != nil {
 				s.log.Printf("background %s: %v", a.Name, err)

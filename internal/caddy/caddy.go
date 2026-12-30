@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ func GeneratedCSP(frameAncestors []string) string {
 type Input struct {
 	Cfg       config.Config
 	Apps      []registry.App
+	Disabled  map[string]bool
 	LiveDir   func(name string) string
 	AdminHash string // bcrypt hash; private apps are unreachable without it
 }
@@ -44,7 +46,7 @@ func Render(in Input) string {
 	var b strings.Builder
 	var builders []string
 	for _, a := range in.Apps {
-		if a.Private && a.Has(registry.CapBuilder) && a.Kind != registry.KindLink {
+		if !in.Disabled[a.Name] && a.Private && a.Has(registry.CapBuilder) && a.Kind != registry.KindLink {
 			builders = append(builders, cfg.AppURL(a.Name))
 		}
 	}
@@ -64,7 +66,20 @@ func Render(in Input) string {
 	fmt.Fprintf(&b, "http://%s {\n\t@plain path /trust /trust/* /static/* /_hearth/*\n\thandle @plain {\n\t\treverse_proxy %s {\n\t\t\theader_up -%s\n\t\t}\n\t}\n\thandle {\n\t\tredir https://{host}%s{uri}\n\t}\n}\n\n",
 		d, cfg.AppListen, AppHeader, cfg.HTTPSSuffix())
 
+	var disabled []string
+	for name, blocked := range in.Disabled {
+		if blocked && registry.ValidateName(name) == nil {
+			disabled = append(disabled, name)
+		}
+	}
+	sort.Strings(disabled)
+	for _, name := range disabled {
+		fmt.Fprintf(&b, "%s {\n\theader Cache-Control no-store\n\trespond \"This app is disabled by the administrator.\" 403\n}\n\n", cfg.AppHost(name))
+	}
 	for _, a := range in.Apps {
+		if in.Disabled[a.Name] {
+			continue
+		}
 		if a.Kind == registry.KindLink {
 			fmt.Fprintf(&b, "%s {\n\tredir %s\n}\n\n", cfg.AppHost(a.Name), quote(a.URL))
 			continue

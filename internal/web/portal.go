@@ -90,7 +90,13 @@ func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.health.Snapshot())
+	status := s.health.Snapshot()
+	for name, disabled := range s.engine.State().Disabled {
+		if disabled {
+			delete(status, name)
+		}
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

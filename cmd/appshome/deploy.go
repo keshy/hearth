@@ -13,7 +13,6 @@ import (
 
 	"appshome/internal/caddy"
 	"appshome/internal/deploy"
-	"appshome/internal/registry"
 )
 
 // cmdDeploy asks the running service to deploy now. If the service isn't
@@ -57,8 +56,8 @@ func cmdDeploy(args []string) error {
 
 	fmt.Println("service not running; deploying directly")
 	var engine *deploy.Engine
-	engine = deploy.New(cfg, log.New(os.Stderr, "deploy: ", 0), func(apps []registry.App) error {
-		_, err := caddy.Write(caddyInput(cfg, apps, engine.LiveDir))
+	engine = deploy.New(cfg, log.New(os.Stderr, "deploy: ", 0), func(st deploy.State) error {
+		_, err := caddy.Write(caddyInput(cfg, st, engine.LiveDir))
 		return err
 	})
 	err = engine.Sync(context.Background(), true)
@@ -77,7 +76,11 @@ func printState(st deploy.State) {
 	sort.Strings(names)
 	for _, n := range names {
 		a := st.Apps[n]
-		line := fmt.Sprintf("  %-8s %-20s %s", a.Status, n, a.App.Kind)
+		status := a.Status
+		if st.Disabled[n] {
+			status = "disabled"
+		}
+		line := fmt.Sprintf("  %-8s %-20s %s", status, n, a.App.Kind)
 		if a.Error != "" {
 			line += "  " + a.Error
 		}

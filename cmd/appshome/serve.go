@@ -16,7 +16,6 @@ import (
 	"appshome/internal/config"
 	"appshome/internal/connect"
 	"appshome/internal/deploy"
-	"appshome/internal/registry"
 	"appshome/internal/web"
 )
 
@@ -41,9 +40,11 @@ func cmdServe(args []string) error {
 	}
 
 	var engine *deploy.Engine
-	reload := func() error { return caddy.Sync(caddyInput(cfg, engine.Apps(), engine.LiveDir)) }
-	engine = deploy.New(cfg, log.New(os.Stderr, "deploy: ", log.LstdFlags), func([]registry.App) error { return reload() })
-	health := web.NewHealth(engine.Apps, engine.LiveDir)
+	engine = deploy.New(cfg, log.New(os.Stderr, "deploy: ", log.LstdFlags), func(st deploy.State) error {
+		return caddy.Sync(caddyInput(cfg, st, engine.LiveDir))
+	})
+	reload := engine.Reload
+	health := web.NewHealth(engine.InstalledApps, engine.LiveDir)
 	b := builder.New(cfg, engine, log.New(os.Stderr, "", log.LstdFlags))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -97,12 +98,12 @@ func cmdServe(args []string) error {
 	return nil
 }
 
-func caddyInput(cfg config.Config, apps []registry.App, liveDir func(string) string) caddy.Input {
+func caddyInput(cfg config.Config, state deploy.State, liveDir func(string) string) caddy.Input {
 	hash := cfg.AdminPasswordHash
 	if fresh, err := config.Load(cfg.DataDir); err == nil {
 		hash = fresh.AdminPasswordHash
 	}
-	return caddy.Input{Cfg: cfg, Apps: apps, LiveDir: liveDir, AdminHash: hash}
+	return caddy.Input{Cfg: cfg, Apps: state.ServingApps(), Disabled: state.Disabled, LiveDir: liveDir, AdminHash: hash}
 }
 
 // syncCaddyAtStartup retries because launchd may start Caddy after us.
