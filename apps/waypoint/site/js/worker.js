@@ -13,8 +13,8 @@ const focus = {
   community: 'Care for relatives, language, community and belonging.',
 };
 const reconcile = ' Reconcile the six advisor reports and their direct exchanges as the team lead. Incorporate any revisions advisors made after hearing from one another. Name material agreements, conflicts and unavailable perspectives. If a tradeoff remains unresolved, state one concrete clarification for the family. Return valid JSON only.';
-const conversation = ' Answer the family’s question, using the scenario for context. Discuss dates, milestones and possible changes freely in the answer. Return answer, clarification, memory (up to 3 short preferences or facts explicitly stated by the family), and scenarioUpdate (a short instruction for a new scenario run, only when the family asks to update the plan or this discussion uncovers a concrete change that affects it; otherwise return an empty string). Do not return structured checklist items.';
-const scenarioRun = ' Create a single complete, prioritized relocation checklist for this scenario, working backward from the move. Cover the family’s goals and the relevant disciplines. Return answer (short scenario summary), clarification (one unresolved decision, or empty), and checklist (up to 24 milestones). Each milestone includes a unique lowercase key with dashes, title, owner (family role or responsible party), detail (brief assumption, reason or verification needed), date (YYYY-MM-DD for a firm date, otherwise empty), offset (integer days from move day when a relative lead time is known, otherwise null), optional existingId matching a milestone ID to carry it forward, and optional after (prerequisite key or retained milestone ID). Carry forward open work that still applies and reuse its existingId. The family’s own milestones, edits and completed work are kept. With a target year only, give relative dates and flag the missing anchor. If a missing decision makes a useful checklist impossible, return an empty checklist and explain what the family needs to decide.';
+const conversation = ' Answer the family’s question, using the scenario for context. Discuss dates, milestones and possible changes freely. Return a flat JSON object shaped like {"answer":"direct answer", "clarification":"one question or empty", "memory":["preference stated by the family"], "scenarioUpdate":""}. Set scenarioUpdate to a short instruction only when the family requests an update or the discussion uncovers a concrete change. Do not return structured checklist items.';
+const scenarioRun = ' Create a single prioritized relocation checklist, working backward from the move. Use this JSON shape: {"answer":"short scenario summary", "clarification":"one unresolved decision or empty", "checklist":[{"key":"school-records", "title":"Request school records", "owner":"Parent", "detail":"Confirm what the receiving school needs.", "date":"", "offset":-90, "existingId":"", "after":""}]}. Return up to 24 milestones covering the family’s goals and relevant disciplines. Use a firm YYYY-MM-DD date or an integer offset from the move day, or leave both unknown. Carry forward open work that still applies with its existingId. The after field can point to another item key or a retained milestone ID. Preserve confirmed scenario inputs and ask the family about conflicts with those inputs. With a target year only, use relative dates and flag the missing anchor. If a missing decision makes a useful checklist impossible, return an empty checklist and explain what the family needs to decide.';
 
 function context(profile, turn) {
   const recent = profile.messages.filter(m => m.id !== turn.id && m.at <= turn.at && m.state !== 'superseded').slice(-4);
@@ -64,14 +64,15 @@ function request(p, turn, kind, stage, now) {
       fast: true, maxTokens: isRun ? 6500 : 2600,
     } : peer ? {
       system: common + ' You are the ' + disciplines[peer] + ' advisor answering a direct advisor message. ' + focus[peer] +
-        ' Read the other advisors’ evidence and address every question sent to you. Cite which advisor or finding you are responding to. Say which recommendation now changes, which you agree on, and which dependency still needs a decision. If the evidence does not settle it, say so. Reply in brief plain text.',
+        ' Read the other advisors’ evidence and address every question sent to you. Cite which advisor or finding you are responding to. Say which recommendation changes, which you agree on, and what still needs a decision. Return JSON shaped like {"reply":"brief response to the advisors"}.',
       prompt: question + '\nAdvisor reports: ' + bounded(findings, 8500) +
         '\nMessages addressed to you: ' + JSON.stringify(exchange.find(item => item.to === peer)?.questions || []),
       fast: true, maxTokens: 1400,
     } : {
       system: common + ' You are the ' + disciplines[stage] + ' advisor. ' + focus[stage] +
-        ' Cover source and destination as relevant. Return a valid JSON object with report (up to three short findings including any uncertainty and timing) and consult (optional object with to and question). If another discipline can resolve an actual dependency in your recommendation, send that advisor one concrete question. to must be one of ' + roles.filter(role => role !== stage).join(', ') +
-        '. Leave consult null if you have no concrete question. If this is outside your remit, say so in report.',
+        ' Cover source and destination as relevant. Return JSON shaped like {"report":"findings, timing and uncertainty", "consult":{"to":"' +
+        roles.find(role => role !== stage) + '", "question":"one specific question for this advisor"}}. If another discipline can resolve an actual dependency in your recommendation, send them one concrete question. to must be one of ' +
+        roles.filter(role => role !== stage).join(', ') + '. Leave consult null if you have no concrete question. If this is outside your remit, say so in report.',
       prompt: question, search: Boolean(p.source && p.destination), fast: true, maxTokens: 1500,
     },
   };
@@ -106,27 +107,30 @@ function bounded(value, bytes) {
   return result;
 }
 
-// A scenario run and a chat turn have different outputs. One job group per
-// scenario runs at a time so the context includes earlier answers.
+// Keep chat turns ordered within each conversation. A scenario run has its
+// own group, so discussion can use a free slot while research is in progress.
 export function next(data, { now = Date.now(), running = [] } = {}) {
-  const turns = profilesIn(data).map(p => {
+  const turns = profilesIn(data).flatMap(p => {
     const message = p.messages.find(m => m.state === 'queued');
     const run = p.runs.find(item => item.state === 'queued');
-    return (!message || (run && run.at < message.at)) ?
-      { p, turn: run, kind: 'run' } : { p, turn: message, kind: 'question' };
+    return [{ p, turn: message, kind: 'question' }, { p, turn: run, kind: 'run' }];
   })
     .filter(({ turn }) => turn && /^[a-z0-9-]{1,15}$/.test(turn.id))
-    .sort((a, b) => a.turn.at - b.turn.at);
-  const asks = [];
-  for (const { p, turn, kind } of turns) {
+    .map(({ p, turn, kind }) => {
+      const prefix = ['wp', p.id, turn.id, ''].join(':');
+      return { p, turn, kind, active: running.filter(id => id.startsWith(prefix)).length };
+    })
+    .sort((a, b) => a.active - b.active || a.turn.at - b.turn.at);
+  const groups = turns.map(({ p, turn, kind }) => {
     const rounds = turn.rounds || {};
     const missing = roles.filter(role => !rounds[role]);
     const replies = consultations(turn, kind === 'run').filter(({ to }) => !turn.responses?.[to]);
     const stages = missing.length ? missing : replies.length ? replies.map(({ to }) => 'x-' + to) : ['team'];
-    for (const stage of stages) {
-      const job = request(p, turn, kind, stage, now);
-      if (!running.includes(job.id)) asks.push(job);
-    }
+    return stages.map(stage => request(p, turn, kind, stage, now)).filter(job => !running.includes(job.id));
+  });
+  const asks = [];
+  for (let index = 0; groups.some(group => index < group.length); index++) {
+    for (const group of groups) if (group[index]) asks.push(group[index]);
   }
   return { asks };
 }
@@ -138,8 +142,36 @@ export function publicSources(value) {
 
 function parse(text) {
   if (typeof text !== 'string') return {};
-  try { return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) || {}; }
+  try {
+    const value = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const nested = value?.result || value?.response;
+    return nested && typeof nested === 'object' ? nested : value || {};
+  }
   catch { return {}; }
+}
+
+function modelText(value, max, depth = 0) {
+  if (typeof value === 'string') return clip(value, max);
+  if (!value || typeof value !== 'object' || depth > 3) return '';
+  return clip(Object.values(value).slice(0, 8).map(item => modelText(item, max, depth + 1))
+    .filter(Boolean).join('\n'), max);
+}
+
+function plain(value, limit) {
+  const text = clip(value, limit);
+  return /^(?:\{|\[|\x60)/.test(text) ? '' : text;
+}
+
+const roleNames = {
+  finance: /\b(finance|financial|money)\b/i, tax: /\b(tax|taxation)\b/i,
+  education: /\b(education|school|academic)\b/i, work: /\b(work|employment|job|career|onboarding)\b/i,
+  health: /\b(health|medical|healthcare)\b/i, community: /\b(community|social|belonging)\b/i,
+};
+
+function asChecklist(value) {
+  const rows = Array.isArray(value) ? value : list(value?.items || value?.milestones);
+  return rows.slice(0, 24).map(item => ({ ...item, title: modelText(item?.title, 140),
+    owner: modelText(item?.owner, 100), detail: modelText(item?.detail, 320) }));
 }
 
 export function finish(job, reply, data, { now = Date.now() } = {}) {
@@ -154,30 +186,34 @@ export function finish(job, reply, data, { now = Date.now() } = {}) {
   } else if (roles.includes(note.stage)) {
     if (turn.rounds[note.stage]) return { save: {} };
     const result = parse(reply.text);
-    const text = clip(result.report || reply.text, 1250);
-    const to = result.consult?.to;
-    const question = clip(result.consult?.question, 330);
+    const text = modelText(result.report || result.findings || result.summary, 1250) || plain(reply.text, 1250);
+    const consult = Array.isArray(result.consult) ? result.consult[0] : result.consult;
+    const recipient = modelText(consult?.to || consult?.recipient, 100);
+    const to = roles.find(role => roleNames[role].test(recipient));
+    const question = modelText(consult?.question, 330);
     turn.rounds[note.stage] = text ? { text, sources: publicSources(reply.sources),
       ...(roles.includes(to) && to !== note.stage && question && { consult: { to, question } }) } :
       { error: true, text: 'This advisor could not complete the research.' };
   } else if (note.stage?.startsWith('x-')) {
     const role = note.stage.slice(2);
     if (turn.responses?.[role] || !consultations(turn, isRun).some(({ to }) => to === role)) return { save: {} };
-    const text = clip(reply.text, 1050);
+    const result = parse(reply.text);
+    const text = modelText(result.reply || result.answer || result.response || result, 1050) || plain(reply.text, 1050);
     turn.responses = { ...turn.responses, [role]: text ? { text } :
       { error: true, text: 'This advisor could not respond to the team.' } };
   } else if (note.stage === 'team') {
     const result = parse(reply.text);
     const evidence = Object.values(turn.rounds).some(round => !round.error);
-    turn.answer = evidence ? clip(result.answer, 2600) : '';
-    turn.clarification = clip(result.clarification, 550);
+    turn.answer = evidence ? (modelText(result.answer || result.summary || result.recommendation || result.response, 2600) ||
+      (!isRun && plain(reply.text, 2600)) || '') : '';
+    turn.clarification = modelText(result.clarification, 550);
     if (isRun) {
-      const published = evidence && publishChecklist(p, turn, result.checklist);
+      const published = evidence && publishChecklist(p, turn, asChecklist(result.checklist || result.milestones || result.answer?.checklist));
       turn.state = published ? 'completed' : evidence && turn.clarification ? 'needs_input' : 'failed';
     } else {
       turn.state = turn.answer ? 'answered' : 'failed';
       turn.memory = turn.answer ? list(result.memory).slice(0, 3).map(value => clip(value, 300)).filter(Boolean) : [];
-      turn.scenarioUpdate = turn.answer ? clip(result.scenarioUpdate, 850) : '';
+      turn.scenarioUpdate = turn.answer ? modelText(result.scenarioUpdate || result.scenario_update, 850) : '';
     }
     turn.completed = now;
   } else {

@@ -51,7 +51,9 @@ function reports(data, withConsultation = false) {
   assert.equal(asks.length, 6);
   for (const job of asks) {
     const text = withConsultation && job.note.stage === 'education' ?
-      JSON.stringify({ report: 'Current report', consult: { to: 'work', question: 'Can employer onboarding wait for school intake?' } }) :
+      JSON.stringify({ report: { summary: 'Current report' }, consult: {
+        to: 'Work Advisor', question: 'Can employer onboarding wait for school intake?',
+      } }) :
       'Current report';
     const { save } = finish(job, { text, sources: [] }, data);
     data = { ...data, ...save };
@@ -62,7 +64,7 @@ function reports(data, withConsultation = false) {
 function peerReplies(data) {
   for (const job of next(data).asks) {
     assert.match(job.note.stage, /^x-/);
-    const { save } = finish(job, { text: 'Work can start remotely until the school term.' }, data);
+    const { save } = finish(job, { text: '{"reply":"Work can start remotely until the school term."}' }, data);
     data = { ...data, ...save };
   }
   return data;
@@ -115,6 +117,17 @@ test('an advisor message goes to its recipient and the team lead sees the actual
   assert.match(board(replied['p-sample']), /Employment replies/);
 });
 
+test('chat can get the next free slot during a scenario run', () => {
+  const p = fixture();
+  const run = startRun(p, '', 100);
+  const question = queue(p, 'What if we wait until September?', 200);
+  const data = { 'p-sample': p };
+  const running = next(data).asks.filter(job => job.note.turn === run.id).slice(0, 2).map(job => job.id);
+  const asks = next(data, { now: 300, running }).asks;
+  assert.equal(asks[0].note.turn, question.id);
+  assert.ok(asks.some(job => job.note.turn === run.id));
+});
+
 test('only a successful scenario run publishes the checklist and links its prerequisite dates', () => {
   const p = fixture();
   const data = { 'p-sample': p };
@@ -125,7 +138,7 @@ test('only a successful scenario run publishes the checklist and links its prere
   const [synthesis] = next(researched).asks;
   assert.equal(synthesis.note.kind, 'run');
   assert.match(synthesis.ask.prompt, /Account for the school term/);
-  const reply = { text: JSON.stringify({ answer: 'Schools drive the schedule', checklist: [
+  const reply = { text: JSON.stringify({ answer: { summary: 'Schools drive the schedule' }, checklist: [
     { key: 'records', title: 'Request school records', owner: 'Parent', offset: -90 },
     { key: 'enroll', title: 'Confirm enrollment', owner: 'Parent', offset: -20, after: 'records' },
   ] }) };
