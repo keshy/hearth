@@ -113,7 +113,8 @@ export class Stage {
       v.setDamage(c.damage);
       if (!paused) for (let i = 0; i < 4; i++) v.spin[i] += (c.wh[i].om || 0) * dt;
       v.pose(c.steer * 1.0, v.spin, (v.lift ||= [0, 0, 0, 0], c.wh.forEach((w, i) => { v.lift[i] = clamp(w.c || 0, -0.09, 0.06); }), v.lift));
-      const br = c.in.brake > 0.05 || c.frozen ? 1 : 0, bm = c.lamp ? 1 : 0; v.lamps(br, bm);
+      const assisted = e === R.me && R.assistBrake > 0.05;
+      const br = c.in.brake > 0.05 || assisted || c.frozen ? 1 : 0, bm = c.lamp ? 1 : 0; v.lamps(br, bm);
       const fx = c.m[2], fz = c.m[8], dx = near.x - p[0], dz = near.z - p[2], face = (dx * fx + dz * fz) / Math.max(1, Math.hypot(dx, dz));
       const frontGlow = 1 - 0.85 * c.damage[PANEL.front], rearGlow = 1 - 0.85 * c.damage[PANEL.rear];
       for (const s of v.head) { s.visible = bm && face > 0.1 && (e !== R.me || tv); s.scale.setScalar((0.5 + d * 0.022) * clamp(face, 0, 1) * (W.dark ? 1.4 : 0.7)); s.material.opacity = (W.dark ? 0.9 : 0.5) * frontGlow; }

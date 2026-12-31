@@ -32,7 +32,15 @@ export class Input {
     this.kind = kind;
     this.pad.hidden = !(this.active && kind === "touch");
   }
-  show(v) { this.active = v; this.k = {}; this.steerRequest = this.steer = this.gas = this.brake = 0; this.turnDir = this.turnHeld = 0; Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 }); this.pad.hidden = !(v && this.kind === "touch"); }
+  resetSteering() { this.steerRequest = this.steer = this.turnDir = this.turnHeld = 0; }
+  show(v) {
+    this.active = v;
+    this.k = {};
+    this.gas = this.brake = 0;
+    this.resetSteering();
+    Object.assign(this.touch, { steer: 0, gas: 0, brake: 0, hand: 0 });
+    this.pad.hidden = !(v && this.kind === "touch");
+  }
 
   buildTouch() {
     const p = (this.pad = document.createElement("div")); p.className = "touch"; p.hidden = true;

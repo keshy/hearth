@@ -5,6 +5,7 @@ import { CAR } from "./cars.js";
 import { Car, carSpec, cleanPanels, collide, bendPace, ASSISTS, H, PANEL } from "./physics.js";
 import { Driver, DRIVERS, steerToward } from "./driver.js";
 import { rng } from "./track.js";
+import { RoadAssist } from "./road-assist.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // A level stretch of the Nordschleife with room beyond the timing line.
@@ -113,16 +114,20 @@ export class Race {
       if (this.t >= 0) { this.phase = "go"; this.emit("go"); for (const e of this.all) if (!e.c.remote) e.c.frozen = false; }
     }
     this.acc = Math.min(this.acc + dt, 0.12);
-    const car = this.strip && this.phase === "go" && !this.me.done ? this.me.c : null;
-    const steer = car?.in.steer;
-    if (car && Math.abs(steer) < 0.12 && car.gear > 0 && !car.in.hand && car.loc.s !== undefined) {
+    const car = this.phase === "go" && this.me && !this.me.done ? this.me.c : null;
+    const steer = car?.in.steer, gas = car?.in.gas, brake = car?.in.brake;
+    this.assistBrake = 0;
+    if (this.strip && car && Math.abs(steer) < 0.12 && car.gear > 0 && !car.in.hand && car.loc.s !== undefined) {
       // Drag runs are about the launch and shifts. Correct small lane drift
       // while the steering is near centre, leaving deliberate turns to the player.
       const point = this.T.at(car.loc.s + 5 + car.speed * 0.48, 0, this.stripAim ||= {});
       car.in.steer += clamp(steerToward(car, point), -0.28, 0.28) * (1 - Math.abs(steer) / 0.12);
+    } else if (!this.strip && car?.in.arcade) {
+      this.roadAssist ??= new RoadAssist(this.T, car.S);
+      this.assistBrake = this.roadAssist.apply(car);
     }
     while (this.acc >= H) { this.acc -= H; this.step(); }
-    if (car) car.in.steer = steer;
+    if (car) { car.in.steer = steer; car.in.gas = gas; car.in.brake = brake; }
     for (const e of this.all) if (e.c.remote) e.c.step(dt, now);
     if (this.phase !== "count") for (const e of this.all) this.follow(e, dt);
     this.rank();
@@ -223,7 +228,11 @@ export class Race {
     if (!T.loop) s = clamp(s, 4, T.length - 12);
     const cruise = clamp(e.recentSpeed ?? 14, 8, 18);
     const { curvature } = T.bendAhead(s, Math.max(12, cruise * 0.8));
-    const speed = this.phase === "go" && !e.done ? Math.min(cruise, bendPace(T, c.S, curvature)) : 0;
+    let speed = this.phase === "go" && !e.done ? Math.min(cruise, bendPace(T, c.S, curvature)) : 0;
+    if (speed && e === this.me && this.cfg.assist === "easy") {
+      this.roadAssist ??= new RoadAssist(T, c.S);
+      speed = Math.min(speed, this.roadAssist.speedAt(s + cruise * 0.28));
+    }
     c.place(s, clamp(c.loc.lat || 0, -1.5, 1.5), speed); T.locate(c.p[0], c.p[2], c.loc.i, c.loc);
     e.last = c.loc.s; e.ghost = 3; c.lost = c.broken = false; c.side = null; if (e.d) { e.d.fails = e.d.stuck = e.d.back = 0; }
     this.emit("reset", { e });

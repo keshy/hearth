@@ -336,6 +336,65 @@ test("a held arrow has enough steering for a Nordschleife bend at road speed", (
   }
 });
 
+test("Easy arcade can brake and follow real bends with the accelerator held", () => {
+  for (const [course, start, speed, distance, kind] of [
+    ["monaco", 635, 100 / 3.6, 140, "keys"],
+    ["haruna", 1850, 100 / 3.6, 185, "touch"],
+    ["kolli", 48, 0, 455, "keys"],
+  ]) {
+    const T = course === "kolli" ? Object.assign(Object.create(track(course)), { wet: { ...Track.SURF.road, mu: 0.86, wet: 1 } }) : track(course);
+    const race = new Race(T, { mode: "free" }, [{ id: "me", car: "gt3", kind: "me" }], { gt3: JSON.parse(open("cars/gt3.json")) });
+    const e = race.me, c = e.c, input = keyboard();
+    input.use(kind);
+    c.place(start, 0, speed);
+    T.locate(c.p[0], c.p[2], c.loc.i, c.loc);
+    e.last = c.loc.s;
+    e.prog = 0;
+    input.k.gas = input.touch.gas = 1;
+    let peakBrake = 0, bendSpeed;
+    const apex = start + T.bendAhead(start, Math.min(distance, 150)).distance;
+    for (let frame = 0; frame < 2280 && e.prog < distance; frame++) {
+      // Correct six times a second with the same controls a player uses.
+      // Keep the accelerator down and leave braking to Easy.
+      if (frame % 10 === 0) {
+        const point = T.at(c.loc.s + Math.min(19, Math.max(6, 5 + c.speed * 0.4)));
+        const delta = Math.atan2(point.x - c.p[0], point.z - c.p[2]) - Math.atan2(c.m[2], c.m[8]);
+        const error = Math.atan2(Math.sin(delta), Math.cos(delta));
+        input.k.right = error < -0.035;
+        input.k.left = error > 0.035;
+        input.touch.steer = -Math.sign(error) * Math.min(1, Math.abs(error) * 4) ** 1.35;
+      }
+      input.read(1 / 60, c, null);
+      race.update(1 / 60);
+      peakBrake = Math.max(peakBrake, race.assistBrake);
+      if (c.loc.s >= apex) bendSpeed ??= c.speed * 3.6;
+      assert.ok(c.loc.d + c.S.halfW < c.loc.half, `${course} stays on the road`);
+    }
+    assert.ok(e.prog >= distance && peakBrake > 0.2, `${course} reaches the exit with automated braking`);
+    assert.ok(c.hits.every(([strength]) => strength < 0.25), `${course} has no hard impacts`);
+    assert.equal(c.in.gas, 1, "the accelerator is still held");
+    assert.equal(c.in.brake, 0, "the player never pressed the brake");
+    if (course === "monaco") assert.ok(bendSpeed > 53 && bendSpeed < 66, "Monaco: approaches the apex at a manageable speed");
+  }
+});
+
+test("corner braking stays off during a deliberate slide and in Sport or Pro", () => {
+  const T = track("monaco");
+  const race = new Race(T, { mode: "free" }, [{ id: "me", car: "gt3", kind: "me" }], { gt3: JSON.parse(open("cars/gt3.json")) });
+  const c = race.me.c, input = keyboard();
+  for (const [assist, hand] of [["sport", 0], ["pro", 0], ["easy", 1]]) {
+    c.place(690, 0, 95 / 3.6);
+    T.locate(c.p[0], c.p[2], c.loc.i, c.loc);
+    input.set.assist = assist;
+    c.A = ASSISTS[assist];
+    input.k.gas = input.k.right = 1;
+    input.k.hand = hand;
+    input.read(1 / 60, c, null);
+    race.update(1 / 60);
+    assert.equal(race.assistBrake, 0);
+  }
+});
+
 test("reset rolls in a usable gear at recent on-road pace", () => {
   const T = track("nordschleife"), s = 5000;
   const race = new Race(T, { mode: "free", manual: true }, [{ id: "me", car: "nano", kind: "me" }], { nano: JSON.parse(open("cars/nano.json")) });

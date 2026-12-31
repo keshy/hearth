@@ -16,7 +16,7 @@ const COL = ["#ff5a1f", "#4cc2ff", "#ffd23f", "#7ee081", "#d58cff", "#ff8fb1", "
 export class Hud {
   constructor(root, settings) {
     this.set = settings; const e = (this.el = document.createElement("div")); e.className = "hud"; e.hidden = true;
-    e.innerHTML = `<div class="h-tl"><div class="h-pos"><b></b><span></span></div><div class="h-lap"></div><ol class="h-board"></ol></div>
+    e.innerHTML = `<div class="h-tl"><div class="h-pos"><b></b><span></span></div><div class="h-lap"></div><div class="h-corner-brake" hidden>Corner braking</div><ol class="h-board"></ol></div>
       <div class="h-tr"><div class="h-time"></div><dl class="h-laps"></dl><div class="h-delta"></div></div>
       <div class="h-sect"></div><div class="h-msg"></div><div class="h-count"></div><canvas class="h-map"></canvas>
       <div class="h-dash"><canvas class="h-tach"></canvas><div class="h-gear"></div><div class="h-speed"><b></b><span></span></div><button class="h-shift" type="button" aria-keyshortcuts="G">Shift to reverse</button></div><div class="h-tags"></div><div class="h-hint"></div>
@@ -30,6 +30,7 @@ export class Hud {
       </dl></aside>`;
     root.append(e); this.q = (s) => e.querySelector(s); this.D = { pos: this.q(".h-pos b"), of: this.q(".h-pos span"), lap: this.q(".h-lap"), board: this.q(".h-board"), time: this.q(".h-time"), laps: this.q(".h-laps"), delta: this.q(".h-delta"), sect: this.q(".h-sect"), msg: this.q(".h-msg"), count: this.q(".h-count"), gear: this.q(".h-gear"), speed: this.q(".h-speed b"), unit: this.q(".h-speed span"), tags: this.q(".h-tags"), hint: this.q(".h-hint") };
     this.D.shift = this.q(".h-shift");
+    this.D.cornerBrake = this.q(".h-corner-brake");
     this.D.handling = this.q(".h-handling");
     for (const cell of e.querySelectorAll("[data-handling]")) this.D[cell.dataset.handling] = cell;
     this.map = this.q(".h-map"); this.tach = this.q(".h-tach"); this.txt = new Map(); this.tags = new Map(); this.f = 0;
@@ -39,6 +40,7 @@ export class Hud {
   start(T, race) {
     this.T = T; this.R = race; this.el.hidden = false; this.txt.clear(); for (const k of ["sect", "msg", "count", "delta", "lap", "hint"]) this.D[k].textContent = ""; this.D.board.innerHTML = ""; this.D.laps.innerHTML = ""; this.D.tags.innerHTML = ""; this.tags.clear(); this.sect = ""; this.el.dataset.mode = race.mode; this.col = new Map(race.all.map((e, i) => [e.id, e === race.me ? COL[0] : COL[1 + (i % 7)]]));
     this.rows = race.all.map((e) => { const l = document.createElement("li"), n = document.createElement("b"), g = document.createElement("span"); n.textContent = e.name; l.append(n, g); l.style.setProperty("--c", this.col.get(e.id)); if (e === race.me) l.className = "me"; this.D.board.append(l); return { e, l, g }; }); this.D.board.hidden = race.mode !== "race" || race.all.length < 2;
+    this.D.cornerBrake.hidden = true;
     this.D.handling.hidden = true; this.handlingSample = null; this.handlingElapsed = 0;
     this.outline();
   }
@@ -62,6 +64,7 @@ export class Hud {
     if (!cockpit) this.dial(c);
     this.t("shift", c.gear < 0 ? "Shift to drive" : "Shift to reverse");
     this.D.shift.disabled = R.phase !== "go" || !!me.done;
+    this.D.cornerBrake.hidden = !(R.assistBrake > 0.1);
     this.D.gear.classList.toggle("reverse", c.gear < 0);
     if (this.set.handling || !this.D.handling.hidden) this.updateHandling(dt, steerRequest, mph);
     if (this.f % 3 === 0) this.dots();

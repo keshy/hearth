@@ -32,6 +32,7 @@ const phone = matchMedia("(pointer: coarse)").matches;
 const quietCamera = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 0.85, autoGas: false, camera: "chase", motion: quietCamera ? 0 : 0.4, names: true, handling: false, ...store.get("settings", {}) };
 if (!VIEWS.includes(set.camera)) set.camera = "chase";
+if (!Object.hasOwn(ASSISTS, set.assist)) set.assist = "easy";
 const CAMERA_LABEL = { chase: "Chase", far: "Wide chase", cockpit: "Cockpit", bonnet: "Bonnet", bumper: "Bumper" };
 const save = () => store.set("settings", set);
 const pick = { car: "gt3", paint: {}, track: "bigsur", laps: 0, rivals: 5, skill: 1, ...store.get("pick", {}) };
@@ -128,10 +129,34 @@ function chips(list, val, fn) { return h("div.chips", { role: "group" }, list.ma
 function cards(cur, fn) { return h("div.cards", null, PLACES.map((p) => h("button.card" + (p.id === cur ? ".on" : ""), { onclick: (e) => { for (const b of e.currentTarget.parentNode.children) b.classList.toggle("on", b === e.currentTarget); beep("pick"); fn(p.id); } }, h("img", { src: `assets/thumb/track-${p.id}.jpg`, alt: "", loading: "lazy" }), h("div", null, h("span.where", null, `${p.flag} ${p.place}`), h("b", null, p.name), h("span", null, `${T_LEN[p.id]} km · ${CLIMB[p.id]}`))))); }
 const field = (l, c) => h("div.field", null, h("label", null, l), c);
 
+const HANDLING = [["Easy arcade", "easy"], ["Sport", "sport"], ["Pro", "pro"]];
+const HANDLING_HELP = {
+  easy: "Brakes for bends and helps you stay on line as you steer. You control the direction.",
+  sport: "Some traction and stability help. You brake for corners.",
+  pro: "No traction control, ABS, or automatic braking.",
+};
+
+function handlingChoices() {
+  const detail = h("p.note", null, HANDLING_HELP[set.assist]);
+  const buttons = chips(HANDLING, set.assist, (value) => {
+    set.assist = value;
+    detail.textContent = HANDLING_HELP[value];
+    save();
+    if (game) {
+      game.cfg.assist = game.race.cfg.assist = value;
+      game.race.me.c.A = ASSISTS[value];
+      input.resetSteering();
+    }
+  });
+  buttons.setAttribute("aria-label", "Handling");
+  return field("Handling", h("div", null, buttons, detail));
+}
+
+
 function tracks(mode) {
   const blurb = h("p.blurb"), opts = h("div.opts");
   const best = () => mode === "trial" ? savedGhost(pick.track, pick.car)?.time : mode === "race" ? store.get("best", {})[`${pick.track}:${pick.car}`] : 0;
-  const draw = () => { const p = PLACE[pick.track], b = best(); blurb.textContent = p.blurb + ` ${p.when}. ${p.surface}.` + (b ? ` Your best here in this car: ${clock(b)}.` : ""); opts.replaceChildren(...[mode === "race" && LOOPS[p.id] ? field("Laps", chips((p.id === "monaco" ? [1, 3, 5, 10] : [1, 2, 3]).map((n) => [String(n), n]), pick.laps = (p.id === "monaco" ? [1, 3, 5, 10] : [1, 2, 3]).includes(pick.laps) ? pick.laps : p.laps, (v) => { pick.laps = v; })) : null, mode === "race" ? field("Rivals", chips([1, 3, 5, 7].map((n) => [String(n), n]), pick.rivals, (v) => { pick.rivals = v; })) : null, mode === "race" ? field("They drive", chips(SKILL.map(([n], i) => [n, i]), pick.skill, (v) => { pick.skill = v; })) : null, field("Driving help", chips([["Full", "easy"], ["Some", "sport"], ["None", "pro"]], set.assist, (v) => { set.assist = v; save(); })), field("Gears", chips([["Automatic", false], ["Manual", true]], set.manual, (v) => { set.manual = v; save(); }))].filter(Boolean)); };
+  const draw = () => { const p = PLACE[pick.track], b = best(); blurb.textContent = p.blurb + ` ${p.when}. ${p.surface}.` + (b ? ` Your best here in this car: ${clock(b)}.` : ""); opts.replaceChildren(...[mode === "race" && LOOPS[p.id] ? field("Laps", chips((p.id === "monaco" ? [1, 3, 5, 10] : [1, 2, 3]).map((n) => [String(n), n]), pick.laps = (p.id === "monaco" ? [1, 3, 5, 10] : [1, 2, 3]).includes(pick.laps) ? pick.laps : p.laps, (v) => { pick.laps = v; })) : null, mode === "race" ? field("Rivals", chips([1, 3, 5, 7].map((n) => [String(n), n]), pick.rivals, (v) => { pick.rivals = v; })) : null, mode === "race" ? field("They drive", chips(SKILL.map(([n], i) => [n, i]), pick.skill, (v) => { pick.skill = v; })) : null, handlingChoices(), field("Gears", chips([["Automatic", false], ["Manual", true]], set.manual, (v) => { set.manual = v; save(); }))].filter(Boolean)); };
   draw();
   show("tracks", h("header.top", null, h("button.back", { onclick: () => home() }, "← Garage"), h("h2", null, { race: "Where to?", trial: "Time trial", free: "Explore" }[mode]), h("div.grow"), h("span.with", null, `In the ${CAR[pick.car].maker} ${CAR[pick.car].name}`)), h("div.body", null, cards(pick.track, (id) => { pick.track = id; savePick(); draw(); }), h("aside", null, blurb, opts, h("button.go", { onclick: () => { savePick(); solo(mode); } }, { race: "Start race", trial: "Start the clock", free: "Drive" }[mode]))));
 }
@@ -201,7 +226,12 @@ function driveTick(dt) {
   const pad = input.gamepad();
   input.pollPause(pad);
   if (G.paused && !net) { stage.frame(dt, { paused: true, orbit: G.orbit }); return; }
-  if (!me.done && !G.paused) input.read(dt, c, pad); else if (!me.done) { c.in.gas = 0; c.in.brake = net ? 0.3 : 0; }
+  if (!me.done && !G.paused) input.read(dt, c, pad);
+  else if (!me.done) {
+    c.in.steer = c.in.gas = c.in.hand = 0;
+    c.in.brake = net ? 0.3 : 0;
+    c.in.arcade = false;
+  }
   if (net) netTick(dt); R.update(dt, net ? R.t : undefined);
   for (const e of R.events) event(e); R.events.length = 0; if (!game) return;
   if (R.phase === "go" && !me.done) {
@@ -225,7 +255,10 @@ function event(e) {
   if (e.type === "beep") { hud.count(String(e.n)); sound.play("beep", 0.8); }
   else if (e.type === "go") { hud.count("GO"); sound.play("go", 0.8); music.surge(); if (R.mode === "trial") game.rec = new Recorder(); }
   else if (e.type === "cut") hud.say("Shortcut: put back where you left the road", 2400, "warn");
-  else if (e.type === "reset" && e.e === me) sound.play("whoosh", 0.4);
+  else if (e.type === "reset" && e.e === me) {
+    if (input.fullAssist) input.resetSteering();
+    sound.play("whoosh", 0.4);
+  }
   else if (e.type === "lap" && e.e === me) {
     const track = game.place.id;
     if (R.mode === "trial") {
@@ -402,16 +435,13 @@ function settings() {
   const slide = (l, k, max, fn, min = 0) => field(l, h("input", { type: "range", min, max, step: 0.05, value: set[k], "aria-label": l, oninput: (e) => { set[k] = +e.target.value; save(); fn?.(); } }));
   const vol = () => sound.volume(set.sfx, set.music * 0.8), q0 = set.quality;
   const s = over("settings", "Settings",
+    handlingChoices(),
     field("Camera view", chips(VIEWS.map((view) => [CAMERA_LABEL[view], view]), set.camera, (v) => { set.camera = stage.view = v; stage.cut = true; save(); })),
     slide("Steering sensitivity", "sens", 1.6, null, 0.35),
     field("Camera shake and blur", chips([["On", 1], ["Less", 0.4], ["Off", 0]], set.motion, (v) => { set.motion = v; stage.motion = v; save(); })),
     field("Picture", chips(Object.keys(QUALITY).map((q) => [q[0].toUpperCase() + q.slice(1), q]), set.quality, (v) => { set.quality = v; save(); gfx.setQuality(v); if (game) toast("The rest changes at the next race."); })),
     field("Speed", chips([["km/h", "km"], ["mph", "mph"]], set.units, (v) => { set.units = v; save(); })),
     field("Handling readout", chips([["On", true], ["Off", false]], set.handling, (v) => { set.handling = v; save(); })),
-    field("Driving help", chips([["Full", "easy"], ["Some", "sport"], ["None", "pro"]], set.assist, (v) => {
-      set.assist = v; save();
-      if (game) { game.cfg.assist = v; game.race.me.c.A = ASSISTS[v]; }
-    })),
     field("Gears", chips([["Automatic", false], ["Manual", true]], set.manual, (v) => {
       set.manual = v; save();
       if (game) { game.cfg.manual = v; game.race.me.c.auto = !v; }
@@ -420,7 +450,7 @@ function settings() {
     field("Names over cars", chips([["On", true], ["Off", false]], set.names, (v) => { set.names = v; save(); })),
     phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
     h("div.keys", null, h("h3", null, "Driving controls"),
-      h("p", null, "Full driving help gives lighter taps, quicker changes of direction, and more grip as you steer out of a slide. Use the handling readout to compare your turn with the road ahead."),
+      h("p", null, "In Easy arcade, start turning before the bend and ease the steering back as the road straightens. Press R to get back on the road."),
       h("p", null, "To drift, turn in and tap the handbrake. Release it, countersteer to catch the slide, and accelerate toward the exit."),
       h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Hold the accelerator to back up and release it to stop."),
       h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R puts you back on the road at a rolling pace, and Esc opens the menu."),
