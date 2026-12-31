@@ -195,28 +195,38 @@ export class MatchHud {
     // Score bug.
     H.topLeft = h("div", "mh-topleft", root);
     H.bug = h("div", "mh-bug", H.topLeft);
-    // Phones show a two-line bug; a tap opens the rest (run rate, form, spells).
-    H.bug.addEventListener("click", () => { this._bugOpen = !this._bugOpen; });
-    H.bugMain = h("div", "mh-bug-main", H.bug);
-    H.bugTeam = h("div", "mh-bug-team", H.bugMain);
-    H.bugScore = h("div", "mh-bug-score", H.bugMain);
-    H.bugOvers = h("div", "mh-bug-overs", H.bugMain);
-    H.bugPhase = h("div", "mh-pill mh-bug-phase", H.bugMain);
-    H.bugTarget = h("div", "mh-bug-target", H.bugMain);
-    H.bugPlayers = h("div", "mh-bug-players", H.bug);
+    H.bugToggle = h("button", "mh-bug-toggle", H.bug);
+    H.bugToggle.type = "button";
+    H.bugToggle.setAttribute("aria-controls", "mh-score-details");
+    H.bugToggle.addEventListener("pointerdown", (e) => e.preventDefault());
+    H.bugToggle.addEventListener("keydown", (e) => {
+      if (e.key === " " || e.key === "Enter") e.stopPropagation();
+    });
+    H.bugToggle.addEventListener("click", () => {
+      this.settings.compactScore = !this.settings.compactScore;
+      this.settings.save();
+    });
+    H.bugMain = h("span", "mh-bug-main", H.bugToggle);
+    H.bugTeam = h("span", "mh-bug-team", H.bugMain);
+    H.bugScore = h("span", "mh-bug-score", H.bugMain);
+    H.bugOvers = h("span", "mh-bug-overs", H.bugMain);
+    H.bugPhase = h("span", "mh-pill mh-bug-phase", H.bugMain);
+    H.bugTarget = h("span", "mh-bug-target", H.bugMain);
+    H.practiceStats = h("span", "mh-bug-practice", H.bugToggle);
+    H.bugAction = h("span", "mh-bug-action", H.bugToggle);
+    H.bugDetails = h("div", "mh-bug-details", H.bug);
+    H.bugDetails.id = "mh-score-details";
+    H.bugPlayers = h("div", "mh-bug-players", H.bugDetails);
     const bats = h("div", "mh-bug-bats", H.bugPlayers);
     H.bugStriker = h("div", "mh-bug-line mh-on-strike", bats);
     H.bugNonStriker = h("div", "mh-bug-line", bats);
     const bowl = h("div", "mh-bug-bowl", H.bugPlayers);
     h("div", "mh-bug-label", bowl, "Bowling");
     H.bugBowler = h("div", "mh-bug-line", bowl);
-    H.bugSituation = h("div", "mh-bug-situation", H.bug);
-    H.form = h("div", "mh-bug-form", H.bug);
-    H.practice = h("div", "mh-bug-practice", H.bug);
-    h("div", "mh-h2", H.practice, "PRACTICE NETS");
-    H.practiceStats = h("div", "mh-body", H.practice);
-    H.practiceLine = h("div", "mh-small", H.practice);
-    H.over = h("div", "mh-over", H.topLeft);
+    H.bugSituation = h("div", "mh-bug-situation", H.bugDetails);
+    H.form = h("div", "mh-bug-form", H.bugDetails);
+    H.practiceLine = h("div", "mh-bug-situation", H.bugDetails);
+    H.over = h("div", "mh-over", H.bugDetails);
     h("span", "mh-over-label", H.over, "This over");
     H.overBalls = h("div", "mh-over-balls", H.over);
 
@@ -410,10 +420,7 @@ export class MatchHud {
     if (show(H.net, !!net && !inToss)) txt(H.net, net);
     const sc = this.score;
     show(H.topLeft, !inToss);
-    show(H.bug, !inToss && sc != null);
-    show(H.over, !inToss && sc != null && this.cfg.practice === PracticeMode.None);
-    if (!inToss && sc) this._drawScoreBug();
-    cls(H.bug, "mh-open", this._bugOpen);
+    if (show(H.bug, !inToss && sc != null)) this._drawScoreBug();
     if (show(H.top, !inToss)) this._drawTopButtons();
     this._drawBanner(!inToss);
     this._drawCaption(!inToss && !this.awaitingUserBowler && !(this.awaitingUserDelivery && this.bowlingOptionsOpen) && !this.fieldEditing);
@@ -605,21 +612,33 @@ export class MatchHud {
     const H = this._hud;
     const sc = this.score;
     const practice = this.cfg.practice !== PracticeMode.None;
-    show(H.practice, practice);
+    const expanded = !this.settings.compactScore;
+    if (H.bugDetails._shown !== expanded) {
+      show(H.bugDetails, expanded);
+      cls(H.bug, "mh-compact", !expanded);
+      H.bugToggle.setAttribute("aria-expanded", String(expanded));
+      txt(H.bugAction, expanded ? "Minimize" : "Details");
+    }
+    show(H.practiceStats, practice);
     show(H.bugMain, !practice);
+    if (practice) {
+      txt(H.practiceStats, `Nets · Balls ${this.practiceBalls} · Runs ${this.practiceRuns} · Out ${this.practiceOuts}`);
+    } else {
+      txt(H.bugTeam, sc.battingShort);
+      txt(H.bugScore, sc.score);
+      txt(H.bugOvers, `(${sc.overs})`);
+      if (show(H.bugPhase, !!sc.phase)) txt(H.bugPhase, sc.phase);
+      if (show(H.bugTarget, sc.target != null)) txt(H.bugTarget, `Target ${sc.target}`);
+    }
+    if (!expanded) return;
     show(H.bugPlayers, !practice);
     show(H.bugSituation, !practice);
-    if (practice) {
+    show(H.over, !practice);
+    if (show(H.practiceLine, practice)) {
       show(H.form, false);
-      txt(H.practiceStats, `Balls ${this.practiceBalls} · Runs ${this.practiceRuns} · Out ${this.practiceOuts}`);
-      txt(H.practiceLine, `${sc.striker.trim()}     ${sc.bowler}`);
+      txt(H.practiceLine, [sc.striker.trim(), sc.bowler].filter(Boolean).join(" · "));
       return;
     }
-    txt(H.bugTeam, sc.battingShort);
-    txt(H.bugScore, sc.score);
-    txt(H.bugOvers, `(${sc.overs})`);
-    if (show(H.bugPhase, !!sc.phase)) txt(H.bugPhase, sc.phase);
-    if (show(H.bugTarget, sc.target != null)) txt(H.bugTarget, `Target ${sc.target}`);
     html(H.bugStriker, sc.strikerName ? `<span class="mh-strike">▶</span><span class="mh-name">${esc(sc.strikerName)}</span><span class="mh-fig">${esc(sc.strikerFigures)}</span>` : "");
     html(H.bugNonStriker, sc.nonStrikerName ? `<span class="mh-strike"></span><span class="mh-name">${esc(sc.nonStrikerName)}</span><span class="mh-fig">${esc(sc.nonStrikerFigures)}</span>` : "");
     html(H.bugBowler, sc.bowlerName ? `<span class="mh-name">${esc(sc.bowlerName)}</span><span class="mh-fig">${esc(sc.bowlerFigures)}</span>` : "");
@@ -951,6 +970,7 @@ export class MatchHud {
       const b = btn(tabs, String(i + 1), () => { this._cardInnings = i; }, "mh-tab");
       cls(b, "mh-sel", i === idx);
     }
+    btn(tabs, "Close", () => { this._showCard = false; });
     const table = (cols, rows, numFrom) => {
       const t = h("table", "mh-table", H.sc);
       const tr = h("tr", "", h("thead", "", t));

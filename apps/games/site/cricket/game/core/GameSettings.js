@@ -18,6 +18,7 @@ export class GameSettings {
     this.camera = DeliveryCamera.Broadcast;
     this.showPitchMarkerWhenBatting = false;
     this.controlsCard = false;
+    this.compactScore = true;
     this.commentary = true;
     /** The pre-match show after the toss: line-ups, balance, conditions. */
     this.matchPreview = true;
