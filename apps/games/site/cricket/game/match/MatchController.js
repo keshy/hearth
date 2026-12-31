@@ -531,7 +531,7 @@ export class MatchController {
 
     const striker = this._rigOf(S.striker.id);
     striker.root.scale.set(this._strikerHand === Handedness.Left ? -1 : 1, 1, 1);
-    striker.place(simPos(-0.32 * this._batterSign, Geometry.strikerPoppingZ + 0.3), this._strikerHand === Handedness.Right ? V.left : V.right);
+    striker.place(simPos(Geometry.strikerGuardX * this._batterSign, Geometry.strikerGuardZ), this._strikerHand === Handedness.Right ? V.left : V.right);
     striker.stance();
 
     const ns = this._rigOf(S.nonStriker.id);

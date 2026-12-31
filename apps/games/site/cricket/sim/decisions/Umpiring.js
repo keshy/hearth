@@ -34,14 +34,14 @@ export class Umpiring {
     return Math.abs(stumpsX) <= STUMP_ZONE && stumpsY <= Geometry.stumpHeight + Geometry.ballRadius && stumpsY >= 0;
   }
 
-  /** Wide if it passes out of the batter's reach. Limited-overs cricket is far stricter. */
-  static isWide(batterXAtCrease, heightAtCrease, limitedOvers, batterMovedAcross) {
-    let offLimit = limitedOvers ? Geometry.wideLineX : 1.35;
+  /** Check the normal guard and the position reached for the shot, both in the batter's frame. */
+  static isWide(batterXAtCrease, heightAtCrease, limitedOvers, stroke = null) {
+    if (limitedOvers && heightAtCrease > 1.9) return true;
+    const offLimit = limitedOvers ? Geometry.wideLineX : 1.35;
     const legLimit = limitedOvers ? -(STUMP_ZONE + 0.15) : -1.35;
-    if (batterMovedAcross) offLimit += 0.3;
-    if (batterXAtCrease > offLimit) return true;
-    if (batterXAtCrease < legLimit) return true;
-    return limitedOvers && heightAtCrease > 1.9;
+    const reachable = (x) => (x >= legLimit && x <= offLimit) || Math.abs(x - Geometry.strikerGuardX) <= 0.24;
+    if (reachable(batterXAtCrease)) return false;
+    return !stroke || (limitedOvers && stroke.height > 1.9) || !reachable(stroke.x - stroke.sideStep);
   }
 
   static isHeadHighNoBall(heightAtCrease, bounced) {

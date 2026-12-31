@@ -13,6 +13,9 @@ export class Geometry {
   static bowlerStumpsZ = -Geometry.halfPitch;
   static strikerPoppingZ = Geometry.strikerStumpsZ - Geometry.creaseToStumps;
   static bowlerPoppingZ = Geometry.bowlerStumpsZ + Geometry.creaseToStumps;
+  /** Normal batting guard, with X expressed in the batter's frame. */
+  static strikerGuardX = -0.32;
+  static strikerGuardZ = Geometry.strikerPoppingZ + 0.3;
 
   static stumpHeight = 0.711;
   static stumpsHalfWidth = 0.1143;

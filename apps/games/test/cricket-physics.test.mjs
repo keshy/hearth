@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 
 import { Geometry, LengthBand } from "../site/cricket/sim/core/Geometry.js";
 import { nameOf } from "../site/cricket/sim/core/Enum.js";
+import { ShotIntent } from "../site/cricket/sim/batting/ShotCatalog.js";
 import { BowlingIntent, DeliveryPlanner } from "../site/cricket/sim/bowling/DeliveryPlanner.js";
-import { BallCondition, BowlerType, DeliveryType, Handedness, PitchType } from "../site/cricket/sim/model/Enums.js";
+import { Umpiring } from "../site/cricket/sim/decisions/Umpiring.js";
+import { BallCondition, BowlerType, DeliveryType, ExtraType, Footwork, Handedness, PitchType } from "../site/cricket/sim/model/Enums.js";
 import { BowlingSkills, Player } from "../site/cricket/sim/model/Roster.js";
 import { BallPhysics } from "../site/cricket/sim/physics/BallPhysics.js";
 import { PitchConditions } from "../site/cricket/sim/physics/PitchConditions.js";
@@ -35,6 +37,33 @@ function bowl(bowler, intent, batter = Handedness.Right, pitch = null, ball = Ba
   });
   return DeliverySimulator.bowl(ctx, intent);
 }
+
+test("umpiring: a delivery through the guard or within the batter's step is playable", () => {
+  const bowler = bowlerOf(BowlerType.Fast, 145);
+  for (const [hand, guardLine, outsideLeg, outsideOff] of [
+    [Handedness.Right, -0.20, -0.39, 0.92],
+    [Handedness.Left, -0.43, -0.62, 0.75],
+  ]) {
+    const deliver = (x) => bowl(bowler, new BowlingIntent({
+      targetX: x * (hand === Handedness.Right ? 1 : -1), targetZ: Geometry.strikerStumpsZ - 5, variation: 0,
+    }), hand);
+    const throughGuard = deliver(guardLine);
+    assert.ok(throughGuard.batterXAtCrease < -0.32, "the ball is outside the old leg-side guide");
+    assert.notEqual(DeliverySimulator.resolve(throughGuard, ShotIntent.leave()).outcome.extra, ExtraType.Wide);
+
+    for (const x of [outsideLeg, outsideOff, -1.25, 1.17]) {
+      const delivery = deliver(x);
+      assert.equal(DeliverySimulator.resolve(delivery, ShotIntent.leave()).outcome.extra, ExtraType.Wide);
+      const report = DeliverySimulator.resolve(delivery, new ShotIntent({ footwork: Footwork.Front, directionDeg: x < 0 ? -50 : 45, swingTime: 0 }));
+      assert.equal(report.shot.madeContact, false, "this is a reach call even though the batter missed");
+      assert.equal(report.outcome.extra === ExtraType.Wide, Math.abs(x) > 1, `${nameOf(Handedness, hand)} batter, target ${x}`);
+      const late = DeliverySimulator.resolve(delivery, new ShotIntent({ footwork: Footwork.Front, swingTime: delivery.timeAtCrease + 0.2 }));
+      assert.equal(late.outcome.extra, ExtraType.Wide, "shifting after the ball passes does not affect the call");
+    }
+  }
+  assert.equal(Umpiring.isWide(0.6, 0.8, true, { x: 1.8, height: 0.8, sideStep: 0.34 }), false, "moving away cannot make a ball wide");
+  assert.equal(Umpiring.isWide(0, 2, true, { x: 0, height: 1, sideStep: 0 }), true, "a head-high wide still applies");
+});
 
 for (const [type, length, line] of [
   [DeliveryType.Stock, 6, 0.15],

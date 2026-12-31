@@ -401,8 +401,12 @@ function resolveNoContact(report, ctx, intent, limited, noBall, rng) {
     report.nearMissStumps = true;
   }
 
-  const wide = !noBall && Umpiring.isWide(incoming.batterXAtCrease, incoming.heightAtCrease, limited,
-    intent.footwork === Footwork.Advance);
+  // Footwork takes the batter towards the contact line. Only count the part of
+  // that step they could reach before the ball arrives at their shot position.
+  const stepProgress = offered ? clamp((atPad.time - intent.swingTime) / shot.shot.swingDuration, 0, 1) : 0;
+  const sideStep = clamp((padX - Geometry.strikerGuardX) * 0.42, -0.26, 0.34) * stepProgress;
+  const stroke = stepProgress > 0 ? { x: padX, height: padHeight, sideStep } : null;
+  const wide = !noBall && Umpiring.isWide(incoming.batterXAtCrease, incoming.heightAtCrease, limited, stroke);
   if (wide) {
     o.extra = ExtraType.Wide;
     o.offBat = false;
