@@ -81,6 +81,7 @@ export class Car {
     this.lastDamage = this.damage.map(() => -Infinity);
     this.impactPeak = cleanPanels();
     this.air = 0; this.upside = 0; this.grip = 1; this.wetT = 0;
+    this.handbrakeBlend = 0;
     this.o = { h: 0, surf: null };
     this.frozen = false;
   }
@@ -108,6 +109,7 @@ export class Car {
     this.rpm = Math.max(S.idle, Math.abs(rpmPerRatio) * S.ratios[this.gear - 1]);
     this.steer = 0; this.upside = 0; this.air = 0; this.shift = 0; this.wetT = 0;
     this.fuelCut = this.boost = 0;
+    this.handbrakeBlend = 0;
     this.grip = this.T.wet?.mu ?? SURF.road.mu;
     this.speed = Math.abs(speed); this.vf = speed; this.vl = 0;
   }
@@ -176,15 +178,27 @@ export class Car {
 
     // Steering: at speed, only as much as the front tyres can use.
     const muG = S.mu * G * this.grip + (S.df * sp * sp) / S.kg;
-    const lim = Math.min(0.61, Math.atan((S.L * muG * 1.05) / Math.max(4, vf * vf)) + S.alpha * (A.steer > 0.5 ? 0.98 : 1.35));
+    const hand = clamp(inp.hand || 0, 0, 1);
+    this.handbrakeBlend = Math.max(hand, this.handbrakeBlend - H / 0.65);
+    const drifting = vf > 5 ? this.handbrakeBlend : 0;
+    const committed = clamp((Math.abs(inp.steer) - 0.28) / 0.52, 0, 1);
+    const slideLock = 0.13 * drifting * clamp((35 - sp) / 20, 0, 1);
+    // On gravel and grass the tyres need more slip angle to reach peak grip.
+    const loose = clamp((0.96 - this.grip) / 0.21, 0, 1);
+    const peakSlip = S.alpha * (1 + 0.5 * loose);
+    const roadLock = Math.min(0.61, Math.atan((S.L * muG * 1.05) / Math.max(4, vf * vf)) + peakSlip * (A.steer > 0.5 ? 0.98 : 1.35));
+    const lim = Math.min(0.65, roadLock + slideLock);
     let want = -inp.steer * lim; // + is left, like the car's x
     if (vf > 6) {
       const beta = Math.atan2(vl, vf), free = 0.05; // sliding: steer into it
       const over = Math.sign(beta) * Math.max(0, Math.abs(beta) - free);
-      want += clamp(over * A.steer * 0.9, -0.5, 0.5);
+      // Give a deliberate steering input room to bring a sliding car around.
+      const assist = (want * over < 0 ? 0.9 - committed * 0.47 : 0.9) * (1 - 0.65 * hand);
+      want += clamp(over * A.steer * assist, -0.5, 0.5);
     }
     want = clamp(want, -0.65, 0.65);
-    this.steer += clamp(want - this.steer, -H * 5.5, H * 5.5);
+    const steerRate = H * (5.5 + 3 * drifting);
+    this.steer += clamp(want - this.steer, -steerRate, steerRate);
 
     // Engine and gearbox.
     const rev = this.gear < 0, sg = rev ? -1 : 1, ratio = rev ? S.rev : S.ratios[this.gear - 1];
@@ -274,7 +288,10 @@ export class Car {
         const d = this.wh[i ^ 1].om - q.om; t += clamp(d * 90, -1, 1) * Math.min(Math.abs(d) * 60, 420);
       }
       let bk = brake * S.brake * W.r * (i < 2 ? 0.33 : 0.17);
-      if (i > 1 && inp.hand) bk = Math.max(bk, inp.hand * S.kg * G * 0.42 * W.r);
+      if (i > 1 && hand) {
+        t *= 1 - hand;
+        bk = Math.max(bk, hand * S.kg * G * 0.35 * W.r);
+      }
       if (this.frozen) bk = 9000;
       if (!q.on) {
         q.om += (t / I) * H; const b = (bk / I) * H; q.om = Math.abs(q.om) < b ? 0 : q.om - Math.sign(q.om) * b;
@@ -295,8 +312,17 @@ export class Car {
       const sy = vlat / ref / ap;
       // Assists hold the tyre near its best.
       let sx = (q.om * W.r - vlong) / ref / kp;
-      if (driven && A.tc && t * sg > 0 && sx * sg > 0.9 && Math.abs(vlong) > 1) t *= 1 - A.tc * clamp((sx * sg - 0.9) * 1.6 + Math.max(0, Math.abs(sy) - 0.8) * 0.6, 0, 0.96);
-      if (A.abs && bk && !inp.hand && sx * Math.sign(vlong || 1) < -0.85 && Math.abs(vlong) > 1.5) bk *= clamp(1 + (sx * Math.sign(vlong) + 0.85) * 1.5, 0.06, 1);
+      if (driven && A.tc && t * sg > 0 && Math.abs(vlong) > 1) {
+        // Reserve grip for turning under power, particularly at the front of
+        // front- and all-wheel-drive cars, where the same tyres do both jobs.
+        if (!rev && committed && !hand) {
+          const corner = clamp((Math.abs(sy) - 0.28) / 0.72, 0, 1);
+          const capacity = Fm * W.r * (1 - corner * (i < 2 ? 0.74 : 0.46));
+          t -= Math.max(0, t - capacity) * A.tc * committed * corner;
+        }
+        if (sx * sg > 0.9) t *= 1 - A.tc * clamp((sx * sg - 0.9) * 1.6 + Math.max(0, Math.abs(sy) - 0.8) * 0.6, 0, 0.96);
+      }
+      if (A.abs && bk && !(i > 1 && hand) && sx * Math.sign(vlong || 1) < -0.85 && Math.abs(vlong) > 1.5) bk *= clamp(1 + (sx * Math.sign(vlong) + 0.85) * 1.5, 0.06, 1);
       // Wheel spin settles against the tyre within the step.
       const s1 = Math.hypot(sx, sy), f1 = curve(s1), stiff = (Fm * (s1 > 1e-4 ? f1 / s1 : 1.5)) * W.r / (ref * kp);
       const roll = 0.012 * N * W.r + q.surf.drag * N * W.r;
@@ -306,7 +332,8 @@ export class Car {
       q.om = om2;
       sx = (q.om * W.r - vlong) / ref / kp;
       const s = Math.hypot(sx, sy), f = curve(s);
-      const FX = s > 1e-5 ? (Fm * f * sx) / s : 0, FY = s > 1e-5 ? (-Fm * f * sy) / s : 0;
+      const lateralGrip = i > 1 ? 1 - 0.55 * hand : 1;
+      const FX = s > 1e-5 ? (Fm * f * sx) / s : 0, FY = s > 1e-5 ? (-Fm * f * sy * lateralGrip) / s : 0;
       q.sx = sx; q.sy = sy; q.k = s;
       const sl = Math.hypot(q.om * W.r - vlong, vlat);
       q.slip = s > 1 ? Math.min(1, (s - 1) * 0.55) * clamp(sl / 4, 0, 1) : 0;
@@ -336,11 +363,13 @@ export class Car {
     // Turn: torques in the car's own frame.
     const t0 = (Tx * lx + Ty * ly + Tz * lz) / S.I[0], t1 = (Tx * ux + Ty * uy + Tz * uz) / S.I[1], t2 = (Tx * fx + Ty * fy + Tz * fz) / S.I[2];
     w[0] += (lx * t0 + ux * t1 + fx * t2) * H; w[1] += (ly * t0 + uy * t1 + fy * t2) * H; w[2] += (lz * t0 + uz * t1 + fz * t2) * H;
-    if (on >= 2 && A.stab && Math.abs(vf) > 5 && !inp.hand) { // stability control
+    if (on >= 2 && A.stab && Math.abs(vf) > 5 && !hand) { // stability control
+      const stability = A.stab * (1 - 0.72 * drifting);
+      const poweredTurn = committed * gas * (1 - drifting);
       const yr = w[0] * ux + w[1] * uy + w[2] * uz;
       const tgt = clamp((vf * Math.tan(clamp(this.steer, -lim, lim))) / (S.L * (1 + (vf / 38) ** 2 * 0.25)), -muG / Math.max(5, vf), muG / Math.max(5, vf));
-      const d = (tgt - yr) * A.stab * 2.6 * H; w[0] += ux * d; w[1] += uy * d; w[2] += uz * d;
-      const bl = vl * A.stab * 0.55 * H; v[0] -= lx * bl; v[1] -= ly * bl; v[2] -= lz * bl;
+      const d = (tgt - yr) * stability * (2.6 + 5 * poweredTurn) * H; w[0] += ux * d; w[1] += uy * d; w[2] += uz * d;
+      const bl = vl * stability * (0.55 + poweredTurn * 0.45) * H; v[0] -= lx * bl; v[1] -= ly * bl; v[2] -= lz * bl;
     }
     const damp = on ? 1 - 0.12 * H : 1 - 0.5 * H; w[0] *= damp; w[1] *= damp; w[2] *= damp;
     if (!on) { // in the air, a nudge to land wheels first

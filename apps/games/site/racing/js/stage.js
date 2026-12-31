@@ -4,7 +4,8 @@
 import * as THREE from "three";
 import { World } from "./gfx/world.js";
 import { CarView, carGeo } from "./gfx/carview.js";
-import { drawn, mat } from "./gfx/gfx.js";
+import { Cockpit } from "./gfx/cockpit.js";
+import { dispose, drawn, mat } from "./gfx/gfx.js";
 import { loadTrack } from "./core/track.js";
 import { CAR } from "./core/cars.js";
 import { PANEL } from "./core/physics.js";
@@ -13,20 +14,36 @@ import { slipOf } from "./core/race.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), lerp = (a, b, t) => a + (b - a) * t;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-export const VIEWS = ["chase", "far", "bonnet", "bumper"];
+export const VIEWS = ["chase", "far", "cockpit", "bonnet", "bumper"];
 const DUST = { grass: 0x6d6a48, dirt: 0x9a8466, gravel: 0x9c9182, forest: 0x5e5138, rock: 0x8f877c, snow: 0xeef3fa };
 const TINT = { kolli: 0x8a4a2e, jais: 0xc4a47c, bigsur: 0xa08a66 };
 
 let glow = null;
 const glowTex = () => glow || (glow = drawn(64, 64, (c) => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, "#fff"); g.addColorStop(0.18, "rgba(255,255,255,.6)"); g.addColorStop(0.5, "rgba(255,255,255,.12)"); g.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }), (glow.userData.keep = true), glow);
 
+function timingLine(track, s, checked) {
+  const halfWidth = track.at(s).half - 0.25;
+  const columns = 24, positions = [], colours = [];
+  for (let row = 0; row < 2; row++) for (let col = 0; col < columns; col++) {
+    const z = s + (row - 1) * 0.22, x = -halfWidth + col * (2 * halfWidth / columns);
+    const a = track.at(z, x), b = track.at(z, x + 2 * halfWidth / columns);
+    const c = track.at(z + 0.22, x), d = track.at(z + 0.22, x + 2 * halfWidth / columns);
+    const colour = new THREE.Color(checked && (row + col) % 2 ? 0x252b34 : 0xf5f4ea);
+    for (const p of [a, b, c, c, b, d]) { positions.push(p.x, p.y + 0.035, p.z); colours.push(colour.r, colour.g, colour.b); }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+  return new THREE.Mesh(geometry, mat(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })));
+}
+
 export class Stage {
   constructor(gfx, sound, input) { this.gfx = gfx; this.sound = sound; this.input = input; this.view = "chase"; this.views = new Map(); this.cam = gfx.cam; this.shake = 0; this.v3 = Array.from({ length: 8 }, () => new THREE.Vector3()); this.qa = new THREE.Quaternion(); this.fps = 60; this.slow = 0; }
 
-  async load(id, say = () => {}, onBytes) {
-    if (this.world && this.T.id === id && this.quality === this.gfx.quality) { this.wipe(); return this.T; }
+  async load(id, say = () => {}, onBytes, strip = null) {
+    if (this.world && this.T.id === id && this.T.strip === strip && this.quality === this.gfx.quality) { this.wipe(); return this.T; }
     this.close();
-    say("Surveying the road"); this.T = await loadTrack(id, "./tracks/", onBytes);
+    say("Surveying the road"); this.T = await loadTrack(id, "./tracks/", onBytes, strip);
     this.world = await World.make(this.gfx, this.T, "./", say); this.quality = this.gfx.quality;
     if (id === "kolli") this.T.wet = { mu: 0.86, drag: 0, bump: 0, dust: 0, wet: 1 };
     this.place = { sea: this.T.sea, winter: this.T.style.winter, wet: id === "kolli", life: { nordschleife: "day", kolli: "day", stelvio: "day", haruna: "night" }[id] };
@@ -47,6 +64,11 @@ export class Stage {
       v.spin = [0, 0, 0, 0]; S.add(v.g);
     }));
     const me = this.views.get(race.me?.id); if (me) this.mount(me);
+    if (race.strip) {
+      this.stripMarks = new THREE.Group();
+      this.stripMarks.add(timingLine(this.T, race.strip.start, false), timingLine(this.T, race.strip.start + race.total, true));
+      S.add(this.stripMarks);
+    }
     this.setLights(this.world.dark);
     this.sound.start(this.place);
     this.gfx.fade = 1;
@@ -60,7 +82,13 @@ export class Stage {
 
   setLights(on) { this.lights = on; const m = this.race?.me; if (m) m.c.lamp = on ? 1 : 0; for (const e of this.race?.all || []) if (e.kind === "bot") e.c.lamp = this.world.dark ? 1 : 0; }
 
-  wipe() { for (const v of this.views.values()) v.dispose(); this.views.clear(); this.ghostV?.dispose(); this.ghostV = null; this.race = null; this.sound.stop(); if (this.world) { this.world.beam.intensity = 0; this.world.skids.last.clear(); } }
+  wipe() {
+    this.cockpit?.dispose(); this.cockpit = null;
+    if (this.stripMarks) { this.stripMarks.removeFromParent(); dispose(this.stripMarks); this.stripMarks = null; }
+    for (const v of this.views.values()) v.dispose();
+    this.views.clear(); this.ghostV?.dispose(); this.ghostV = null; this.race = null; this.sound.stop();
+    if (this.world) { this.world.beam.intensity = 0; this.world.skids.last.clear(); }
+  }
   close() { this.wipe(); this.world?.close(); this.world = null; }
 
   async ghost(g) { // a see-through car
@@ -95,12 +123,15 @@ export class Stage {
     }
     this.clear(R);
     const e = watch || R.all[0], c = e.c, v = this.views.get(e.id); o.copy(v.g.position); F.set(c.m[2], c.m[5], c.m[8]); L.set(c.m[0], c.m[3], c.m[6]); U.set(c.m[1], c.m[4], c.m[7]);
+    const cockpit = this.view === "cockpit" && e === R.me && !orbit && !tv && !this.input?.back;
+    this.inCockpit = cockpit;
+    if (cockpit && !this.cockpit) { this.cockpit = new Cockpit(v); v.g.add(this.cockpit.root); }
     if (this.ghostV) { const G = this.ghostV; if (R.ghost && R.phase === "go") { const live = R.ghost.at(R.t - (R.me.lapT || 0), G.o); G.g.visible = live && Math.hypot(G.o.p[0] - o.x, G.o.p[2] - o.z) > 2.5; G.g.position.set(...G.o.p); G.g.quaternion.set(...G.o.q); G.pose(G.o.steer, v.spin); } else G.g.visible = false; }
-    if (orbit) this.orbit(orbit, o, v); else if (tv) this.tv(dt, c, o, F); else this.follow(dt, c, o, F, L, U, v);
+    if (orbit) this.orbit(orbit, o, v); else if (tv) this.tv(dt, c, o, F); else this.follow(dt, c, o, F, L, U, v, cockpit);
     this.cam.updateMatrixWorld();
     // Your dipped beams really light the road.
     const B = W.beam, on = c.lamp && (W.dark || (c.loc.flag & 2)); B.intensity += ((on ? (W.dark ? 1150 : 200) : 0) - B.intensity) * 0.2; if (B.intensity > 0.5) { B.position.copy(o).addScaledVector(F, v.geo.hi[2] - 0.25).addScaledVector(U, 0.72); B.target.position.copy(o).addScaledVector(F, 34).addScaledVector(U, -0.4); B.target.updateMatrixWorld(); }
-    const inside = !tv && !orbit && (this.view === "bonnet" || this.view === "bumper"), sp = c.speed;
+    const inside = cockpit || (!tv && !orbit && (this.view === "bonnet" || this.view === "bumper")), sp = c.speed;
     g.blur = paused || orbit ? 0 : clamp((sp - 22) / 75, 0, 1) * (inside ? 0.085 : 0.06) * (this.motion ?? 1); g.sat = 1.06;
     // Your eyes adjust in the tunnel.
     const tun = c.loc.flag & 2 && T.tunnels.some(([a, b]) => c.loc.i >= a && c.loc.i <= b && (b - a) * T.ds > 60); g.exposure += (W.exposure * (tun ? 1.9 : 1) - g.exposure) * (1 - Math.exp(-dt * 2.2));
@@ -109,7 +140,18 @@ export class Stage {
     const vel = tv || orbit ? [0, 0, 0] : c.v; this.cam.matrixWorld.extractBasis(this.v3[4], this.v3[5], this.v3[6]);
     const ears = { p: this.cam.position.toArray(), r: this.v3[4].toArray(), v: vel };
     if (!paused) this.sound.update(dt, ears, R.all.filter((q) => !q.off).map((q) => ({ id: q.id, c: q.c, spec: q.c.S, mine: q === e && !tv })), this.view);
-    W.render(this.cam); this.cut = false;
+    if (cockpit) {
+      this.cockpit.update(dt, c, this.input?.set.units === "mph");
+      // The road view uses the fitted cabin in place of the tinted exterior shell.
+      const exterior = v.set.root;
+      exterior.visible = false;
+      this.cockpit.root.visible = true;
+      try { W.render(this.cam); } finally {
+        this.cockpit.root.visible = false;
+        exterior.visible = true;
+      }
+    } else W.render(this.cam);
+    this.cut = false;
     this.adapt(dt);
   }
 
@@ -119,9 +161,18 @@ export class Stage {
     if (this.fps < 50 && s > 0.55) { this.gfx.setScale(Math.max(0.55, s - 0.1)); this.slow = 0; } else if (this.fps > 58 && s < 1) { if (this.slow > 8) { this.gfx.setScale(Math.min(1, s + 0.05)); this.slow = 0; } }
   }
 
-  follow(dt, c, o, F, L, U, v) {
+  follow(dt, c, o, F, L, U, v, cockpit) {
     const cam = this.cam, sp = c.speed, [, , , , , , A, B] = this.v3, back = this.input?.back ? -1 : 1, t = (this.clock = (this.clock || 0) + dt), G = v.geo;
     const rough = clamp(sp / 90, 0, 1) ** 2 * 0.012 + (c.wh.some((w) => w.on && w.surf?.bump) ? clamp(sp / 30, 0, 1) * 0.02 : 0); this.shake *= Math.exp(-dt * 5); const amp = (rough + this.shake * 0.12) * (this.motion ?? 1), nx = (Math.sin(t * 41) + Math.sin(t * 67.3)) * amp, ny = (Math.sin(t * 53.7) + Math.sin(t * 38.1)) * amp;
+    if (cockpit) {
+      const eye = this.cockpit.eye;
+      cam.position.copy(o).addScaledVector(L, eye.x + nx * 0.35).addScaledVector(U, eye.y + ny * 0.35).addScaledVector(F, eye.z);
+      A.copy(cam.position).addScaledVector(F, 24).addScaledVector(U, -1.9);
+      cam.up.copy(U).lerp(B.set(0, 1, 0), 0.21).normalize();
+      cam.lookAt(A);
+      cam.fov = 60 + clamp(1 - cam.aspect, 0, 0.6) * 17;
+      cam.updateProjectionMatrix(); this.yaw = undefined; return;
+    }
     if (this.view === "bonnet" || this.view === "bumper") {
       const m = this.view === "bonnet" ? this.bonnet : this.bumper; cam.position.copy(o).addScaledVector(L, m[0]).addScaledVector(U, m[1]).addScaledVector(F, back > 0 ? m[2] : G.lo[2] - 0.2); A.copy(cam.position).addScaledVector(F, 20 * back).addScaledVector(U, -0.35 + ny * 6).addScaledVector(L, nx * 6 + (c.steer || 0) * 1.6 * back);
       cam.up.copy(U).lerp(B.set(0, 1, 0), 0.35).normalize(); cam.lookAt(A); cam.fov = this.fov = 66 + clamp(sp / 90, 0, 1) * 15; cam.updateProjectionMatrix(); this.yaw = undefined; return;

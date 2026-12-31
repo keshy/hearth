@@ -44,9 +44,11 @@ export const SURF = {
 
 export class Track {
   static SURF = SURF;
-  constructor(meta, road, near, wide, extras) {
+  constructor(meta, road, near, wide, extras, strip = null) {
+    if (strip && strip.track !== meta.id) throw new Error("Drag strip belongs to a different track");
     Object.assign(this, meta);
     this.meta = meta;
+    this.strip = strip;
     this.style = STYLE[meta.id];
     const n = meta.n;
     this.R = new Float32Array(road);
@@ -72,6 +74,7 @@ export class Track {
     for (const [a, b] of meta.tunnels) for (let i = a; i <= b; i++) this.flag[i] |= 2;
     this.startAt = this.loop ? 0 : 42; this.endAt = this.loop ? this.length : this.length - 170; this.runM = this.endAt - this.startAt;
     this.index();
+    if (strip) this.levelDragStrip(strip);
     this.curves();
     this.rails();
     this.solids();
@@ -79,6 +82,36 @@ export class Track {
   }
 
   idx(i) { const n = this.n; return this.loop ? ((i % n) + n) % n : clamp(i, 0, n - 1); }
+
+  // Grade the drag layout and its shoulders so the quarter-mile is a level
+  // launch test, with a smooth approach and runoff into the rest of the circuit.
+  levelDragStrip({ start, distance }) {
+    const finish = start + distance;
+    const level = (this.at(start).y + this.at(finish).y) / 2;
+    const from = start - 48, to = finish + 148;
+    const eased = (t) => { const k = clamp(t, 0, 1); return k * k * (3 - 2 * k); };
+    const grade = (s) => eased(Math.min(s - from, to - s) / 36);
+    for (let i = Math.ceil(from / this.ds); i < Math.min(this.n, Math.ceil(to / this.ds)); i++) {
+      const amount = grade(i * this.ds);
+      this.y[i] += (level - this.y[i]) * amount;
+      this.bank[i] *= 1 - amount;
+    }
+
+    const a = this.at(from), b = this.at(to), size = this.size, cell = this.meta.cell;
+    const minX = Math.floor((Math.min(a.x, b.x) - 20) / size), maxX = Math.floor((Math.max(a.x, b.x) + 20) / size);
+    const minZ = Math.floor((Math.min(a.z, b.z) - 20) / size), maxZ = Math.floor((Math.max(a.z, b.z) + 20) / size);
+    const loc = {};
+    for (let cx = minX; cx <= maxX; cx++) for (let cz = minZ; cz <= maxZ; cz++) {
+      const chunk = this.chunkAt.get(`${cx},${cz}`);
+      if (chunk === undefined) continue;
+      for (let z = 0; z < this.N1; z++) for (let x = 0; x < this.N1; x++) {
+        this.locate(cx * size + x * cell, cz * size + z * cell, loc.i ?? -1, loc);
+        const amount = grade(loc.s) * eased((loc.half + 7 - loc.d) / 7);
+        const i = chunk * this.N1 ** 2 + z * this.N1 + x;
+        this.H[i] += (loc.y - 0.18 - this.H[i]) * amount;
+      }
+    }
+  }
 
   // ---- finding the road ----
 
@@ -379,12 +412,12 @@ async function gunzip(buf) {
   return new Response(s).arrayBuffer();
 }
 
-export async function loadTrack(id, base = "./tracks/", onBytes = () => {}) {
+export async function loadTrack(id, base = "./tracks/", onBytes = () => {}, strip = null) {
   const get = async (f) => { const r = await fetch(`${base}${id}/${f}`); if (!r.ok) throw new Error(`${f}: ${r.status}`); const b = await r.arrayBuffer(); onBytes(b.byteLength); return b; };
   const [meta, road, near, wide, extras] = await Promise.all([
     get("track.json").then((b) => JSON.parse(new TextDecoder().decode(b))),
     get("road.bin").then(gunzip), get("near.bin").then(gunzip), get("wide.bin").then(gunzip),
     get("extras.bin").then(gunzip).then((b) => JSON.parse(new TextDecoder().decode(b))),
   ]);
-  return new Track(meta, road, near, wide, extras);
+  return new Track(meta, road, near, wide, extras, strip);
 }

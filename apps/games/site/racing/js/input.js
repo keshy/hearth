@@ -36,7 +36,7 @@ export class Input {
 
   buildTouch() {
     const p = (this.pad = document.createElement("div")); p.className = "touch"; p.hidden = true;
-    p.innerHTML = `<div class="t-steer" aria-label="Steer"><i></i></div><div class="t-ped"><button class="t-hand" aria-label="Handbrake">P</button><button class="t-brake" aria-label="Brake">Brake</button><button class="t-gas" aria-label="Accelerate">Go</button></div><div class="t-top"><button data-a="cam">View</button><button data-a="reset">Reset</button><button data-a="pause">Pause</button></div>`;
+    p.innerHTML = `<div class="t-steer" aria-label="Steer"><i></i></div><div class="t-ped"><button class="t-hand" aria-label="Handbrake">Drift</button><button class="t-brake" aria-label="Brake">Brake</button><button class="t-gas" aria-label="Accelerate">Go</button></div><div class="t-top"><button data-a="cam">View</button><button data-a="reset">Reset</button><button data-a="pause">Pause</button></div>`;
     this.root.append(p);
     const st = p.querySelector(".t-steer"), kn = st.querySelector("i"); let id = null, x0 = 0;
     const move = (e) => { const w = st.clientWidth * 0.36, v = clamp((e.clientX - x0) / w, -1, 1); this.touch.steer = Math.sign(v) * Math.abs(v) ** 1.35; kn.style.transform = `translateX(${v * w}px)`; };
@@ -71,13 +71,13 @@ export class Input {
     this.pauseHeld = pressed;
   }
 
-  steerTo(request, speed, dt, digital = false) {
+  steerTo(request, speed, dt, digital = false, hand = 0) {
     const sens = clamp(this.set.sens ?? 1, 0.35, 1.6);
     this.steerRequest = request;
     const dir = Math.sign(request);
     this.turnHeld = digital && dir ? (dir === this.turnDir ? this.turnHeld : 0) + dt : 0;
     this.turnDir = dir;
-    if (this.fullAssist) return this.steerEasy(request, speed, dt, digital, sens);
+    if (this.fullAssist) return this.steerEasy(request, speed, dt, digital, sens, hand);
 
     const fast = ease((speed - 18) / 31);
     const target = request * (1 - fast * (digital ? 0.52 : 0.28));
@@ -89,12 +89,13 @@ export class Input {
     return this.steer;
   }
 
-  steerEasy(request, speed, dt, digital, sens) {
+  steerEasy(request, speed, dt, digital, sens, hand) {
     // The tyres already limit wheel angle at speed. Keep taps light while
     // giving a sustained turn enough travel to use the available grip.
     const fast = ease((speed - 8) / 32);
     const lock = 1 - fast * 0.44;
-    const held = ease((this.turnHeld - 0.16) / 0.34);
+    // A handbrake turn is a deliberate manoeuvre, so build lock sooner.
+    const held = ease((this.turnHeld - 0.16 + hand * 0.12) / (0.34 - hand * 0.14));
     const tap = 0.18 - fast * 0.045;
     const analog = clamp((Math.abs(request) - 0.055) / 0.945, 0, 1) ** 1.8;
     const target = Math.sign(request) * (digital ? tap + (lock - tap) * held : lock * analog);
@@ -122,17 +123,19 @@ export class Input {
       if (this.kind === "pad") {
         const x = g.axes[0], dz = 0.09, v = Math.abs(x) < dz ? 0 : (Math.sign(x) * (Math.abs(x) - dz)) / (1 - dz), want = Math.sign(v) * Math.abs(v) ** 1.5;
         const trigger = g.buttons[7]?.value || 0;
-        I.steer = this.steerTo(want, car.speed, dt); I.gas = Math.max(0, (trigger - 0.025) / 0.975); I.brake = g.buttons[6]?.value || 0; I.hand = b(1) ? 1 : 0; this.back = Math.abs(g.axes[3] || 0) > 0.6 && g.axes[3] > 0 || b(11); return;
+        I.hand = b(1) ? 1 : 0;
+        I.steer = this.steerTo(want, car.speed, dt, false, I.hand); I.gas = Math.max(0, (trigger - 0.025) / 0.975); I.brake = g.buttons[6]?.value || 0; this.back = Math.abs(g.axes[3] || 0) > 0.6 && g.axes[3] > 0 || b(11); return;
       }
     }
     if (this.kind === "touch") {
-      const t = this.touch; I.steer = this.steerTo(t.steer, car.speed, dt);
+      const t = this.touch; I.steer = this.steerTo(t.steer, car.speed, dt, false, t.hand);
       const auto = this.set.autoGas && car.gear > 0 && !t.brake ? 1 : 0;
       this.digitalPedals(I, Math.max(t.gas, auto), t.brake, dt); I.hand = t.hand; this.back = 0; return;
     }
     const want = (k.right ? 1 : 0) - (k.left ? 1 : 0);
-    I.steer = this.steerTo(want, car.speed, dt, true);
-    this.digitalPedals(I, k.gas ? 1 : 0, k.brake ? 1 : 0, dt); I.hand = k.hand ? 1 : 0; this.back = k.back;
+    I.hand = k.hand ? 1 : 0;
+    I.steer = this.steerTo(want, car.speed, dt, true, I.hand);
+    this.digitalPedals(I, k.gas ? 1 : 0, k.brake ? 1 : 0, dt); this.back = k.back;
   }
 
   rumble(s, ms) { const a = this.gamepad()?.vibrationActuator; if (a && this.kind === "pad") a.playEffect?.("dual-rumble", { duration: ms, strongMagnitude: clamp(s, 0, 1), weakMagnitude: clamp(s * 0.7, 0, 1) }).catch(() => {}); else if (this.kind === "touch" && s > 0.3) navigator.vibrate?.(ms * 0.4); }

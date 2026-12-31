@@ -8,14 +8,17 @@ import { PLACES } from "../site/racing/js/core/places.js";
 import { CARS, CAR } from "../site/racing/js/core/cars.js";
 import { Car, carSpec, collide, H, ASSISTS, PANEL } from "../site/racing/js/core/physics.js";
 import { Driver } from "../site/racing/js/core/driver.js";
-import { pack, Race, Remote } from "../site/racing/js/core/race.js";
+import { pack, Race, Remote, DRAG_STRIP } from "../site/racing/js/core/race.js";
 import { Input } from "../site/racing/js/input.js";
 
 const site = new URL("../site/racing/", import.meta.url);
 const open = (p) => fs.readFileSync(new URL(p, site));
 const unzip = (p) => { const b = zlib.gunzipSync(open(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 const tracks = {};
-const track = (id) => tracks[id] ||= new Track(JSON.parse(open(`tracks/${id}/track.json`)), unzip(`tracks/${id}/road.bin`), unzip(`tracks/${id}/near.bin`), unzip(`tracks/${id}/wide.bin`), JSON.parse(zlib.gunzipSync(open(`tracks/${id}/extras.bin`))));
+function track(id, strip = null) {
+  const p = `tracks/${id}/`;
+  return tracks[strip ? `${id}-drag` : id] ||= new Track(JSON.parse(open(`${p}track.json`)), unzip(`${p}road.bin`), unzip(`${p}near.bin`), unzip(`${p}wide.bin`), JSON.parse(zlib.gunzipSync(open(`${p}extras.bin`))), strip);
+}
 const spec = (id) => carSpec(CAR[id], JSON.parse(open(`cars/${id}.json`)));
 
 // Miles of dead straight, flat road.
@@ -213,6 +216,79 @@ test("Full assist ignores thumb jitter and preserves a slow hairpin on keyboard 
   assert.ok(smallDrag.lateral > 0.1 && smallDrag.lateral < 0.4 && smallDrag.heading < 1.5);
   for (const kind of ["keys", "touch"]) {
     assert.ok(easyTurn(kind, 25, 84, 84).heading > 65, `${kind}: holding the turn still reaches low-speed lock`);
+  }
+});
+
+function keyboard() {
+  const input = Object.assign(Object.create(Input.prototype), { set: { assist: "easy", sens: 0.85 }, pad: {}, touch: {}, kind: "keys" });
+  input.show(true);
+  return input;
+}
+
+function driveFrame(input, car) {
+  input.read(1 / 60, car, null);
+  for (let i = 0; i < 4; i++) car.step();
+}
+
+test("the handbrake initiates a slide the player can catch under throttle", () => {
+  for (const [id, minimumSlide] of [["gt3", 11], ["civicr", 10.5]]) {
+    const car = new Car(spec(id), flat), input = keyboard();
+    car.place(1000, 0, 16);
+    input.k.gas = 1;
+    let peak = 0, releaseSpeed;
+    for (let frame = 0; frame < 150; frame++) {
+      input.k.left = frame < 43;
+      input.k.right = frame >= 43 && Math.atan2(car.vl, car.vf) < -0.08;
+      input.k.hand = frame >= 18 && frame < 39;
+      driveFrame(input, car);
+      if (frame === 38) releaseSpeed = car.speed;
+      peak = Math.max(peak, Math.abs(Math.atan2(car.vl, car.vf)) * 180 / Math.PI);
+    }
+    assert.ok(peak > minimumSlide && peak < 35, `${id} breaks rear grip for a controlled slide`);
+    assert.ok(Math.abs(car.vl) < car.vf * 0.06, `${id} straightens out as the player countersteers`);
+    assert.ok(car.vf > releaseSpeed + 2, `${id} can accelerate away from the slide`);
+  }
+});
+
+test("a front-wheel-drive car can turn back off the verge with the accelerator held", () => {
+  const verge = Object.create(flat);
+  verge.contact = (x, z, y, loc, o) => {
+    flat.contact(x, z, y, loc, o);
+    if (Math.abs(x) > 4.5) o.surf = { mu: 0.63, drag: 0.03, bump: 0 };
+    return o;
+  };
+  const car = new Car(spec("civicr"), verge), input = keyboard();
+  car.place(1000, 5.6, 17);
+  car.v[0] = -3.2;
+  input.k.left = input.k.gas = 1;
+  for (let frame = 0; frame < 83; frame++) driveFrame(input, car);
+  assert.ok(car.p[0] > -4.5 && car.v[0] > 0, "the car is moving back onto the road within 1.4 seconds");
+  assert.ok(car.vf > 13 && car.in.gas === 1, "the driver can stay on the throttle through recovery");
+});
+
+test("every car can time a quarter-mile launch in the drag lane", () => {
+  const T = track(DRAG_STRIP.track, DRAG_STRIP);
+  assert.equal(T.at(DRAG_STRIP.start).y, T.at(DRAG_STRIP.start + DRAG_STRIP.distance).y);
+  for (const { id } of CARS) {
+    const race = new Race(T, { mode: "drag" }, [{ id: "me", car: id, kind: "me" }], { [id]: JSON.parse(open(`cars/${id}.json`)) });
+    const me = race.me, input = keyboard();
+    race.countdown(0.5);
+    input.k.gas = 1;
+    if (id === "gt3") {
+      for (let frame = 0; frame < 120; frame++) { input.read(1 / 60, me.c, null); race.update(1 / 60); }
+      assert.ok(me.prog > 0 && me.c.speed > 0);
+      race.reset(me);
+      assert.equal(race.phase, "count");
+      assert.equal(me.prog, 0);
+      assert.equal(me.c.speed, 0, "restarting restages the timing run from a standstill");
+    }
+    for (let frame = 0; frame < 2100 && !me.done; frame++) {
+      input.read(1 / 60, me.c, null);
+      race.update(1 / 60);
+      assert.ok(me.c.loc.d + me.c.S.halfW < me.c.loc.half, `${id} holds the lane with the steering centred`);
+    }
+    assert.equal(race.total, 402.336);
+    assert.ok(me.done > 8 && me.done < 30 && me.trapSpeed > 25, `${id} times out at the finish line with a trap speed`);
   }
 });
 

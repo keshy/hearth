@@ -23,6 +23,7 @@ export class Hud {
       <aside class="h-handling" aria-label="Handling readout" hidden><dl>
         <dt>Steer / wheels</dt><dd data-handling="steering"></dd>
         <dt>Path / road turn</dt><dd data-handling="turning"></dd>
+        <dt>Slip angle</dt><dd data-handling="slide"></dd>
         <dt>Acceleration</dt><dd data-handling="acceleration"></dd>
         <dt>Bend pace</dt><dd data-handling="pace"></dd>
         <dt>Road position</dt><dd data-handling="position"></dd>
@@ -54,16 +55,19 @@ export class Hud {
   count(v) { const c = this.D.count; c.textContent = v; c.classList.remove("on"); void c.offsetWidth; c.className = "h-count on" + (v === "GO" ? " go" : ""); }
   delta(d) { const e = this.D.delta; e.textContent = (d > 0 ? "+" : "−") + Math.abs(d).toFixed(2); e.className = "h-delta on " + (d > 0 ? "slow" : "fast"); clearTimeout(this.dt); this.dt = setTimeout(() => { e.className = "h-delta"; }, 3000); }
 
-  update(dt, cam, steerRequest) {
+  update(dt, cam, steerRequest, cockpit) {
     const R = this.R, me = R.me, c = me.c, T = this.T, mph = this.set.units === "mph"; this.f++;
-    this.t("speed", String(Math.round(c.speed * (mph ? 2.237 : 3.6)))); this.t("unit", mph ? "mph" : "km/h"); this.t("gear", c.frozen ? "N" : c.gear < 0 ? "R" : c.S.ev ? "D" : String(c.gear)); this.dial(c);
+    this.t("speed", String(Math.round(c.speed * (mph ? 2.237 : 3.6)))); this.t("unit", mph ? "mph" : "km/h"); this.t("gear", c.frozen ? "N" : c.gear < 0 ? "R" : c.S.ev ? "D" : String(c.gear));
+    this.el.classList.toggle("cockpit", cockpit);
+    if (!cockpit) this.dial(c);
     this.t("shift", c.gear < 0 ? "Shift to drive" : "Shift to reverse");
     this.D.shift.disabled = R.phase !== "go" || !!me.done;
     this.D.gear.classList.toggle("reverse", c.gear < 0);
     if (this.set.handling || !this.D.handling.hidden) this.updateHandling(dt, steerRequest, mph);
     if (this.f % 3 === 0) this.dots();
     if (this.f % 6 === 0) {
-      if (R.mode === "race") { this.t("pos", ord(me.pos)); this.t("of", "of " + R.all.length); this.t("lap", T.loop ? `Lap ${clamp(me.lap + 1, 1, R.cfg.laps)}/${R.cfg.laps}` : `${Math.max(0, (R.total - me.prog) / 1000).toFixed(1)} km to go`); }
+      if (R.strip) { this.t("pos", "Drag run"); this.t("of", ""); this.t("lap", `${Math.round(Math.max(0, R.total - Math.max(0, me.prog)))} m to go`); }
+      else if (R.mode === "race") { this.t("pos", ord(me.pos)); this.t("of", "of " + R.all.length); this.t("lap", T.loop ? `Lap ${clamp(me.lap + 1, 1, R.cfg.laps)}/${R.cfg.laps}` : `${Math.max(0, (R.total - me.prog) / 1000).toFixed(1)} km to go`); }
       else if (R.mode === "trial") { this.t("pos", "Time trial"); this.t("of", ""); this.t("lap", T.loop ? `Lap ${me.lap + 1}` : `${Math.max(0, (R.total - me.prog) / 1000).toFixed(1)} km to go`); } else { this.t("pos", "Explore"); this.t("of", ""); this.t("lap", `${Math.round(c.p[1])} m above the sea`); }
       const nm = c.loc.d < 60 ? T.nameAt(c.loc.s ?? 0) : ""; if (nm !== this.sect) { this.sect = nm; const s = this.D.sect; if (nm) { s.textContent = nm; s.classList.remove("on"); void s.offsetWidth; s.classList.add("on"); } }
       if (!this.D.board.hidden) for (const r of this.rows) { const e = r.e; r.l.style.order = e.pos; r.l.classList.toggle("out", !!e.off); const g = e === me ? "" : e.off ? "left" : e.done ? clock(e.done, 1) : R.phase !== "go" ? "" : (() => { const s = R.gap(me, e); return Math.abs(s) > 99 ? "" : (s > 0 ? "−" : "+") + Math.abs(s).toFixed(1); })(); if (r.t !== g) r.g.textContent = r.t = g; }
@@ -110,6 +114,7 @@ export class Hud {
     }
     this.t("steering", `${turn(steerRequest * 100, "%")} / ${turn(-car.steer * DEGREES, "°", 1)}`);
     this.t("turning", `${turn(pathTurn, "°/s")} / ${turn(roadTurn, "°/s")}`);
+    this.t("slide", turn(car.vf > 3 ? -Math.atan2(car.vl, car.vf) * DEGREES : null, "°", 1));
     this.t("acceleration", accel === null ? "—" : `${accel >= 0.05 ? "+" : ""}${accel.toFixed(1)} m/s²`);
     this.t("pace", pace);
     this.t("position", loc.s === undefined ? "—" : `${(loc.s / 1000).toFixed(2)} km`);

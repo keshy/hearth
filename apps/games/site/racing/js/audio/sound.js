@@ -101,7 +101,7 @@ export class Sound {
     for (const { e, d, x, z } of near) {
       const n = this.engine(e.id, e.spec, e.mine), c = e.c; if (!n) continue; heard.add(e.id);
       let dop = 1; if (!e.mine && d > 1) { const rv = ((c.v[0] - ear.v[0]) * x + (c.v[2] - ear.v[2]) * z) / d; dop = clamp(1 - rv / 343, 0.75, 1.3); }
-      const inside = e.mine && view === "bonnet";
+      const inside = e.mine && (view === "bonnet" || view === "cockpit");
       n.rpm.setTargetAtTime(c.rpm * dop, t, 0.018); n.load.setTargetAtTime(c.shift > 0 ? 0.05 : clamp(c.in.gas, 0, 1), t, 0.02); n.boost.setTargetAtTime(c.boost || 0, t, 0.03); n.speed.setTargetAtTime(c.speed, t, 0.05);
       n.g.gain.setTargetAtTime(e.mine ? (inside ? 0.62 : 0.56) : 1.9 / (1 + (d / 5.5) ** 1.35), t, 0.04); n.f.frequency.setTargetAtTime(e.mine ? (inside ? 5200 : 10500) : clamp(11000 / (1 + d / 28), 700, 11000), t, 0.06); n.p.pan.setTargetAtTime(e.mine ? 0 : clamp((x * ear.r[0] + z * ear.r[2]) / Math.max(5, d), -0.9, 0.9), t, 0.05);
     }

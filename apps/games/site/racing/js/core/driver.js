@@ -5,6 +5,17 @@ import { rng } from "./track.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+// Steering request for a point ahead, expressed as a fraction of wheel travel.
+export function steerToward(c, point) {
+  const S = c.S, sp = c.speed, m = c.m, x = point.x - c.p[0], z = point.z - c.p[2];
+  const fwd = x * m[2] + z * m[8], left = x * m[0] + z * m[6];
+  const ld = Math.max(3, Math.hypot(fwd, left)), kap = 2 * left / (ld * ld);
+  const mug = S.mu * 9.81 * c.grip + (S.df * sp * sp) / S.kg;
+  const max = Math.min(0.61, Math.atan((S.L * mug * 1.05) / Math.max(4, sp * sp)) + S.alpha * 0.98);
+  const need = fwd < 0 ? Math.sign(left) * max : Math.atan(S.L * kap * 1.04) + S.alpha * 0.75 * clamp((kap * sp * sp) / mug, -1, 1);
+  return clamp(-need / max, -1, 1);
+}
+
 export const DRIVERS = ["Mika", "Priya", "Stefan", "Aiko", "Lorenzo", "Ingrid", "Arjun", "Carmen", "Yuki", "Karthik", "Elise", "Tomás", "Freya", "Dev"];
 
 // How fast this car can take every part of the road.
@@ -45,7 +56,7 @@ export class Driver {
   // Called 60 times a second. cars: everyone; lead: metres ahead of the person
   // being raced (negative when behind), to keep races close.
   update(dt, cars, lead = 0) {
-    const c = this.car, T = this.T, l = c.loc, S = c.S, sp = c.speed, o = this.o;
+    const c = this.car, T = this.T, l = c.loc, sp = c.speed, o = this.o;
     if (l.s === undefined) return;
     this.t += dt;
     if (this.t > 4) { this.t = 0; this.mood = 0.975 + this.r() * 0.035; this.lazy = (this.r() - 0.5) * 0.8; }
@@ -69,14 +80,7 @@ export class Driver {
     this.off += clamp((near ? 1 : 0) - this.off, -dt * 0.8, dt * 2.5);
     const u = T.at(s + look), i = u.i, lineLat = T.line[i] * 0.86, lim = u.half - 1.15;
     const lat = clamp(lineLat + (clamp(want, -lim, lim) - lineLat) * this.off + (near ? 0 : this.lazy * 0.4), -lim, lim);
-    T.at(s + look, lat, o);
-    const m = c.m, ox = o.x - c.p[0], oz = o.z - c.p[2], fwd = ox * m[2] + oz * m[8], left = ox * m[0] + oz * m[6];
-    const ld = Math.max(3, Math.hypot(fwd, left)), kap = (2 * left) / (ld * ld);
-    const mug = S.mu * 9.81 * c.grip + (S.df * sp * sp) / S.kg;
-    const max = Math.min(0.61, Math.atan((S.L * mug * 1.05) / Math.max(4, sp * sp)) + S.alpha * 0.98);
-    let need = Math.atan(S.L * kap * 1.04) + S.alpha * 0.75 * clamp((kap * sp * sp) / mug, -1, 1);
-    if (fwd < 0) need = Math.sign(left) * max;
-    c.in.steer = clamp(-need / max, -1, 1);
+    c.in.steer = steerToward(c, T.at(s + look, lat, o));
     // Speed: the lowest limit just ahead.
     let v = 1e9; for (let k = 0; k <= 3; k++) v = Math.min(v, this.v[T.idx(l.i + Math.round((sp * 0.09 * k) / T.ds))]);
     const catchUp = clamp(1 - lead / 1400, 0.93, 1.05);

@@ -3,10 +3,12 @@
 
 import { CAR } from "./cars.js";
 import { Car, carSpec, cleanPanels, collide, bendPace, ASSISTS, H, PANEL } from "./physics.js";
-import { Driver, DRIVERS } from "./driver.js";
+import { Driver, DRIVERS, steerToward } from "./driver.js";
 import { rng } from "./track.js";
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+// A level stretch of the Nordschleife with room beyond the timing line.
+export const DRAG_STRIP = Object.freeze({ track: "nordschleife", start: 19776, distance: 402.336 });
 
 // Someone else's car, driven on their own device. We hear about it twenty
 // times a second and carry it forward in between.
@@ -60,13 +62,15 @@ export function restoreDamage(car, snapshot) {
 export const slipOf = (c) => { let s = 0; for (const w of c.wh) if (w.on) s = Math.max(s, w.slip || 0); return s; };
 
 export class Race {
-  // cfg: { mode: "race"|"trial"|"free", laps, skill (0-1), assist, manual, contact, seed }
+  // cfg: { mode: "race"|"trial"|"free"|"drag", laps, skill (0-1), assist, manual, contact, seed }
   // grid: [{ id, name, car, paint, kind: "me"|"bot"|"net" }] in starting order
   // geo: { carId: wheel positions }
   constructor(T, cfg, grid, geo) {
     this.T = T; this.cfg = { laps: 1, skill: 0.75, assist: "easy", contact: true, seed: 1, ...cfg };
     if (!T.loop) this.cfg.laps = 1;
     this.mode = cfg.mode; this.t = -1e9; this.phase = "wait"; this.events = []; this.acc = 0; this.tick = 0; this.now = 0;
+    this.strip = this.mode === "drag" ? T.strip : null;
+    if (this.mode === "drag" && !this.strip) throw new Error("Drag run needs a prepared strip");
     const r = rng(this.cfg.seed);
     this.all = grid.map((g, i) => {
       const S = carSpec(CAR[g.car], geo[g.car]), e = { ...g, i, prog: 0, lap: 0, done: 0, best: 0, lapT: 0, laps: [], pos: i + 1, ghost: 0, top: 0, far: 0, cut: 0 };
@@ -76,18 +80,19 @@ export class Race {
       this.line(e, i);
       return e;
     });
-    this.total = T.loop ? T.length * this.cfg.laps : T.runM;
+    this.total = this.strip?.distance ?? (T.loop ? T.length * this.cfg.laps : T.runM);
     this.order = this.all.slice();
     if (this.mode === "free") { this.phase = "go"; this.t = 0; }
   }
 
-  // Onto the grid (or, driving alone, just before the line at speed).
+  // Onto the grid, drag strip or road, pointing along the course.
   line(e, i) {
     const T = this.T, row = Math.floor(i / 2), side = i % 2 ? 1 : -1, half = T.at(T.startAt).half, lat = this.mode === "race" ? side * Math.min(1.9, half - 1.5) : this.mode === "free" ? side * 1.4 : 0;
-    const s = this.mode === "race" ? T.startAt - 4.5 - row * (T.loop ? 9 : 8.5) - (i % 2) * (T.loop ? 3.5 : 2.5) : this.mode === "trial" ? T.startAt - 5 : T.startAt + 6 + row * 9;
+    const s = this.strip?.start ?? (this.mode === "race" ? T.startAt - 4.5 - row * (T.loop ? 9 : 8.5) - (i % 2) * (T.loop ? 3.5 : 2.5) : this.mode === "trial" ? T.startAt - 5 : T.startAt + 6 + row * 9);
     const at = T.loop ? s : Math.max(3, s);
     if (e.kind === "net") { const g = new Car(e.c.S, T); g.place(at, lat); e.c.hear(pack(g), -1); e.c.step(0.001, 0); e.c.s = null; e.c.seen = true; }
-    else { e.c.place(at, lat); e.c.frozen = this.mode !== "free"; T.locate(e.c.p[0], e.c.p[2], -1, e.c.loc); }
+    else { e.c.place(at, lat); e.c.frozen = this.mode !== "free"; T.locate(e.c.p[0], e.c.p[2], this.strip ? e.c.loc.i : -1, e.c.loc); }
+    if (this.strip) { e.prog = 0; e.last = e.c.loc.s; return; }
     e.prog = at - T.startAt; e.last = at; e.lap = 0;
     if (T.loop) e.last = ((at % T.length) + T.length) % T.length;
   }
@@ -108,7 +113,16 @@ export class Race {
       if (this.t >= 0) { this.phase = "go"; this.emit("go"); for (const e of this.all) if (!e.c.remote) e.c.frozen = false; }
     }
     this.acc = Math.min(this.acc + dt, 0.12);
+    const car = this.strip && this.phase === "go" && !this.me.done ? this.me.c : null;
+    const steer = car?.in.steer;
+    if (car && Math.abs(steer) < 0.12 && car.gear > 0 && !car.in.hand && car.loc.s !== undefined) {
+      // Drag runs are about the launch and shifts. Correct small lane drift
+      // while the steering is near centre, leaving deliberate turns to the player.
+      const point = this.T.at(car.loc.s + 5 + car.speed * 0.48, 0, this.stripAim ||= {});
+      car.in.steer += clamp(steerToward(car, point), -0.28, 0.28) * (1 - Math.abs(steer) / 0.12);
+    }
     while (this.acc >= H) { this.acc -= H; this.step(); }
+    if (car) car.in.steer = steer;
     for (const e of this.all) if (e.c.remote) e.c.step(dt, now);
     if (this.phase !== "count") for (const e of this.all) this.follow(e, dt);
     this.rank();
@@ -147,6 +161,7 @@ export class Race {
     const T = this.T, s = e.c.loc.s; if (s === undefined) return;
     let d = s - e.last; if (T.loop) { if (d < -T.length / 2) d += T.length; if (d > T.length / 2) d -= T.length; }
     const max = Math.max(12, e.c.speed * dt * 3 + 6);
+    if (this.strip && !e.done && Math.abs(d) > max) { this.reset(e); return; }
     if (Math.abs(d) > max && e.c.loc.d < e.c.loc.half + 40) e.cut += d; // jumped to another part of the road
     if (Math.abs(d) <= max || e.c.loc.d < e.c.loc.half + 40) { e.prog += d; e.last = s; }
     if (e.cut > 260 && !e.c.remote && this.mode !== "free") { e.prog -= e.cut; if (e === this.me) this.emit("cut"); const back = T.startAt + e.prog; e.cut = 0; this.reset(e, back); }
@@ -159,6 +174,13 @@ export class Race {
       e.recentSpeed = previous + (c.vf - previous) * (1 - Math.exp(-dt / 3));
     }
     if (this.mode === "free" || this.phase !== "go" || e.done) return;
+    if (this.strip) {
+      if (e.prog >= this.total && d > 0) {
+        e.trapSpeed = c.speed;
+        this.finish(e, this.t - dt * (e.prog - this.total) / d);
+      }
+      return;
+    }
     // Wrong way?
     if (e === this.me) { const away = c.vf > 4 && c.m[2] * c.loc.tx + c.m[8] * c.loc.tz < -0.4 && c.loc.d < 20; this.wrong = away ? (this.wrong || 0) + dt : 0; }
     const L = T.loop ? T.length : T.runM, lap = Math.floor(e.prog / L);
@@ -189,6 +211,14 @@ export class Race {
     if (c.wetT > 1.3 || c.broken) {
       c.damagePanel(PANEL.front, 0.45);
       c.damagePanel(PANEL.rear, 0.35);
+    }
+    if (this.strip && !e.done) {
+      this.line(e, e.i);
+      c.lost = c.broken = false; c.side = null;
+      e.top = e.cut = e.ghost = this.acc = 0;
+      this.countdown(3.2);
+      this.emit("reset", { e });
+      return;
     }
     if (!T.loop) s = clamp(s, 4, T.length - 12);
     const cruise = clamp(e.recentSpeed ?? 14, 8, 18);

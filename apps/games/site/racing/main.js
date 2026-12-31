@@ -11,7 +11,7 @@ import { SONGS } from "./js/audio/songs.js";
 import { Input } from "./js/input.js";
 import { Hud, clock } from "./js/hud.js";
 import { Online } from "./js/net.js";
-import { Race, rivals, Recorder, Ghost, restoreDamage } from "./js/core/race.js";
+import { Race, rivals, Recorder, Ghost, restoreDamage, DRAG_STRIP } from "./js/core/race.js";
 import { ASSISTS } from "./js/core/physics.js";
 import { CARS, CAR, TIERS, PAINTS, rating } from "./js/core/cars.js";
 import { PLACES, PLACE } from "./js/core/places.js";
@@ -32,7 +32,7 @@ const phone = matchMedia("(pointer: coarse)").matches;
 const quietCamera = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const set = { quality: phone ? (Math.min(screen.width, screen.height) < 600 ? "low" : "medium") : "high", units: "km", assist: "easy", manual: false, sfx: 0.9, music: 0.6, sens: 0.85, autoGas: false, camera: "chase", motion: quietCamera ? 0 : 0.4, names: true, handling: false, ...store.get("settings", {}) };
 if (!VIEWS.includes(set.camera)) set.camera = "chase";
-const CAMERA_LABEL = { chase: "Chase", far: "Wide chase", bonnet: "Bonnet", bumper: "Bumper" };
+const CAMERA_LABEL = { chase: "Chase", far: "Wide chase", cockpit: "Cockpit", bonnet: "Bonnet", bumper: "Bumper" };
 const save = () => store.set("settings", set);
 const pick = { car: "gt3", paint: {}, track: "bigsur", laps: 0, rivals: 5, skill: 1, ...store.get("pick", {}) };
 if (!CAR[pick.car]) pick.car = "gt3"; if (!PLACE[pick.track]) pick.track = "bigsur";
@@ -92,7 +92,9 @@ async function home(back) {
       c.paint ? h("div.paints", { role: "group", "aria-label": "Paint" }, [["Factory", c.paint], ...PAINTS.filter(([, x]) => x !== c.paint)].map(([n, x]) => h("button" + (paintOf(c.id) === x ? ".on" : ""), { style: `--c:${x}`, title: n, "aria-label": n, onclick: (e) => { pick.paint[c.id] = x; savePick(); beep(); garage.v?.recolour(x); for (const b of e.currentTarget.parentNode.children) b.classList.toggle("on", b === e.currentTarget); } }))) : h("p.note", null, "This one keeps its original livery.")),
     back ? h("nav.modes", null, h("button.go", { onclick: back }, "Take this car")) : h("nav.modes", null,
       h("button.go", { onclick: () => tracks("race") }, h("b", null, "Race"), h("span", null, "Against computer drivers")), h("button", { onclick: () => tracks("trial") }, h("b", null, "Time trial"), h("span", null, "You, the clock and your ghost")),
-      h("button", { onclick: () => tracks("free") }, h("b", null, "Explore"), h("span", null, "Drive anywhere")), h("button", { onclick: () => together() }, h("b", null, "Race together"), h("span", null, "Everyone on the home network"))),
+      h("button", { onclick: () => tracks("free") }, h("b", null, "Explore"), h("span", null, "Drive anywhere")),
+      h("button", { onclick: () => solo("drag") }, h("b", null, "Drag run"), h("span", null, "Timed quarter-mile")),
+      h("button", { onclick: () => together() }, h("b", null, "Race together"), h("span", null, "Everyone on the home network"))),
     strip);
   if (old !== undefined) strip.scrollLeft = old; const on = $(".car.on", strip); if (on && (old === undefined || on.offsetLeft < strip.scrollLeft || on.offsetLeft > strip.scrollLeft + strip.clientWidth - 150)) strip.scrollLeft = on.offsetLeft - strip.clientWidth / 2 + 80;
   if (tick !== garageTick) await toGarage(); else await garage.show(pick.car, paintOf(pick.car));
@@ -142,7 +144,7 @@ function near(cars) { const r = cars.reduce((a, c) => a + rating(CAR[c]), 0) / c
 const paintFor = (car, roll) => (CAR[car].paint ? PAINTS[Math.floor(roll * PAINTS.length)][1] : null);
 
 async function solo(mode) {
-  const p = PLACE[pick.track], seed = Math.floor(Math.random() * 1e9), me = { id: "me", name: profile.get()?.name || "You", car: pick.car, paint: paintOf(pick.car), kind: "me" };
+  const p = PLACE[mode === "drag" ? DRAG_STRIP.track : pick.track], seed = Math.floor(Math.random() * 1e9), me = { id: "me", name: profile.get()?.name || "You", car: pick.car, paint: paintOf(pick.car), kind: "me" };
   const others = mode === "race" ? rivals(pick.rivals, near([pick.car]), seed).map((r, i) => ({ id: "b" + i, name: r.name, car: r.car, paint: paintFor(r.car, r.roll), kind: "bot", bot: true })) : [];
   const run = await drive(p, { mode, laps: mode === "race" ? pick.laps || p.laps || 1 : 999, skill: SKILL[pick.skill][1], assist: set.assist, manual: set.manual, seed }, [...others, me]);
   if (run && mode !== "free") setTimeout(() => game === run && run.race.countdown(3.6), 900);
@@ -153,7 +155,7 @@ async function drive(place, cfg, grid) {
   const say = loading(place); music.halt(); sound.rev(CAR[pick.car], 800, 0, 0); revving = 0; rpm = 850; tick = null; garage.hide(); await say("Loading");
   try {
     if (token !== drive.n) return;
-    const T = await stage.load(place.id, say);
+    const T = await stage.load(place.id, say, undefined, cfg.mode === "drag" ? DRAG_STRIP : null);
     const geo = await stage.geo(grid.map((g) => g.car));
     if (token !== drive.n) return;
     const race = new Race(T, cfg, grid, geo);
@@ -208,7 +210,7 @@ function driveTick(dt) {
     if (R.wrong > 1.4 && !G.wrong) { G.wrong = 1; hud.say("Wrong way", 1600, "warn"); } else if (!R.wrong) G.wrong = 0;
     const out = R.T.outside(c.p[0], c.p[2]); if (out > 0) { if (!G.out) hud.say("That's as far as it goes. Turn back.", 2600, "warn"); G.out = 1; if (out > 130) { R.reset(me); stage.cut = true; } } else G.out = 0;
   }
-  stage.frame(dt, { tv: !!me.done || (R.phase === "wait" && !net && false) || G.tv, paused: false }); hud.update(dt, gfx.cam, input.steerRequest);
+  stage.frame(dt, { tv: !!me.done || (R.phase === "wait" && !net && false) || G.tv, paused: false }); hud.update(dt, gfx.cam, input.steerRequest, stage.inCockpit);
   if ((G.mt = (G.mt || 0) + dt) > 0.5) { G.mt = 0; music.intensity(stakes(R)); }
 }
 
@@ -251,7 +253,7 @@ function event(e) {
     sound.play("lap", 0.6);
   } else if (e.type === "finish") {
     if (net && !e.e.c.remote) net.finished(e.e);
-    if (e.e === me) { R.rank(); music.surge(); hud.say(R.mode === "trial" ? "Finished" : me.pos === 1 && R.all.length > 1 ? "You won" : `Finished ${["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"][me.pos] || me.pos}`, 3600, me.pos === 1 ? "gold" : ""); stage.cut = true; const g = game; setTimeout(() => { if (game === g) results(); }, 3800); }
+    if (e.e === me) { R.rank(); music.surge(); hud.say(R.strip ? `${clock(e.t)} · ${km(Math.round(me.trapSpeed * 3.6))}` : R.mode === "trial" ? "Finished" : me.pos === 1 && R.all.length > 1 ? "You won" : `Finished ${["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"][me.pos] || me.pos}`, 3600, me.pos === 1 ? "gold" : ""); stage.cut = true; const g = game; setTimeout(() => { if (game === g) results(); }, R.strip ? 2000 : 3800); }
   }
 }
 
@@ -264,13 +266,18 @@ function pause(v = !game?.paused) {
   const G = game; if (!G || (v && $(".results"))) return; if (!v) { closePause(); input.show(true); sound.volume(set.sfx, set.music * 0.8); return; }
   if (G.paused) return; G.paused = true; input.show(false); input.active = true; if (!net) sound.volume(0, set.music * 0.25); const R = G.race;
   const end = net?.lead ? h("button", { onclick: () => net?.returnToLobby() }, R.mode === "free" ? "Return everyone to the lobby" : "End race for everyone") : null;
-  ui.append(h("div.pause", null, h("h2", null, net ? "Menu" : "Paused"), h("p", null, net ? "The others are still going." : `${G.place.name}. Drag to look around the car.`), h("button.go", { onclick: () => pause(false) }, "Keep driving"), !net && R.mode !== "free" ? h("button", { onclick: again }, "Start over") : null, h("button", { onclick: () => { R.reset(R.me); stage.cut = true; pause(false); } }, "Back to the road"), h("button", { onclick: () => settings() }, "Settings"), end, h("button", { onclick: () => (net ? leaveRoom() : quit()) }, net ? "Leave the room" : "Back to the garage")));
+  ui.append(h("div.pause", null, h("h2", null, net ? "Menu" : "Paused"), h("p", null, net ? "The others are still going." : `${G.place.name}. Drag to look around the car.`), h("button.go", { onclick: () => pause(false) }, "Keep driving"), !net && !R.strip && R.mode !== "free" ? h("button", { onclick: again }, "Start over") : null, h("button", { onclick: () => { R.reset(R.me); stage.cut = true; pause(false); } }, R.strip ? "Restart run" : "Back to the road"), h("button", { onclick: () => settings() }, "Settings"), end, h("button", { onclick: () => (net ? leaveRoom() : quit()) }, net ? "Leave the room" : "Back to the garage")));
 }
 
 function results() {
   const G = game, R = G.race, me = R.me; $(".results")?.remove(); input.show(false);
   const table = h("ol.table"), draw = () => { R.rank(); const lead = R.order[0]; table.replaceChildren(...R.order.filter((e) => !e.off || e.done).map((e) => h("li" + (e === me ? ".me" : ""), null, h("b", null, String(e.pos)), h("span", null, e.name), h("i", null, `${CAR[e.car].maker} ${CAR[e.car].name}`), h("em", null, e.done ? (e === lead ? clock(e.done) : `+${(e.done - lead.done).toFixed(3)}`) : "still driving")))); };
   const old = R.record;
+  if (R.strip) {
+    const result = h("div.results", null, h("h1", null, clock(me.done)), h("p", null, `Quarter-mile · Finish speed ${km(Math.round(me.trapSpeed * 3.6))}`), h("div.row", null, h("button.go", { onclick: again }, "Run again"), h("button", { onclick: () => quit() }, "Garage")));
+    ui.append(result); $(".go", result)?.focus();
+    return;
+  }
   const s = h("div.results", null, h("h1", null, R.mode === "trial" ? clock(me.done) : me.pos === 1 && R.all.length > 1 ? "Victory" : `P${me.pos}`), h("p", null, `${G.place.name} · best ${clock(old || me.best)} · top speed ${km(Math.round(me.top * 3.6))}`), R.mode === "race" ? table : null, net ? h("p.wait", null, "Waiting for the others to finish…") : h("div.row", null, h("button.go", { onclick: again }, R.mode === "trial" ? "Go again" : "Race again"), h("button", { onclick: () => quit(() => { toGarage(); tracks(R.mode); }) }, "Somewhere else"), h("button", { onclick: () => quit() }, "Garage")));
   if (R.mode === "race") { draw(); const t = setInterval(() => (s.isConnected ? draw() : clearInterval(t)), 500); } ui.append(s); $(".go", s)?.focus();
 }
@@ -414,6 +421,7 @@ function settings() {
     phone ? field("Accelerate by itself", chips([["On", true], ["Off", false]], set.autoGas, (v) => { set.autoGas = v; save(); })) : null,
     h("div.keys", null, h("h3", null, "Driving controls"),
       h("p", null, "With Full driving help, tap to make a small correction and hold to build steering. Use the handling readout to compare your turn with the road ahead."),
+      h("p", null, "To drift, turn in and tap the handbrake. Release it, countersteer to catch the slide, and accelerate toward the exit."),
       h("p", null, "Brake to a stop, then use Shift to reverse on the dashboard, G, or D-pad left. Hold the accelerator to back up and release it to stop."),
       h("p", null, "Arrows or WASD to drive. Space for handbrake. E and Q change forward gears, C changes camera, B looks back, R puts you back on the road at a rolling pace, and Esc opens the menu."),
       h("p", null, "On a gamepad, use the triggers and left stick to drive, B for handbrake, Y for camera, and Start for the menu.")));
