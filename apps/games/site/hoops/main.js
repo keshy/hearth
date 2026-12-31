@@ -3,16 +3,18 @@ import { Game, STEP } from "./sim/game.js";
 import { Stage, PLAYER_MARK_COLORS } from "./render/stage.js";
 import { ink, TONES, HAIR, BEARDS, HAIR_COLORS, lookOf } from "./render/look.js";
 import { Input } from "./ui/input.js";
-import { Menu } from "./ui/menu.js";
+import { KEYBOARD_ACTIONS, keyboardCode } from "./ui/keyboard.js";
+import { Menu, feedbackOwnsFocus } from "./ui/menu.js";
 import { Sound } from "./ui/sound.js";
 import { Commentary } from "./ui/commentary.js";
 import { newSeason, today, finishDay, standings, isOut, seasonMatchesLeague, ROUNDS } from "./season.js";
 
 const $ = (s, root = document) => root.querySelector(s), ui = $("#ui"), hud = $("#hud");
+const feedbackDock = $("#feedback-dock");
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(`hoops.${k}`)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(`hoops.${k}`, JSON.stringify(v)); } catch { /* storage is full or blocked; play on */ } }, drop(k) { try { localStorage.removeItem(`hoops.${k}`); } catch { /* as above */ } } };
 const setup = { home: "bos", away: "lal", minutes: 3, level: 0.5, people: 1, side: 0, ...store.get("setup", {}) };
 const prefs = { volume: 0.8, voice: false, view: "auto", quality: "auto", replays: true, ...store.get("prefs", {}) };
-const sound = new Sound(), input = new Input($(".touch")), menus = new Menu(ui, input);
+const sound = new Sound(), input = new Input($(".touch"), store.get("keyboard", null)), menus = new Menu(ui, input);
 sound.volume = prefs.volume; sound.voice = prefs.voice;
 
 let teams = [], listed = "", original, assets, stage, game, talk, paused = false, attract = false, mode = null, season = null, seasonKey;
@@ -27,7 +29,23 @@ function el(tag, props = {}, ...kids) {
 const colors = (t) => ({ "--main": t.colors.main, "--ink": ink(t.colors.main) });
 const button = (text, run, cls) => el("button", { class: cls, onclick: () => { sound.start(); sound.click(); run(); } }, text);
 function show(...nodes) { ui.replaceChildren(...nodes); ui.scrollTop = 0; (ui.querySelector("button.main") ?? ui.querySelector("button"))?.focus({ preventScroll: true }); }
-const head = (title, back, ...extra) => el("header", { class: "top" }, back && button("← Back", back, "back"), el("h1", {}, title), el("span", { class: "grow" }), ...extra);
+const feedbackButton = () => window.hearth?.feedback && button("Send feedback", openFeedback, "menu-feedback");
+const head = (title, back, ...extra) => el("header", { class: "top" }, back && button("← Back", back, "back"), el("h1", {}, title), el("span", { class: "grow" }), ...extra, feedbackButton());
+
+function openFeedback() {
+  feedbackDock.hidden = false;
+  try { window.hearth.feedback(); }
+  catch (error) { feedbackDock.hidden = true; throw error; }
+  const dialog = $("[data-hearth-feedback]", feedbackDock)?.shadowRoot?.querySelector("dialog[open]");
+  if (!dialog) { feedbackDock.hidden = true; return; }
+  // Keep the shared launcher out of the tab order whenever its dialog is closed.
+  const watch = new MutationObserver(() => {
+    if (dialog.hasAttribute("open")) return;
+    watch.disconnect();
+    feedbackDock.hidden = true;
+  });
+  watch.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+}
 function chips(value, options, pick) {
   const buttons = options.map(([key, label], index) => el("button", {
     "aria-pressed": String(key === value),
@@ -101,9 +119,9 @@ async function begin() {
 function home() {
   mode = null; if (!attract) demo();
   const next = season && !season.champion && !isOut(season) ? today(season) : null, foe = next && team(next.home === season.mine ? next.away : next.home);
-  show(el("header", { class: "top" }, el("a", { class: "back", href: "../" }, "← Game Room")), el("section", { class: "hero" },
+  show(el("header", { class: "top" }, el("a", { class: "back", href: "../" }, "← Game Room"), el("span", { class: "grow" }), feedbackButton()), el("section", { class: "hero" },
     el("h1", {}, "HARD", el("span", {}, "WOOD")), el("p", {}, "Five on five, every team in the league. Play a quick game, take a team through a season, or just get some shots up."),
-    el("nav", { class: "menu" }, menu("Quick game", "Pick two teams and tip off", versus, "main"), menu("Season", season ? (season.champion ? `${team(season.champion).name} are champions` : foe ? `Next: ${foe.city} ${foe.name}` : "See how it's going") : "Take a team all the way", seasonScreen), menu("Practice", "Find your release", practice), menu("Teams", "Rosters, ratings and trades", () => rosters()), menu("How to play", "Controls for every device", help), menu("Settings", "Camera, sound and picture", () => settings(home)))));
+    el("nav", { class: "menu" }, menu("Quick game", "Pick two teams and tip off", versus, "main"), menu("Season", season ? (season.champion ? `${team(season.champion).name} are champions` : foe ? `Next: ${foe.city} ${foe.name}` : "See how it's going") : "Take a team all the way", seasonScreen), menu("Practice", "Find your release", practice), menu("Teams", "Rosters, ratings and trades", () => rosters()), menu("How to play", "Controls for every device", help), menu("Settings", "Controls, camera, sound and picture", () => settings(home)))));
 }
 const menu = (title, text, run, cls) => el("button", { class: cls, onclick: () => { sound.start(); sound.click(); run(); } }, el("b", {}, title), el("small", {}, text));
 
@@ -167,15 +185,77 @@ function practice() {
 }
 
 const DEFENSE_CONTROLS = {
-  keys: "E or J steal · Space block · C switch",
   pad: "B or ○ steal · A or ✕ block · Y or △ switch",
-  touch: "Tap Steal, Block or Switch",
   remote: "Tap OK to steal or switch · Hold OK to block",
 };
+const defenseControls = (device) => device === "keys"
+  ? `${input.keyLabel("pass")} steal · ${input.keyLabel("shoot")} block · ${input.keyLabel("cross")} switch`
+  : DEFENSE_CONTROLS[device];
+
+function keyboardSettings(back) {
+  const choices = new Map();
+  const status = el("p", { class: "note key-status", role: "status" });
+  let waiting = null;
+
+  function refresh() {
+    for (const [action, label] of KEYBOARD_ACTIONS) {
+      const pick = choices.get(action), listening = waiting === action;
+      text(pick, listening ? "Press a key…" : input.keyLabel(action));
+      pick.toggleAttribute("data-listening", listening);
+      pick.setAttribute("aria-label", listening ? `Press a key for ${label}` : `${label}, ${input.keyLabel(action)}. Change key`);
+    }
+  }
+
+  function finish(message) {
+    waiting = null;
+    refresh();
+    text(status, message);
+  }
+
+  const rows = KEYBOARD_ACTIONS.map(([action, label]) => {
+    const pick = button(input.keyLabel(action), () => {
+      if (waiting === action) return finish("Key change canceled.");
+      waiting = action;
+      pick.focus();
+      refresh();
+      text(status, `Press a key for ${label}. Esc cancels.`);
+    });
+    choices.set(action, pick);
+    return el("div", { class: "key-row" }, el("span", {}, label), pick);
+  });
+
+  const grid = el("div", { class: "key-map",
+    onkeydown: (e) => {
+      if (!waiting || e.altKey || e.ctrlKey || e.metaKey || e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (e.key === "Escape") return finish("Key change canceled.");
+      const action = waiting;
+      const problem = input.rebind(action, keyboardCode(e));
+      if (problem) return text(status, problem);
+      store.set("keyboard", input.bindings);
+      finish(`Saved ${input.keyLabel(action)} for ${KEYBOARD_ACTIONS.find(([id]) => id === action)[1]}.`);
+    },
+    onfocusout: (e) => {
+      if (waiting && e.target === choices.get(waiting)) finish("Key change canceled.");
+    },
+  }, rows);
+  refresh();
+  show(head("Keyboard controls", back), el("section", { class: "panel keyboard-panel" },
+    el("p", { class: "note" }, "Choose an action, then press its new key. Keys save on this device. Arrow keys, Esc and TV OK keep their shortcuts."),
+    grid, status, button("Reset defaults", () => {
+      input.setKeyboard();
+      store.drop("keyboard");
+      finish("Default keys restored.");
+    })));
+}
 
 function help(back = home) {
-  const section = (title, entries) => el("div", { class: "panel" }, el("h3", {}, title),
-    el("ul", {}, entries.map(([label, detail]) => el("li", {}, el("b", {}, label), " ", detail))));
+  const section = (title, entries, more) => el("div", { class: "panel" }, el("h3", {}, title),
+    el("ul", {}, entries.map(([label, detail]) => el("li", {}, el("b", {}, label), " ", detail))), more);
+  const key = (action) => input.keyLabel(action);
+  const shoot = key("shoot") !== "Space" && input.keyAction("Space") === "shoot" ? `${key("shoot")} or Space` : key("shoot");
   show(head("How to play", back),
     el("div", { class: "two controls-guide" },
       section("Defense", [
@@ -190,21 +270,21 @@ function help(back = home) {
         ["Two players.", "Use two controllers, or use a controller with the keyboard or touch controls."],
       ]),
       section("Keyboard", [
-        ["Move and sprint.", "WASD or arrows, Shift to sprint."],
-        ["With the ball.", "Hold Space to shoot, E or J to pass, F or L to cross over."],
-        ["On defense.", DEFENSE_CONTROLS.keys + "."],
-        ["Pause.", "P or Esc."],
-      ]),
+        ["Move and sprint.", `${["up", "left", "down", "right"].map(key).join(" / ")} or arrows, ${key("sprint")} to sprint.`],
+        ["With the ball.", `Hold ${shoot} to shoot, ${key("pass")} to pass, ${key("cross")} to cross over.`],
+        ["On defense.", defenseControls("keys") + "."],
+        ["Pause.", `${key("pause")} or Esc.`],
+      ], button("Remap keyboard", () => keyboardSettings(() => help(back)))),
       section("Controller", [
         ["Move and sprint.", "Left stick or D-pad, right trigger to sprint."],
         ["With the ball.", "Hold A or ✕ to shoot, B or ○ to pass, Y or △ to cross over."],
-        ["On defense.", DEFENSE_CONTROLS.pad + "."],
+        ["On defense.", defenseControls("pad") + "."],
         ["Pause.", "Start."],
       ]),
       section("Touch", [
         ["Move and sprint.", "Drag on the left. Push the stick past its edge to sprint."],
         ["With the ball.", "Use Shoot, Pass and Cross."],
-        ["On defense.", DEFENSE_CONTROLS.touch + "."],
+        ["On defense.", "Tap Steal when the ball is exposed, Block when the shooter rises, or Switch player to take over a teammate near the ball."],
         ["Pause.", "Tap the pause button."],
       ]),
       section("TV remote", [
@@ -218,6 +298,7 @@ function help(back = home) {
 function settings(back) {
   const save = (k, run) => (v) => { prefs[k] = v; store.set("prefs", prefs); run?.(v); };
   show(head("Settings", back), el("div", { class: "options panel" },
+    el("div", { class: "row" }, button("Keyboard controls", () => keyboardSettings(() => settings(back)))),
     el("label", {}, "Volume", el("input", { type: "range", min: 0, max: 1, step: 0.05, value: prefs.volume, oninput: (e) => save("volume", (v) => { sound.level = v; })(+e.target.value) })),
     el("div", { class: "field" }, "Spoken commentary", chips(prefs.voice, [[false, "Off"], [true, "On"]], save("voice", (v) => { sound.voice = v; if (!v) window.speechSynthesis?.cancel(); }))),
     el("div", { class: "field" }, "Camera", chips(prefs.view, [["auto", "Auto"], ["broadcast", "Sideline"], ["behind", "Behind the play"]], save("view", (v) => { stage.view = v; }))),
@@ -298,6 +379,7 @@ function seasonScreen() {
 
 const bug = { sides: [$('.bug [data-team="0"]'), $('.bug [data-team="1"]')], period: $(".bug .period"), clock: $(".bug .clock"), shot: $(".bug .shotclock") }, meter = $(".meter"), verdict = $(".verdict"), banner = $(".banner"), tick = $(".ticker");
 const controlled = $(".controlled"), courtMarkers = $(".court-markers");
+const stealCue = $(".steal-cue"), blockCue = $(".block-cue");
 const text = (n, v) => { if (n.textContent !== String(v)) n.textContent = v; };
 let tickerOff = 0, controllers = [];
 function ticker(t) { tick.textContent = t; tick.classList.add("on"); clearTimeout(tickerOff); tickerOff = setTimeout(() => tick.classList.remove("on"), 2900); }
@@ -374,8 +456,8 @@ function drawController(slot, index) {
   text(slot.number, `#${p.data.number}`);
   text(slot.role, g.practice ? "Practice" : g.phase === "tip" ? "Jump ball" : defending ? "Defense" : "Offense");
   slot.energy.style.width = `${Math.round(p.member.energy * 100)}%`;
-  slot.binds.hidden = !liveDefense;
-  if (liveDefense) text(slot.binds, DEFENSE_CONTROLS[device]);
+  slot.binds.hidden = !liveDefense || device === "touch";
+  if (!slot.binds.hidden) text(slot.binds, defenseControls(device));
   const recent = g.time < slot.until;
   slot.coach.hidden = !recent && !liveDefense;
   if (!slot.coach.hidden) text(slot.coach, recent ? slot.notice : defenseCue(g, p));
@@ -389,7 +471,15 @@ function drawController(slot, index) {
   if (index === 0) {
     hud.classList.toggle("defending", defending);
     hud.classList.toggle("touching", device === "touch");
-    hud.classList.toggle("steal-ready", liveDefense && !p.act && p.stun <= 0 && g.canReachBall(p) && g.stealWindow());
+    const inReach = liveDefense && g.canReachBall(p), ready = !p.act && p.stun <= 0;
+    const stealReady = inReach && ready && g.stealWindow();
+    const blockReady = liveDefense && ready && g.holder?.act?.type === "shot" && g.nearShooter(p);
+    hud.classList.toggle("steal-ready", stealReady);
+    hud.classList.toggle("block-ready", blockReady);
+    if (device === "touch" && defending) {
+      text(stealCue, stealReady ? "Steal now" : inReach ? "On the bounce" : g.holder ? "Get close" : "Watch the ball");
+      text(blockCue, blockReady ? "Jump now" : "Time your jump");
+    }
   }
 }
 
@@ -431,7 +521,7 @@ function drawHud() {
 let then = performance.now();
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min(0.25, (now - then) / 1000); then = now; menus.poll(now); if (!stage || !game) return;
-  if (input.pressedStart(game.humans.length)) input.onPause();
+  if (input.pressedStart(game.humans.length) && !feedbackOwnsFocus()) input.onPause();
   let read = false;
   stage.frame(dt, {
     paused: paused || document.hidden,

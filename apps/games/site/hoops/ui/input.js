@@ -4,32 +4,35 @@
 // trigger sprints. Without the ball the same buttons block, steal and change player.
 // The remote's OK button is a contextual tap or a hold to shoot or jump.
 
-const KEYS = {
-  KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right",
-  Space: "shoot", KeyK: "shoot", KeyJ: "pass", KeyE: "pass", KeyL: "cross", KeyF: "cross", KeyI: "steal", KeyQ: "steal", ShiftLeft: "sprint", ShiftRight: "sprint", KeyC: "change", Tab: "change", Enter: "ok",
-};
+import { ALTERNATE_KEYS, FIXED_KEYS, bindingProblem, keyboardBindings, keyboardCode, keyLabel } from "./keyboard.js";
+
 const HOLD = 0.2;
-const keyAction = (e) => KEYS[e.code] ?? KEYS[e.key];
+const TAP_ACTIONS = new Set(["shoot", "pass", "steal", "cross", "change"]);
 
 export class Input {
-  constructor(touchRoot) {
-    this.keys = new Set(); this.touch = { x: 0, y: 0 }; this.taps = new Set(); this.once = new Set(); this.live = false; this.padReady = [false, false]; this.wasStart = false; this.root = touchRoot; this.okAt = 0;
+  constructor(touchRoot, savedKeys) {
+    this.keys = new Map(); this.touch = { x: 0, y: 0 }; this.taps = new Set(); this.once = new Set(); this.live = false; this.padReady = [false, false]; this.wasStart = false; this.root = touchRoot; this.okAt = 0;
+    this.setKeyboard(savedKeys);
     const tv = /SmartTV|Tizen|Web[O0]S|BRAVIA|AFT|CrKey/i.test(navigator.userAgent);
     this.localKind = tv ? "remote" : matchMedia("(pointer: coarse)").matches ? "touch" : "keys";
     this.kind = this.localKind;
     addEventListener("keydown", (e) => {
-      const k = keyAction(e);
-      if (e.repeat || !this.playing) return;
-      if (["Escape", "KeyP", "BrowserBack", "GoBack"].includes(e.code) || ["Escape", "GoBack", "BrowserBack"].includes(e.key)) { e.preventDefault(); this.onPause?.(); return; }
+      if (e.defaultPrevented || e.repeat || !this.playing || e.altKey || e.ctrlKey || e.metaKey) return;
+      const code = keyboardCode(e);
+      const k = this.keyAction(code) ?? FIXED_KEYS.get(e.key);
       if (!k) return;
-      const remote = k === "ok" || (this.localKind === "remote" && e.key.startsWith("Arrow"));
+      if (k === "pause") { e.preventDefault(); this.onPause?.(); return; }
+      const remote = k === "ok" || (this.localKind === "remote" && code.startsWith("Arrow"));
       e.preventDefault(); this.use(remote ? "remote" : "keys");
-      if (k === "ok" && !this.keys.has(k)) { this.okAt = performance.now(); this.okHeld = false; }
-      this.keys.add(k);
+      if (this.keys.has(code)) return;
+      if (k === "ok") { this.okAt = performance.now(); this.okHeld = false; }
+      if (TAP_ACTIONS.has(k)) this.once.add(k);
+      this.keys.set(code, k);
     });
     addEventListener("keyup", (e) => {
-      const k = keyAction(e);
-      if (!k || !this.keys.delete(k) || k !== "ok" || !this.playing || this.okHeld) return;
+      const code = keyboardCode(e), k = this.keys.get(code);
+      this.keys.delete(code);
+      if (k !== "ok" || !this.playing || this.okHeld) return;
       this.once.add(performance.now() - this.okAt < HOLD * 1000 ? "okTap" : "shoot");
     });
     addEventListener("blur", () => this.keys.clear());
@@ -39,7 +42,24 @@ export class Input {
   get playing() { return this.live; }
   set playing(on) {
     if (on && !this.live) this.padReady.fill(false);
+    if (!on) { this.keys.clear(); this.once.clear(); }
     this.live = on;
+  }
+
+  setKeyboard(saved) {
+    this.bindings = keyboardBindings(saved);
+    this.boundKeys = new Map(Object.entries(this.bindings).map(([action, code]) => [code, action]));
+    this.keys.clear();
+    this.once.clear();
+  }
+
+  keyAction(code) { return FIXED_KEYS.get(code) ?? this.boundKeys.get(code) ?? ALTERNATE_KEYS.get(code); }
+  keyLabel(action) { return keyLabel(this.bindings[action]); }
+
+  rebind(action, code) {
+    const problem = bindingProblem(this.bindings, action, code);
+    if (!problem) this.setKeyboard({ ...this.bindings, [action]: code });
+    return problem;
   }
 
   use(kind) {
@@ -84,7 +104,9 @@ export class Input {
   read(n, players, toCourt) {
     const pads = [this.pad(0), this.pad(1)];
     const index = players === 2 && !pads[1] ? n - 1 : n;
-    const own = pads[index], local = players === 1 || n === 0, k = (v) => local && this.keys.has(v), t = (v) => local && this.taps.has(v);
+    const own = pads[index], local = players === 1 || n === 0;
+    const keys = local ? new Set(this.keys.values()) : null;
+    const k = (action) => keys?.has(action) ?? false, t = (action) => local && this.taps.has(action);
     // A button still down from the menu isn't a shot.
     if (own && !this.padReady[index]) {
       this.padReady[index] = !own.shoot && !own.pass;
@@ -96,7 +118,7 @@ export class Input {
     const size = Math.hypot(x, y); if (size > 1) { x /= size; y /= size; }
     const one = (v) => local && this.once.has(v), ok = k("ok") && performance.now() - this.okAt > HOLD * 1000, act = k("shoot") || t("shoot") || ok || !!own?.shoot;
     if (ok) this.okHeld = true;
-    return { ...toCourt(x, y), shoot: act || one("shoot"), pass: k("pass") || t("pass") || one("pass") || !!own?.pass, okTap: one("okTap"), steal: k("steal") || !!own?.steal, cross: k("cross") || t("cross") || one("cross") || !!own?.cross, sprint: k("sprint") || t("sprint") || !!(local && this.touch.far) || !!own?.sprint, change: k("change") || t("change") || one("change") || !!own?.change };
+    return { ...toCourt(x, y), shoot: act || one("shoot"), pass: k("pass") || t("pass") || one("pass") || !!own?.pass, okTap: one("okTap"), steal: k("steal") || one("steal") || !!own?.steal, cross: k("cross") || t("cross") || one("cross") || !!own?.cross, sprint: k("sprint") || t("sprint") || !!(local && this.touch.far) || !!own?.sprint, change: k("change") || t("change") || one("change") || !!own?.change };
   }
 
   /** Call once the step has seen the quick taps. */

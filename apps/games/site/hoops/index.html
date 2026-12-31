@@ -30,13 +30,18 @@
     <div class="replay">REPLAY <small>tap to skip</small></div>
     <div class="touch">
       <div class="stick-zone"><div class="stick"><div class="knob"></div></div></div>
-      <button data-do="sprint" class="b-sprint">Sprint</button>
-      <button data-do="cross" class="b-cross"><span class="att">Cross</span><span class="def">Switch</span></button>
-      <button data-do="pass" class="b-pass"><span class="att">Pass</span><span class="def">Steal</span></button>
-      <button data-do="shoot" class="b-shoot"><span class="att">Shoot</span><span class="def">Block</span></button>
+      <div class="touch-actions" role="group" aria-label="Touch actions">
+        <button data-do="cross" class="b-cross"><span class="att">Cross over</span><span class="def">Switch player</span></button>
+        <button data-do="sprint" class="b-sprint">Sprint</button>
+        <button data-do="pass" class="b-pass"><span class="att">Pass</span><span class="def">Steal<small class="steal-cue" aria-hidden="true"></small></span></button>
+        <button data-do="shoot" class="b-shoot"><span class="att">Shoot</span><span class="def">Block<small class="block-cue" aria-hidden="true"></small></span></button>
+      </div>
     </div>
   </div>
 
+  <div id="feedback-dock" data-hearth-tools hidden>
+    <button type="button" data-hearth-theme-toggle hidden></button>
+  </div>
   <main id="ui"></main>
   <noscript><p class="note">Hardwood needs JavaScript and WebGL.</p></noscript>
   <script type="module" src="../js/game-access.js"></script>

@@ -1,6 +1,12 @@
 // Moves around the menus with arrow keys, a TV remote or a gamepad.
+import { keyboardCode } from "./keyboard.js";
 
 const FIELDS = "button, a[href], select, input, [tabindex='0']";
+
+export function feedbackOwnsFocus() {
+  const host = document.activeElement;
+  return host?.hasAttribute("data-hearth-feedback") && !!host.shadowRoot?.activeElement?.closest("dialog[open]");
+}
 
 /** The nearest control from `now` in one direction: close along the way, and not far off to the side. */
 export function nearest(now, all, dx, dy) {
@@ -22,9 +28,14 @@ export class Menu {
   constructor(root, input) {
     this.root = root; this.input = input; this.held = {}; this.next = 0;
     addEventListener("keydown", (e) => {
-      if (e.defaultPrevented || input.playing || !root.childElementCount) return;
+      if (e.defaultPrevented || input.playing || !root.childElementCount || feedbackOwnsFocus()) return;
       const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-      if (way) { if (this.move(...way)) e.preventDefault(); } else if (!e.repeat && ["Escape", "GoBack", "BrowserBack"].includes(e.key) && this.back()) e.preventDefault();
+      if (way) { if (this.move(...way)) e.preventDefault(); }
+      else if (!e.repeat) {
+        const back = ["Escape", "GoBack", "BrowserBack"].includes(e.key);
+        const resume = !e.altKey && !e.ctrlKey && !e.metaKey && root.querySelector("button[data-menu-back]") && input.keyAction(keyboardCode(e)) === "pause";
+        if ((back || resume) && this.back()) e.preventDefault();
+      }
     });
     addEventListener("pointerdown", () => document.body.classList.remove("nav"));
   }
@@ -46,7 +57,7 @@ export class Menu {
 
   /** Reads the first gamepad. Called every frame. */
   poll(now) {
-    const p = this.input.pad(0); if (!p || this.input.playing || !this.root.childElementCount) { this.held = { a: true, b: true }; return; }
+    const p = this.input.pad(0); if (!p || this.input.playing || !this.root.childElementCount || feedbackOwnsFocus()) { this.held = { a: true, b: true }; return; }
     const dx = Math.abs(p.x) > 0.6 ? Math.sign(p.x) : 0, dy = !dx && Math.abs(p.y) > 0.6 ? -Math.sign(p.y) : 0;
     if (!dx && !dy) this.next = 0; else if (now > this.next) { this.move(dx, dy); this.next = now + (this.next ? 130 : 340); }
     if (p.shoot && !this.held.a) document.activeElement?.click?.(); if (p.pass && !this.held.b) this.back();
