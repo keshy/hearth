@@ -142,7 +142,7 @@ export class CommentaryEngine {
     if (this._ballsSinceColour < 3 || !this._rng.chance(this.colourFrequency)) return;
 
     const angle = this._deliveryAnalysis.suggest(delivery);
-    if (angle && this._rng.chance(0.65)) {
+    if (angle) {
       const analysisTokens = new Map(tokens);
       for (const [key, value] of Object.entries(angle.tokens)) analysisTokens.set(key, value);
       if (this._say(lines, angle.situation, analysisTokens, 0.1)) {

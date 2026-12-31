@@ -249,7 +249,6 @@ function commentaryInnings(frequency = 1) {
   const innings = new Innings("India", "Australia", ["Sharma", "Iyer", "Rao"], FormatRules.T20());
   const engine = new CommentaryEngine(CommentaryBank.default(), (id) => ({ id, shortName: id }), (team) => team, 6);
   engine.colourFrequency = frequency;
-  engine._rng.chance = (probability) => probability > 0;
   engine.onEvent(new MatchEvent(MatchEventKind.InningsStart, { innings }));
   const analyse = (kind, outcome, fields = {}) => {
     if (!innings.currentBowlerId) innings.startOver(innings.previousOverBowlerId === "Lynch" ? "Clarke" : "Lynch");
@@ -307,6 +306,32 @@ test("sim: line-and-length pressure needs real dots and distinguishes a beat fro
     expensive(MatchEventKind.Dot, BallOutcome.dot(), { incoming }),
     expensive(MatchEventKind.Dot, BallOutcome.dot(), { incoming })];
   assert.deepEqual(calls.flat(), [], "extras and a free hit cannot be counted as evidence of control");
+});
+
+test("sim: line-and-length commentary explains how the batter responds under pressure", () => {
+  const incoming = { line: LineBand.Off, length: LengthBand.Good };
+  const middle = { contact: ContactQuality.Middle };
+  const responses = [
+    ["defence", { intent: ShotIntent.defend(0.5), shot: middle }],
+    ["fielded", { intent: new ShotIntent(), shot: middle, fielding: { fielderId: "Clarke" } }],
+    ["leaving", { intent: ShotIntent.leave() }],
+  ];
+  for (const [response, fields] of responses) {
+    const analyse = commentaryInnings();
+    for (let ball = 0; ball < 5; ball++) {
+      assert.deepEqual(analyse(MatchEventKind.Dot, BallOutcome.dot(), { incoming, ...fields }), []);
+    }
+    const [line] = analyse(MatchEventKind.Dot, BallOutcome.dot(), { incoming, ...fields });
+    assert.ok(line.templateId.startsWith(`line_length_${response}_`));
+    assert.match(line.text, /Sharma/);
+    assert.match(line.text, /good-length balls just outside off stump/);
+  }
+
+  const attemptedDefence = commentaryInnings();
+  const fields = { incoming, intent: ShotIntent.defend(0.5), shot: { contact: ContactQuality.Pad }, hitPad: true };
+  for (let ball = 0; ball < 5; ball++) attemptedDefence(MatchEventKind.Dot, BallOutcome.dot(), fields);
+  const [line] = attemptedDefence(MatchEventKind.Dot, BallOutcome.dot(), fields);
+  assert.match(line.templateId, /^line_length_control/, "an attempted block that hit the pad is only a dot");
 });
 
 function playOut(t) {

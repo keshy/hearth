@@ -37,7 +37,7 @@ export class CommentaryBank {
       "Four more! {batter} is in the mood today.",
       "Pierces the field! No stopping that one.",
       "That's crunched! Four runs.",
-      "Too short, too wide, and {batter} puts it away for four.",
+      "{batter} puts that one away for four.",
       "Beautiful timing from {batter}, the fielder doesn't even move.");
     P("four_edge",
       "Off the edge and away for four! {bowler} can't believe it.",
@@ -54,10 +54,10 @@ export class CommentaryBank {
       "Solidly defended.",
       "Dead bat from {batter}.",
       "Played back to the bowler.",
-      "Good length, and {batter} blocks it out.",
+      "Kept out by {batter}.",
       "Nothing doing there.");
     P("dot_left",
-      "Left alone outside off.",
+      "Left alone.",
       "{batter} shoulders arms.",
       "Good leave, knows where his off stump is.",
       "Let it go through to the keeper.");
@@ -205,17 +205,26 @@ export class CommentaryBank {
     C("pressure_dots",
       "That's {count} dot balls in a row. The pressure is building.");
     C("line_length_scoring",
-      "{batter} is scoring freely off {zone}. That's {zoneRuns} from {zoneBalls} in that area.",
-      "That's been a scoring option for {batter}. {zoneRuns} from {zoneBalls} {zone}.");
+      "{batter} is scoring freely off {zone}. That's {zoneRuns} from {zoneBalls} there.",
+      "That area has been good for {batter}. {zoneRuns} from {zoneBalls} against {zone}.");
     C("line_length_shot",
-      "The {scoringShot} is working for {batter} against {zone}. {zoneRuns} from {zoneBalls} there.",
-      "{batter} has found runs with the {scoringShot} against {zone}.");
+      "The {scoringShot} is working for {batter} against {zone}. That's {zoneRuns} from {zoneBalls} in that area.",
+      "{batter} keeps finding runs with the {scoringShot} against {zone}.");
     C("line_length_beaten",
-      "{batter} has played and missed {misses} times at {zone}. That's been a testing area.",
+      "{batter} has played and missed {misses} times at {zone}. That area has been a test.",
       "That's {misses} times {batter} has been beaten by {zone}.");
+    C("line_length_defence",
+      "{batter} keeps defending {zone}. That's {batterDots} dots from {batterZoneBalls} there.",
+      "The bowlers are drawing the defensive shot from {batter} with {zone}.");
+    C("line_length_fielded",
+      "{batter} keeps finding fielders off {zone}. That's {batterDots} dots from {batterZoneBalls} there.",
+      "The fielders are closing off the runs when {batter} plays at {zone}.");
+    C("line_length_leaving",
+      "{batter} has let a few of those {zone} go through. That's {batterDots} dots from {batterZoneBalls} there.",
+      "The bowlers keep coming back to {zone}, and {batter} keeps letting them go.");
     C("line_length_control",
       "{bowlingTeam} are keeping it tight with {zone}. {zoneDots} dots from {zoneBalls} in that area.",
-      "That's {zoneDots} dot balls from {zoneBalls} {zone}. That's where {bowlingTeam} are building pressure.");
+      "That's where {bowlingTeam} are building pressure. {zoneDots} dots from {zoneBalls} against {zone}.");
     C("run_rate",
       "The run rate is {runRate} an over.");
 

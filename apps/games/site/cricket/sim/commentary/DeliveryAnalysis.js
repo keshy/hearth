@@ -1,4 +1,5 @@
 import { LengthBand, LineBand } from "../core/Geometry.js";
+import { ShotCommand } from "../batting/ShotCatalog.js";
 import { ContactQuality, ExtraType } from "../model/Enums.js";
 
 const LENGTH = {
@@ -17,6 +18,14 @@ const LINE = {
   [LineBand.WideOff]: "wide of off stump",
 };
 const sum = (balls, field) => balls.reduce((total, ball) => total + ball[field], 0);
+
+function scorelessResponse(report) {
+  if (report.intent?.command === ShotCommand.Leave && !report.hitPad) return "leaving";
+  if (report.shot?.contact !== ContactQuality.Middle) return null;
+  if (report.intent?.command === ShotCommand.Defend) return "defence";
+  if (report.fielding?.fielderId != null && !report.fielding.dropped) return "fielded";
+  return null;
+}
 
 /** Finds repeatable patterns in the actual line, length and result of recent deliveries. */
 export class DeliveryAnalysis {
@@ -46,10 +55,12 @@ export class DeliveryAnalysis {
     this._legalBalls = legalBalls;
     const eligible = outcome.isLegal && !ball.wasFreeHit;
     const runs = eligible && outcome.offBat && outcome.extra === ExtraType.None ? outcome.completedRuns : 0;
+    const dot = eligible && !ball.wicketFell && ball.teamRuns === 0;
     const sample = {
       batter: ball.strikerId, line: incoming.line, length: incoming.length, eligible, runs,
       teamRuns: ball.teamRuns,
-      dot: eligible && !ball.wicketFell && ball.teamRuns === 0,
+      dot,
+      response: dot ? scorelessResponse(report) : null,
       clean: runs > 0 && !ball.wicketFell && report.shot?.contact === ContactQuality.Middle,
       shot: report.shot?.shot?.name?.toLowerCase(),
       beaten: report.beaten && !report.hitPad,
@@ -92,7 +103,7 @@ export class DeliveryAnalysis {
   _pressure(ball, sameZone, batterZone) {
     const misses = batterZone.filter((other) => other.dot && other.beaten).length;
     if (ball.beaten && misses >= 2 && batterZone.length >= 3 && sum(batterZone, "runs") <= 2) {
-      return { subject: `beaten/${ball.batter}`, situation: "line_length_beaten", tokens: { misses: String(misses) } };
+      return { subject: `pressure/${ball.batter}`, situation: "line_length_beaten", tokens: { misses: String(misses) } };
     }
 
     const recent = this._recent.slice(-8);
@@ -101,6 +112,19 @@ export class DeliveryAnalysis {
     const zone = recent.filter(sameZone);
     const dots = zone.filter((other) => other.dot).length;
     if (dots < 3 || dots < zone.length * 0.75) return null;
+
+    if (ball.response) {
+      const faced = zone.filter((other) => other.batter === ball.batter);
+      const scoreless = faced.filter((other) => other.dot);
+      const handledAlike = scoreless.filter((other) => other.response === ball.response).length;
+      if (faced.length >= 3 && scoreless.length >= faced.length * 0.75 && handledAlike >= Math.max(2, scoreless.length / 2)) {
+        return {
+          subject: `pressure/${ball.batter}`,
+          situation: `line_length_${ball.response}`,
+          tokens: { batterDots: String(scoreless.length), batterZoneBalls: String(faced.length) },
+        };
+      }
+    }
 
     return {
       subject: "bowling",
