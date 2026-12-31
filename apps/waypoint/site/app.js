@@ -10,6 +10,7 @@ const notice = document.querySelector('#notice');
 const tabs = { plan, family, advisors, calendar };
 const today = () => new Date().toISOString().slice(0, 7);
 let all = [], p, tab, month, editing, saving = false, ready = false;
+let interactions = 0, comparedAt = 0;
 document.querySelector('#portal').href = portalURL;
 
 function status(message = '', error = false) {
@@ -48,6 +49,7 @@ async function persist(mutate, message = 'Saved.') {
 async function operate(action, form) {
   if (saving) return;
   saving = true;
+  interactions++;
   const controls = form ? [...form.querySelectorAll('button:not([disabled])')] : [];
   for (const control of controls) control.disabled = true;
   const formError = form?.querySelector('.form-error');
@@ -299,16 +301,44 @@ document.addEventListener('change', event => {
   }
 });
 
-window.addEventListener('hashchange', () => { if (ready) render(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBoard(); });
+window.addEventListener('hashchange', () => {
+  if (!ready) return;
+  render();
+  comparedAt = 0;
+  refreshResearch();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshResearch(); });
+
+async function refreshResearch() {
+  if (!ready || document.hidden || saving || dialog.open) return;
+  if (tab === 'compare') {
+    if (Date.now() - comparedAt < 15000) return;
+    comparedAt = Date.now();
+    const started = interactions;
+    try {
+      const latest = await snapshot();
+      if (tab !== 'compare' || saving || dialog.open || started !== interactions) return;
+      if (!latest.some(item => item.id === p.id)) latest.push(p);
+      if (JSON.stringify(all) === JSON.stringify(latest)) return;
+      const scrolled = view.querySelector('.comparison')?.scrollLeft || 0;
+      all = latest;
+      p = all.find(item => item.id === p.id) || p;
+      render();
+      view.querySelector('.comparison').scrollLeft = scrolled;
+    } catch { /* Leave the last comparison visible during a brief outage. */ }
+    return;
+  }
+  await refreshBoard();
+}
 
 async function refreshBoard() {
   if (!ready || document.hidden || tab !== 'advisors' || saving || dialog.open) return;
-  const id = p.id;
+  const id = p.id, started = interactions;
   try {
     const next = await current(id);
     const container = document.querySelector('#board');
-    if (next && !saving && p.id === id && container && !dialog.open && JSON.stringify(next) !== JSON.stringify(p)) {
+    if (next && !saving && p.id === id && container && !dialog.open &&
+        started === interactions && JSON.stringify(next) !== JSON.stringify(p)) {
       const open = [...container.querySelectorAll('details[open]')].map(item => item.dataset.turn);
       useProfile(next);
       container.innerHTML = board(p);
@@ -324,7 +354,7 @@ try {
   month = isDate(p.moveDate) ? p.moveDate.slice(0, 7) : today();
   ready = true;
   render();
-  setInterval(refreshBoard, 4000);
+  setInterval(refreshResearch, 5000);
 } catch (error) {
   status(error.message, true);
   view.innerHTML = '<p>Reload Waypoint to try again.</p>';
