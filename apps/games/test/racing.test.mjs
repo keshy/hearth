@@ -230,6 +230,28 @@ function driveFrame(input, car) {
   for (let i = 0; i < 4; i++) car.step();
 }
 
+test("Full help catches the next bend promptly while the accelerator is held", () => {
+  for (const id of ["gt3", "civicr", "mx5", "gtr"]) {
+    const car = new Car(spec(id), flat), input = keyboard();
+    car.place(1000, 0, 90 / 3.6);
+    input.k.gas = 1;
+    let previous = 0, entered, reversed;
+    for (let frame = 0; frame < 70; frame++) {
+      input.k.right = frame < 36;
+      input.k.left = frame >= 36;
+      driveFrame(input, car);
+      const heading = Math.atan2(-car.v[0], car.v[2]);
+      const angle = heading - previous;
+      const turnRate = Math.atan2(Math.sin(angle), Math.cos(angle)) * 60 * 180 / Math.PI;
+      previous = heading;
+      if (frame < 36 && turnRate > 10) entered ??= frame / 60;
+      if (frame >= 36 && turnRate < -10) reversed ??= (frame - 36) / 60;
+    }
+    assert.ok(entered <= 0.31, `${id} turns in promptly`);
+    assert.ok(reversed <= 0.32, `${id} changes the path within a third of a second`);
+  }
+});
+
 test("the handbrake initiates a slide the player can catch under throttle", () => {
   for (const [id, minimumSlide] of [["gt3", 11], ["civicr", 10.5]]) {
     const car = new Car(spec(id), flat), input = keyboard();

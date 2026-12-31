@@ -73,11 +73,18 @@ export class Input {
 
   steerTo(request, speed, dt, digital = false, hand = 0) {
     const sens = clamp(this.set.sens ?? 1, 0.35, 1.6);
+    const full = this.fullAssist;
     this.steerRequest = request;
     const dir = Math.sign(request);
-    this.turnHeld = digital && dir ? (dir === this.turnDir ? this.turnHeld : 0) + dt : 0;
+    if (!digital || !dir) this.turnHeld = 0;
+    else if (dir === this.turnDir) this.turnHeld += dt;
+    else {
+      // Carry a little of a committed turn into the next bend.
+      const countersteer = full && this.steer * dir < -0.18;
+      this.turnHeld = dt + (countersteer ? Math.min(0.2, Math.abs(this.steer) * 0.3) : 0);
+    }
     this.turnDir = dir;
-    if (this.fullAssist) return this.steerEasy(request, speed, dt, digital, sens, hand);
+    if (full) return this.steerEasy(request, speed, dt, digital, sens, hand);
 
     const fast = ease((speed - 18) / 31);
     const target = request * (1 - fast * (digital ? 0.52 : 0.28));
@@ -90,18 +97,18 @@ export class Input {
   }
 
   steerEasy(request, speed, dt, digital, sens, hand) {
-    // The tyres already limit wheel angle at speed. Keep taps light while
-    // giving a sustained turn enough travel to use the available grip.
+    // Build from the first press and ease into full travel. Taps start with
+    // a small request, while a held turn can use the tyres' available grip.
     const fast = ease((speed - 8) / 32);
     const lock = 1 - fast * 0.44;
-    // A handbrake turn is a deliberate manoeuvre, so build lock sooner.
-    const held = ease((this.turnHeld - 0.16 + hand * 0.12) / (0.34 - hand * 0.14));
-    const tap = 0.18 - fast * 0.045;
+    const turnTime = 0.48 + fast * 0.08 - hand * 0.23;
+    const held = ease(this.turnHeld / turnTime) ** 1.65;
+    const tap = 0.16 - fast * 0.048;
     const analog = clamp((Math.abs(request) - 0.055) / 0.945, 0, 1) ** 1.8;
     const target = Math.sign(request) * (digital ? tap + (lock - tap) * held : lock * analog);
     const unwinding = this.steer * target < 0 || Math.abs(target) < Math.abs(this.steer);
-    const response = digital ? 7 + held * 13 : 10 + analog * 10;
-    const rate = unwinding ? 20 : response * sens;
+    const response = digital ? 10 + held * 12 : 11 + analog * 11;
+    const rate = unwinding ? 24 : response * sens;
     this.steer += (target - this.steer) * (1 - Math.exp(-dt * rate));
     return this.steer;
   }
@@ -116,6 +123,7 @@ export class Input {
   read(dt, car, g = this.gamepad()) {
     const k = this.k, I = car.in;
     I.fullThrust = FULL_THRUST[this.set.assist ?? "easy"];
+    I.arcade = this.fullAssist;
     if (g) {
       const b = (i) => g.buttons[i]?.pressed;
       const used = Math.abs(g.axes[0]) > 0.14 || g.buttons.some((x) => x.pressed); if (used) this.use("pad");

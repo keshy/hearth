@@ -196,7 +196,8 @@ export class Stage {
     cam.position.y += this.gy;
     if (l.flag & 2 && Math.abs(l.lat) < l.half + 2) cam.position.y = Math.min(cam.position.y, l.y + 4.6);
     const ahead = far ? 6 : 5;
-    A.set(o.x + dx * ahead, o.y + 1.05 + pitch * ahead, o.z + dz * ahead);
+    const lead = this.input?.fullAssist && back > 0 && c.vf > 3 ? clamp(wrap(want - this.yaw) * 0.5 + c.w[1] * 0.10, -0.2, 0.2) : 0;
+    A.set(o.x + Math.sin(yaw + lead) * ahead, o.y + 1.05 + pitch * ahead, o.z + Math.cos(yaw + lead) * ahead);
     cam.up.set(0, 1, 0);
     cam.lookAt(A);
     const f = (far ? 57 : 58) + clamp(sp / 88, 0, 1) * 5;

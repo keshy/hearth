@@ -188,7 +188,8 @@ export class Car {
     const peakSlip = S.alpha * (1 + 0.5 * loose);
     const roadLock = Math.min(0.61, Math.atan((S.L * muG * 1.05) / Math.max(4, vf * vf)) + peakSlip * (A.steer > 0.5 ? 0.98 : 1.35));
     const lim = Math.min(0.65, roadLock + slideLock);
-    let want = -inp.steer * lim; // + is left, like the car's x
+    const requested = -inp.steer * lim; // + is left, like the car's x
+    let want = requested;
     if (vf > 6) {
       const beta = Math.atan2(vl, vf), free = 0.05; // sliding: steer into it
       const over = Math.sign(beta) * Math.max(0, Math.abs(beta) - free);
@@ -367,9 +368,13 @@ export class Car {
       const stability = A.stab * (1 - 0.72 * drifting);
       const poweredTurn = committed * gas * (1 - drifting);
       const yr = w[0] * ux + w[1] * uy + w[2] * uz;
-      const tgt = clamp((vf * Math.tan(clamp(this.steer, -lim, lim))) / (S.L * (1 + (vf / 38) ** 2 * 0.25)), -muG / Math.max(5, vf), muG / Math.max(5, vf));
-      const d = (tgt - yr) * stability * (2.6 + 5 * poweredTurn) * H; w[0] += ux * d; w[1] += uy * d; w[2] += uz * d;
-      const bl = vl * stability * (0.55 + poweredTurn * 0.45) * H; v[0] -= lx * bl; v[1] -= ly * bl; v[2] -= lz * bl;
+      // Full help starts the rotation sooner and settles the path through a
+      // change of direction. Handbrake slides taper back into that guidance.
+      const arcade = inp.arcade && vf > 5 ? (1 - drifting) * this.grip * (0.38 + 0.62 * committed) : 0;
+      const steerForYaw = lerp(clamp(this.steer, -lim, lim), requested, arcade * 0.25);
+      const tgt = clamp((vf * Math.tan(steerForYaw)) / (S.L * (1 + (vf / 38) ** 2 * 0.25)), -muG / Math.max(5, vf), muG / Math.max(5, vf));
+      const d = (tgt - yr) * stability * (2.6 + 5 * poweredTurn + 3.4 * arcade) * H; w[0] += ux * d; w[1] += uy * d; w[2] += uz * d;
+      const bl = vl * stability * (0.55 + poweredTurn * 0.45 + 1.15 * arcade) * H; v[0] -= lx * bl; v[1] -= ly * bl; v[2] -= lz * bl;
     }
     const damp = on ? 1 - 0.12 * H : 1 - 0.5 * H; w[0] *= damp; w[1] *= damp; w[2] *= damp;
     if (!on) { // in the air, a nudge to land wheels first
