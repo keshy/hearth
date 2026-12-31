@@ -1,5 +1,5 @@
 title: Waypoint
-description: A shared family relocation plan, guided by a collaborative team of cross-border advisors.
+description: Plan a family relocation with cross-border advisors, a shared checklist and a calendar.
 kind: static
 icon: /icon.svg
 tags: [family, relocation, planning]
@@ -8,28 +8,61 @@ capabilities: [llm]
 llm_per_10_minutes: 60
 background:
   module: js/worker.js
-  data: [profiles]
+  data: [profiles, p-*]
 api:
-  summary: Family relocation planning profiles, objectives, advisor conversations, calendar milestones and shared checklist.
+  summary: Compare relocation scenarios, read the advisor board and readiness, update milestones, or queue background research. Grants cover all Waypoint scenarios.
   data:
     profiles:
+      description: Original relocation profiles from the first Waypoint release.
+    p-*:
       name: relocationProfiles
-      description: Relocation scenarios keyed by profile id, including family context, source and destination, objectives, preferences, advisor conversations, milestones and tasks.
+      description: A relocation scenario at p-<id>, including family context, goals, milestones and advisor conversations.
   compute:
     overview:
       module: js/api.js
-      reads: [profiles]
-      description: Read relocation profiles, goals, advisor notes, calendar milestones and open checklist items.
+      reads: [profiles, p-*]
+      description: List relocation scenarios, dates, objectives, open milestones and pending research counts.
     profile:
       module: js/api.js
-      reads: [profiles]
-      description: Read one profile by id.
+      reads: [profiles, p-*]
+      description: Read one scenario, including the advisor board, calendar dates and approval issues.
       params:
-        id: {description: Relocation profile id, required: true}
+        id: {description: Relocation scenario ID from overview, required: true, pattern: '[a-z0-9-]{1,48}'}
   actions:
     saveProfile:
-      does: save or update a relocation profile
+      does: create and update relocation scenarios
       module: js/api.js
-      data: [profiles]
-      description: Saves an explicitly provided relocation profile and its plan data.
-      body: {type: object, required: [id, profile], properties: {id: {type: string}, profile: {type: object}}}
+      data: [profiles, p-*]
+      description: Create a scenario or patch supplied fields. Use only family-provided information. If tasks are included, they replace the checklist. Calendar approval is managed by the family in Waypoint.
+      body:
+        type: object
+        required: [id, profile]
+        properties:
+          id: {type: string, pattern: '^[a-z0-9-]{1,48}$'}
+          profile:
+            type: object
+            properties:
+              name: {type: string}
+              source: {type: string}
+              destination: {type: string}
+              year: {type: string}
+              moveDate: {type: string}
+              familyNotes: {type: string}
+              open: {type: string}
+              autoReview: {type: boolean}
+              family: {type: array, items: {type: object, properties: {name: {type: string}, role: {type: string}, notes: {type: string}}}}
+              objectives: {type: array, items: {type: string}}
+              preferences: {type: array, items: {type: string}}
+              tasks: {type: array, items: &milestone {type: object, properties: {id: {type: string}, title: {type: string}, owner: {type: string}, date: {type: string}, offset: {type: [integer, 'null'], description: Days relative to the move date}, after: {type: string, description: Prerequisite milestone ID}, detail: {type: string}, done: {type: boolean}}}}
+    askAdvisors:
+      does: queue advisor research
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Queue a question or a full plan review. Read profile to follow progress and see suggestions.
+      body: {type: object, required: [id], properties: {id: {type: string}, question: {type: string, maxLength: 1600}, review: {type: boolean}}}
+    saveMilestone:
+      does: add milestones and update checklist progress
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Add a milestone or patch an existing one by its ID. To mark it done send its ID and done true. Dates can be fixed or relative to the move.
+      body: {type: object, required: [id, milestone], properties: {id: {type: string}, milestone: *milestone}}

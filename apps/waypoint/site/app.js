@@ -1,21 +1,331 @@
-import { load, save } from './lib/data.js';
+import { calendarFile, drawId, isDate, planIssues, putTask, queue, readProfile, readyForResearch, reject, revise, updateDetails } from './js/plan.js';
+import { change, current, snapshot } from './js/store.js';
+import { advisors, board, calendar, compare, family, html, personRow, plan, switcher, taskForm } from './js/views.js';
+import { portalURL } from './lib/data.js';
 
-const seed={id:'primary',name:'My relocation',source:'',destination:'',year:'',status:'Exploring',family:[],objectives:[],messages:[],tasks:[],events:[],preferences:[],created:Date.now()};
-const allProfiles=await load('profiles',{primary:seed});let activeId=localStorage.getItem('waypoint-active')||Object.keys(allProfiles)[0]||'primary';let profile=allProfiles[activeId]||seed, tab=location.hash.split('/')[1]||'plan', busy=false;
-const view=document.querySelector('#view');
-const advisors=[['Finance','Financial advisor','Cash flow · accounts · retirement','₹'],['Tax','Tax advisor','Residency · treaty · filing','⌘'],['Education','Education consultant','School fit · admissions · transitions','✳'],['Work','Employment consultant','Role · market · work authorization','↗'],['Health','Medical advisor','Care continuity · insurance · records','✚'],['Community','Social life advisor','Belonging · language · daily life','♡']];
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function persist(){allProfiles[profile.id||activeId]=profile;await save('profiles',allProfiles)}
-function nav(){document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab))}
-function shell(){nav();let next=profile.tasks.filter(x=>!x.done).sort((a,b)=>(a.date||'').localeCompare(b.date||''))[0];return `<section class="welcome"><div><div class="eyebrow">FAMILY RELOCATION STUDIO <span class="live">● PRIVATE PLAN</span></div><h1>Make the move<br><em>feel possible.</em></h1><p class="lead">A thoughtful team for the decisions, research and real-world steps between here and there.</p><div class="route"><span>${esc(profile.source||'Your home country')}</span><b>→</b><span>${esc(profile.destination||'Your next home')}</span><i>${esc(profile.year||'Target year')}</i></div></div><div class="welcome-art"><div class="sun"></div><div class="hill h1"></div><div class="hill h2"></div><div class="path">✦</div></div></section><div class="stats"><div><small>TIME TO TARGET</small><strong>${profile.year?Math.max(0,Number(profile.year)-new Date().getFullYear())+' years':'Set your year'}</strong></div><div><small>FAMILY MEMBERS</small><strong>${profile.family.length||'Add your people'}</strong></div><div><small>OPEN MILESTONES</small><strong>${profile.tasks.filter(t=>!t.done).length}</strong></div><div><small>NEXT UP</small><strong>${next?esc(next.title):'Shape your plan'}</strong></div></div>`}
-function render(){let body='';if(tab==='plan')body=`${shell()}<div class="grid"><section class="card progress"><div class="section-head"><div><div class="eyebrow">YOUR NORTH STAR</div><h2>One family. One shared plan.</h2></div><button class="quiet" data-go="family">Edit the picture ↗</button></div><p class="muted">Your advisors use the whole family context and your goals together, so education, work, finances and wellbeing stay connected.</p><div class="steps"><div><b>01</b><strong>Tell your story</strong><span>Family, places, priorities</span></div><div><b>02</b><strong>Explore together</strong><span>Research, trade-offs, choices</span></div><div><b>03</b><strong>Move with clarity</strong><span>Dates, owners, milestones</span></div></div><button class="primary" data-go="family">Build your family picture</button></section><section class="card"><div class="eyebrow">UP NEXT</div><h2>Keep momentum gentle.</h2>${profile.tasks.filter(t=>!t.done).slice(0,3).map(t=>`<div class="taskrow"><span class="dot"></span><div><b>${esc(t.title)}</b><small>${esc(t.owner||'You')} · ${esc(t.date||'Date to decide')}</small></div></div>`).join('')||'<p class="muted">Your checklist will take shape as you share what matters and your advisor team researches the path.</p>'}<button class="quiet" data-go="calendar">Open your timeline →</button></section></div><section class="card teamstrip"><div><div class="eyebrow">YOUR ENABLER GROUP</div><h2>Six lenses, one conversation.</h2></div>${advisors.map(a=>`<div class="mini-advisor"><span>${a[3]}</span><b>${a[0]}</b></div>`).join('')}</section>`;
-else if(tab==='family')body=`<div class="pagehead"><div><div class="eyebrow">THE BIG PICTURE</div><h1>Family & goals</h1><p>Tell the team what your life looks like today and what you hope life can become.</p></div><button class="primary" id="save-family">Save family picture</button></div><div class="grid"><section class="card"><h2>Relocation profile</h2><div class="formgrid"><label>Profile name<input id="pname" value="${esc(profile.name)}"></label><label>Target year<input id="year" type="number" placeholder="e.g. 2029" value="${esc(profile.year)}"></label><label>Starting in<input id="source" placeholder="Country or city" value="${esc(profile.source)}"></label><label>Considering<input id="dest" placeholder="Country, city or undecided" value="${esc(profile.destination)}"></label></div><label class="wide">What’s still open?<textarea id="open" placeholder="Anything you are still figuring out about where, when, or how…">${esc(profile.open||'')}</textarea></label><h3>People in the move</h3><div class="people">${profile.family.map((p,i)=>`<div class="person">👤 <b>${esc(p.name)}</b><span>${esc(p.role)} · ${esc(p.notes)}</span><button data-remove="${i}">×</button></div>`).join('')||'<p class="muted">Add the people whose needs shape this decision.</p>'}</div><div class="addperson"><input id="person-name" placeholder="Name or role (e.g. child)"><input id="person-role" placeholder="Relationship / age"><input id="person-notes" placeholder="School, work, care, needs…"><button class="quiet" id="add-person">Add person</button></div></section><section class="card"><div class="eyebrow">WHAT IS PULLING YOU FORWARD?</div><h2>Objectives in your words</h2><p class="muted">Add hopes, concerns and practical constraints. Your advisors can ask follow-up questions and map dependencies.</p><textarea id="objective-input" placeholder="For example: find a school where the kids can settle quickly; live closer to aging parents; rebuild a connection to home…"></textarea><button id="add-objective" class="primary">Add objective</button><div class="objectives">${profile.objectives.map((o,i)=>`<article><span>✦</span><p>${esc(o)}</p><button data-objective="${i}">×</button></article>`).join('')||'<p class="muted">Your priorities will appear here.</p>'}</div><div class="note">Your information is stored in this app’s private data area. Share only what helps your planning.</div></section></div>`;
-else if(tab==='advisors') body=`<div class="pagehead"><div><div class="eyebrow">THE ENABLER GROUP</div><h1>Think it through, together.</h1><p>Ask one question. The right advisors weigh in, surface dependencies and help you choose a next step.</p></div><span class="collab">● Team workspace</span></div><div class="advisors">${advisors.map(a=>`<article class="advisor"><span class="avatar">${a[3]}</span><div><h3>${a[1]}</h3><p>${a[2]}</p></div><span class="ready">Ready when you are</span></article>`).join('')}</div><section class="card conversation"><div class="section-head"><div><div class="eyebrow">SHARED ADVISOR BOARD</div><h2>All voices, one evolving answer.</h2></div><span class="pill">${profile.messages.length} notes</span></div><div class="messages">${profile.messages.map(m=>`<article class="message ${m.role==='you'?'from-you':''}"><b>${esc(m.role==='you'?'You':m.role)}</b><p>${esc(m.text)}</p>${m.sources?.length?`<small>Research links: ${m.sources.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>`).join(' · ')}</small>`:''}</article>`).join('')||'<div class="empty"><span>✧</span><h3>Start with what’s on your mind.</h3><p>The team will use your family picture, objectives and profile context in its response.</p></div>'}</div><form id="ask" class="ask"><textarea id="question" placeholder="Ask your advisor team anything…" required></textarea><button class="primary" ${busy?'disabled':''}>${busy?'Thinking…':'Ask the team ↗'}</button></form><small class="disclaimer">Planning support only. Ask qualified professionals to confirm legal, tax, medical and financial decisions.</small></section>`;
-else body=`<div class="pagehead"><div><div class="eyebrow">WORK BACK FROM YOUR MOVE</div><h1>Calendar & checklist</h1><p>Milestones turn a distant possibility into dates your family can discuss and revise.</p></div><button class="quiet" id="export">Export .ics ↗</button></div><div class="grid"><section class="card"><div class="section-head"><h2>Shared milestones</h2><button class="quiet" id="add-task">＋ Add milestone</button></div><div class="timeline">${profile.tasks.length?profile.tasks.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')).map((t,i)=>`<div class="timeline-item"><input type="checkbox" data-done="${i}" ${t.done?'checked':''}><div><b>${esc(t.title)}</b><p>${esc(t.owner||'Owner to assign')} · ${esc(t.date||'Date to decide')}</p>${t.detail?`<small>${esc(t.detail)}</small>`:''}</div><button data-del-task="${i}">×</button></div>`).join(''):'<div class="empty"><span>▦</span><h3>Your move, mapped in reverse.</h3><p>Capture a first milestone. As the team learns more, the checklist can be reworked around new dependencies.</p></div>'}</div></section><section class="card"><div class="eyebrow">CALENDAR CONNECTION</div><h2>One source of truth</h2><p class="muted">Keep working dates here while your plan is in progress. Export an iCalendar file when the milestones are ready to share with your personal calendar.</p><div class="note">Calendar exports are snapshots. Updates in Waypoint won’t silently change your personal calendar.</div><h3>How planning works</h3><p class="muted">Dates are proposed with an owner and reason. Dependencies and uncertainty stay visible. Your approval is the signal to export.</p></section></div>`;
-if(tab==='plan')body=`<div class="profileswitch"><label>RELOCATION SCENARIO <select id="profile-select">${Object.values(allProfiles).map(p=>`<option value="${esc(p.id)}" ${p.id===activeId?'selected':''}>${esc(p.name||p.id)}</option>`).join('')}</select></label><button class="quiet" id="new-profile">＋ Compare another path</button></div>`+body;view.innerHTML=body;wire()}
-function wire(){document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>location.hash='/'+b.dataset.go);document.querySelector('#profile-select')?.addEventListener('change',e=>{activeId=e.target.value;profile=allProfiles[activeId];localStorage.setItem('waypoint-active',activeId);render()});document.querySelector('#new-profile')?.addEventListener('click',async()=>{let name=prompt('Name this relocation scenario:');if(!name?.trim())return;let id=`path-${crypto.randomUUID().slice(0,8)}`;profile={...structuredClone(seed),id,name:name.trim()};activeId=id;allProfiles[id]=profile;localStorage.setItem('waypoint-active',id);await persist();location.hash='/family';render()});document.querySelector('#save-family')?.addEventListener('click',async()=>{Object.assign(profile,{name:document.querySelector('#pname').value,year:document.querySelector('#year').value,source:document.querySelector('#source').value,destination:document.querySelector('#dest').value,open:document.querySelector('#open').value});await persist();toast('Family picture saved');render()});document.querySelector('#add-person')?.addEventListener('click',async()=>{let name=document.querySelector('#person-name').value.trim();if(!name)return;profile.family.push({name,role:document.querySelector('#person-role').value,notes:document.querySelector('#person-notes').value});await persist();render()});document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{profile.family.splice(+b.dataset.remove,1);await persist();render()});document.querySelector('#add-objective')?.addEventListener('click',async()=>{let v=document.querySelector('#objective-input').value.trim();if(v){profile.objectives.push(v);await persist();render()}});document.querySelectorAll('[data-objective]').forEach(b=>b.onclick=async()=>{profile.objectives.splice(+b.dataset.objective,1);await persist();render()});document.querySelector('#ask')?.addEventListener('submit',ask);document.querySelector('#add-task')?.addEventListener('click',addTask);document.querySelectorAll('[data-done]').forEach(b=>b.onchange=async()=>{profile.tasks[+b.dataset.done].done=b.checked;await persist();render()});document.querySelectorAll('[data-del-task]').forEach(b=>b.onclick=async()=>{profile.tasks.splice(+b.dataset.delTask,1);await persist();render()});document.querySelector('#export')?.addEventListener('click',exportICS)}
-async function ask(e){e.preventDefault();const q=document.querySelector('#question').value.trim();if(!q)return;profile.messages.push({id:crypto.randomUUID(),role:'you',text:q,pending:true,at:Date.now()});await persist();render()}
-async function addTask(){let title=prompt('Milestone or checklist item?');if(!title?.trim())return;let date=prompt('Target date (YYYY-MM-DD), or leave blank to decide later:')||'';let owner=prompt('Owner (family member or advisor):')||'You';profile.tasks.push({title:title.trim(),date,owner,done:false});await persist();render()}
-function exportICS(){let escICS=s=>String(s).replace(/([,;])/g,'\\$1').replace(/\n/g,'\\n');let events=profile.tasks.filter(t=>t.date&&/^\d{4}-\d\d-\d\d$/.test(t.date)).map(t=>`BEGIN:VEVENT\r\nUID:${crypto.randomUUID()}@waypoint\r\nDTSTAMP:${new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')}\r\nDTSTART;VALUE=DATE:${t.date.replaceAll('-','')}\r\nSUMMARY:${escICS(t.title)}\r\nDESCRIPTION:${escICS(`Owner: ${t.owner||'Unassigned'}`)}\r\nEND:VEVENT`).join('\r\n');let blob=new Blob([`BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Waypoint//Relocation planner//EN\r\n${events}\r\nEND:VCALENDAR`],{type:'text/calendar'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='waypoint-milestones.ics';a.click();URL.revokeObjectURL(a.href)}
-let toastTimer;function toast(s){let t=document.querySelector('#toast');t.textContent=s;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,2400)}
-window.addEventListener('hashchange',()=>{tab=location.hash.split('/')[1]||'plan';render()});render();
+const view = document.querySelector('#view');
+const scenario = document.querySelector('#scenario');
+const dialog = document.querySelector('#editor');
+const notice = document.querySelector('#notice');
+const tabs = { plan, family, advisors, calendar };
+const today = () => new Date().toISOString().slice(0, 7);
+let all = [], p, tab, month, editing, saving = false, ready = false;
+document.querySelector('#portal').href = portalURL;
+
+function status(message = '', error = false) {
+  notice.textContent = message;
+  notice.classList.toggle('error', error);
+  notice.hidden = !message;
+}
+
+function render() {
+  tab = location.hash.slice(2).split('/')[0];
+  if (!Object.hasOwn(tabs, tab) && tab !== 'compare') tab = 'plan';
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.hash === '#/' + tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.title = 'Waypoint · ' + ({ plan: 'Plan', family: 'Family & goals', advisors: 'Advisor board',
+    calendar: 'Calendar & checklist', compare: 'Compare' })[tab];
+  scenario.innerHTML = switcher(p, all);
+  view.innerHTML = tab === 'compare' ? compare(all) : tabs[tab](p, month);
+}
+
+function useProfile(next) {
+  const index = all.findIndex(item => item.id === next.id);
+  if (index === -1) all.push(next);
+  else all[index] = next;
+  p = next;
+  localStorage.setItem('waypoint-active', next.id);
+}
+
+async function persist(mutate, message = 'Saved.') {
+  const id = p.id;
+  useProfile(await change(id, mutate, p));
+  status(message);
+}
+
+async function operate(action, form) {
+  if (saving) return;
+  saving = true;
+  const controls = form ? [...form.querySelectorAll('button:not([disabled])')] : [];
+  for (const control of controls) control.disabled = true;
+  const formError = form?.querySelector('.form-error');
+  if (formError) formError.hidden = true;
+  try { await action(); }
+  catch (error) {
+    if (formError) {
+      formError.textContent = error.message;
+      formError.hidden = false;
+    } else status(error.message, true);
+  } finally {
+    for (const control of controls) control.disabled = false;
+    saving = false;
+  }
+}
+
+async function submitFamily(form) {
+  const values = Object.fromEntries(new FormData(form));
+  values.autoReview = form.elements.autoReview.checked;
+  values.family = [...form.querySelectorAll('.person')].map(entry => ({
+    id: entry.dataset.id || drawId(),
+    name: entry.querySelector('[name=personName]').value,
+    role: entry.querySelector('[name=personRole]').value,
+    notes: entry.querySelector('[name=personNotes]').value,
+  }));
+  for (const field of ['objectives', 'preferences']) values[field] = values[field].split(/\n/);
+  const oldDate = p.moveDate;
+  await persist(draft => {
+    const before = JSON.stringify(draft);
+    updateDetails(draft, values);
+    if (JSON.stringify(draft) !== before) revise(draft);
+  }, 'Family and goals saved.');
+  if (oldDate !== p.moveDate && isDate(p.moveDate)) month = p.moveDate.slice(0, 7);
+}
+
+function newScenario() {
+  dialog.innerHTML = `<form id="scenario-form">
+    <h2 id="dialog-title">New relocation scenario</h2>
+    <label>Scenario name<input name="name" required maxlength="80" placeholder="For example, Bengaluru in 2028"></label>
+    <label class="check"><input name="copy" type="checkbox" checked> Copy family, objectives and preferences from ${html(p.name)}</label>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary">Create scenario</button></div>
+  </form>`;
+  dialog.showModal();
+}
+
+function showTask(task, origin) {
+  editing = { id: task?.id, origin };
+  dialog.innerHTML = taskForm(p, task, Boolean(origin));
+  dialog.showModal();
+}
+
+async function submitTask(form) {
+  const fields = Object.fromEntries(new FormData(form));
+  const { id, origin } = editing;
+  const target = id || drawId();
+  const offset = fields.basis === 'offset' && fields.offset !== '' ? Number(fields.offset) : null;
+  await persist(draft => {
+    const existing = draft.tasks.find(t => t.id === id);
+    if (id && !existing) reject('This milestone has been removed.');
+    const turn = origin && draft.messages.find(m => m.id === origin.turn);
+    const proposal = turn?.proposals?.find(item => item.id === origin.id);
+    if (origin && (!proposal || proposal.applied || turn.revision !== draft.revision)) {
+      reject('The plan changed since this suggestion. Request a fresh review.');
+    }
+    putTask(draft, { id: target, title: fields.title, owner: fields.owner,
+      date: fields.basis === 'date' ? fields.date : '', offset, after: fields.after, detail: fields.detail });
+    revise(draft);
+    if (proposal) {
+      proposal.applied = true;
+      turn.revision = draft.revision;
+    }
+  }, 'Milestone saved.');
+  dialog.close();
+}
+
+function proposalEditor(button) {
+  const turn = p.messages.find(m => m.id === button.dataset.turn);
+  const item = turn?.proposals?.find(proposal => proposal.id === button.dataset.id);
+  if (!item || item.applied || turn.revision !== p.revision) reject('This suggestion is no longer current.');
+  const task = p.tasks.find(t => t.id === item.existingId);
+  showTask({ ...task, ...item, id: task?.id }, { turn: turn.id, id: item.id });
+}
+
+function download() {
+  const blob = new Blob([calendarFile(p)], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'waypoint-' + p.id + '.ics';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function openScenario(id) {
+  const next = await current(id) || all.find(item => item.id === id);
+  if (!next) reject('This scenario no longer exists.');
+  useProfile(next);
+  month = isDate(p.moveDate) ? p.moveDate.slice(0, 7) : today();
+  status();
+}
+
+const actions = {
+  new: newScenario,
+  close: () => dialog.close(),
+  'person-add': () => {
+    const people = document.querySelector('#people');
+    if (people.children.length >= 20) reject('You can add up to 20 people per scenario.');
+    people.insertAdjacentHTML('beforeend', personRow());
+    people.lastElementChild.querySelector('input').focus();
+  },
+  'person-remove': button => button.closest('.person').remove(),
+  'scenario-open': async button => {
+    await openScenario(button.dataset.id);
+    location.hash = '/plan';
+  },
+  review: async () => {
+    if (!readyForResearch(p)) reject('Set the starting place, destination and target year in Family & goals first.');
+    await persist(draft => queue(draft, 'Review our relocation plan. Work back from the move and suggest the next milestones and dates.', 'review'), 'Plan review queued.');
+    render();
+  },
+  retry: async button => {
+    await persist(draft => {
+      const m = draft.messages.find(item => item.id === button.dataset.id);
+      if (!m || !['failed', 'superseded'].includes(m.state)) reject('This conversation is no longer available to retry.');
+      queue(draft, m.text, m.kind);
+    }, 'Research queued again.');
+    render();
+  },
+  forget: async button => {
+    if (!confirm('Remove this conversation and its advisor reports?')) return;
+    await persist(draft => {
+      draft.messages = draft.messages.filter(item => item.id !== button.dataset.id || item.state === 'queued');
+    }, 'Conversation removed.');
+    render();
+  },
+  reply: button => {
+    const message = p.messages.find(m => m.id === button.dataset.turn);
+    const box = document.querySelector('#question');
+    box.value = 'Following up on “' + (message?.clarification || '').slice(0, 500) + '”\n';
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  },
+  'task-add': () => showTask(),
+  'task-edit': button => {
+    const task = p.tasks.find(item => item.id === button.dataset.id);
+    if (task) showTask(task);
+  },
+  'task-remove': async () => {
+    if (!confirm('Remove this milestone from the checklist and calendar?')) return;
+    await persist(draft => {
+      draft.tasks = draft.tasks.filter(t => t.id !== editing.id);
+      revise(draft);
+    }, 'Milestone removed.');
+    dialog.close();
+    render();
+  },
+  proposal: proposalEditor,
+  remember: async button => {
+    await persist(draft => {
+      const turn = draft.messages.find(m => m.id === button.dataset.turn);
+      const value = turn?.memory?.[Number(button.dataset.index)];
+      if (!value || turn.revision !== draft.revision) reject('This suggestion is no longer current.');
+      if (draft.preferences.includes(value)) return;
+      if (draft.preferences.length >= 20) reject('Edit your saved preferences to make room.');
+      draft.preferences.push(value);
+      revise(draft);
+      turn.revision = draft.revision;
+    }, 'Saved to your scenario preferences.');
+    render();
+  },
+  approve: async () => {
+    await persist(draft => {
+      const issues = planIssues(draft);
+      if (issues.length) reject(issues[0]);
+      draft.approvedRevision = draft.revision;
+    }, 'Calendar approved.');
+    render();
+  },
+  export: async () => {
+    const next = await current(p.id);
+    if (next) useProfile(next);
+    download();
+  },
+  'month-today': () => { month = today(); render(); },
+  'month-move': () => { month = p.moveDate.slice(0, 7); render(); },
+  'month-prev': () => browseMonth(-1),
+  'month-next': () => browseMonth(1),
+};
+
+function browseMonth(delta) {
+  const value = new Date(month + '-01T00:00:00Z');
+  value.setUTCMonth(value.getUTCMonth() + delta);
+  month = value.toISOString().slice(0, 7);
+  render();
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!ready || !button || !Object.hasOwn(actions, button.dataset.action)) return;
+  operate(() => actions[button.dataset.action](button), button.closest('form'));
+});
+
+document.addEventListener('submit', event => {
+  const form = event.target;
+  if (!['family-form', 'ask', 'scenario-form', 'task-form'].includes(form.id)) return;
+  event.preventDefault();
+  operate(async () => {
+    if (form.id === 'family-form') await submitFamily(form);
+    if (form.id === 'ask') {
+      const text = form.elements.question.value;
+      await persist(draft => queue(draft, text, 'question'), 'Question queued.');
+    }
+    if (form.id === 'task-form') await submitTask(form);
+    if (form.id === 'scenario-form') {
+      const id = drawId();
+      const details = form.elements.copy.checked ?
+        { source: p.source, family: p.family, familyNotes: p.familyNotes, objectives: p.objectives, preferences: p.preferences } : {};
+      useProfile(await change(id, draft => updateDetails(draft, { ...details, name: form.elements.name.value })));
+      month = today();
+      dialog.close();
+      status('Scenario created.');
+      location.hash = '/family';
+    }
+    render();
+    if (form.id === 'ask') document.querySelector('#question')?.focus();
+  }, form);
+});
+
+document.addEventListener('change', event => {
+  const control = event.target;
+  if (control.id === 'scenario-select') {
+    operate(async () => { await openScenario(control.value); render(); });
+  }
+  if (control.name === 'basis') {
+    for (const label of dialog.querySelectorAll('[data-basis]')) label.hidden = label.dataset.basis !== control.value;
+  }
+  if (control.dataset.task) {
+    const done = control.checked;
+    operate(async () => {
+      try {
+        await persist(draft => {
+          const task = draft.tasks.find(item => item.id === control.dataset.task);
+          if (!task) reject('This milestone has been removed.');
+          task.done = done;
+        });
+      } finally { render(); }
+    });
+  }
+});
+
+window.addEventListener('hashchange', () => { if (ready) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBoard(); });
+
+async function refreshBoard() {
+  if (!ready || document.hidden || tab !== 'advisors' || saving || dialog.open) return;
+  const id = p.id;
+  try {
+    const next = await current(id);
+    const container = document.querySelector('#board');
+    if (next && !saving && p.id === id && container && !dialog.open && JSON.stringify(next) !== JSON.stringify(p)) {
+      const open = [...container.querySelectorAll('details[open]')].map(item => item.dataset.turn);
+      useProfile(next);
+      container.innerHTML = board(p);
+      for (const item of container.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
+    }
+  } catch { /* Keep the conversation open during a brief outage. */ }
+}
+
+try {
+  all = await snapshot();
+  p = all.find(item => item.id === localStorage.getItem('waypoint-active')) || all[0] || readProfile({}, drawId());
+  if (!all.length) all.push(p);
+  month = isDate(p.moveDate) ? p.moveDate.slice(0, 7) : today();
+  ready = true;
+  render();
+  setInterval(refreshBoard, 4000);
+} catch (error) {
+  status(error.message, true);
+  view.innerHTML = '<p>Reload Waypoint to try again.</p>';
+}

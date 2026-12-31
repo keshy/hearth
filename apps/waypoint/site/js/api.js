@@ -1,13 +1,58 @@
+import {
+  approved, clip, milestoneDate, planIssues, profileKey, profilesIn, putTask,
+  queue, readProfile, reject, revise, storedProfile, updateDetails, validId,
+} from './plan.js';
+
+function find(data, id) {
+  return storedProfile(data, id) || reject('No relocation scenario with that ID.', 404);
+}
+
 export function overview(_params, data) {
-  return Object.values(data.profiles || {}).filter(Boolean).map((p) => ({ id:p.id, name:p.name, source:p.source, destination:p.destination, year:p.year, objectives:p.objectives||[], family:p.family||[], openTasks:(p.tasks||[]).filter(t=>!t.done), events:p.events||[], updated:p.updated||null }));
+  return profilesIn(data).map(p => ({
+    id: p.id, name: p.name, source: p.source, destination: p.destination, year: p.year,
+    moveDate: p.moveDate, objectives: p.objectives, approved: approved(p),
+    openTasks: p.tasks.filter(task => !task.done).map(task => ({ ...task, date: milestoneDate(p, task) })),
+    pendingQuestions: p.messages.filter(m => m.state === 'queued').length,
+  }));
 }
-export function profile({id}, data) {
-  const p=(data.profiles||{})[id];
-  if(!p) throw Object.assign(new Error(`no relocation profile ${id}`),{status:404});
-  return p;
+
+export function profile({ id }, data) {
+  const p = find(data, id);
+  return { ...p, approved: approved(p), issues: planIssues(p),
+    tasks: p.tasks.map(task => ({ ...task, scheduledDate: milestoneDate(p, task) })) };
 }
-export function saveProfile({id,profile}, data, _who, now=Date.now()) {
-  if(!/^[a-z0-9-]{1,48}$/.test(id)) throw Object.assign(new Error('id must use lowercase letters, digits and dashes'),{status:400});
-  if(!profile || typeof profile!=='object' || Array.isArray(profile)) throw Object.assign(new Error('profile must be an object'),{status:400});
-  return {profiles:{...(data.profiles||{}),[id]:{...profile,id,updated:now}}};
+
+const result = (p, answer) => ({ save: { [profileKey(p.id)]: p }, answer });
+
+export function saveProfile({ id, profile: input }, data, _who = {}, now = Date.now()) {
+  if (!validId(id)) reject('Use 1 to 48 lowercase letters, digits or dashes for the ID.');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) reject('Provide a profile object.');
+  const p = storedProfile(data, id) || readProfile({}, id);
+  updateDetails(p, input);
+  if (input.tasks !== undefined) {
+    if (!Array.isArray(input.tasks) || input.tasks.length > 60) reject('Provide up to 60 milestones.');
+    p.tasks = input.tasks.map(task => ({ id: task?.id })).filter(task => validId(task.id));
+    if (new Set(p.tasks.map(task => task.id)).size !== p.tasks.length) reject('Milestone IDs must be unique.');
+    for (const task of input.tasks) {
+      if (!task || typeof task !== 'object' || Array.isArray(task)) reject('Each milestone must be an object.');
+      putTask(p, task);
+    }
+  }
+  revise(p, now);
+  return result(p, { id, revision: p.revision });
+}
+
+export function askAdvisors({ id, question, review }, data, _who = {}, now = Date.now()) {
+  const p = find(data, id);
+  const turn = queue(p, clip(question, 1600) || (review ? 'Review our plan and propose dated milestones.' : ''),
+    review === true ? 'review' : 'question', now);
+  return result(p, { id, turn: turn.id, state: turn.state });
+}
+
+export function saveMilestone({ id, milestone }, data, _who = {}, now = Date.now()) {
+  const p = find(data, id);
+  if (!milestone || typeof milestone !== 'object' || Array.isArray(milestone)) reject('Provide a milestone object.');
+  const task = putTask(p, milestone);
+  if (Object.keys(milestone).some(key => !['id', 'done'].includes(key))) revise(p, now);
+  return result(p, { id, milestone: task, revision: p.revision });
 }
