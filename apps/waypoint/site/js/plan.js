@@ -23,19 +23,24 @@ export function shift(date, days) {
 }
 
 export function readProfile(p, id) {
+  const messages = list(p?.messages).filter(Boolean);
+  const runs = list(p?.runs).length ? p.runs : messages.filter(m => m.kind === 'review').map(m => ({
+    ...m, state: m.state === 'answered' ? 'legacy' : m.state, checklist: [],
+  }));
   return {
     name: 'My relocation', source: '', destination: '', year: '', moveDate: '',
-    open: '', familyNotes: '', autoReview: false, revision: 0, approvedRevision: null,
+    open: '', familyNotes: '', autoReview: false, revision: 0, approvedRevision: null, checklistRunId: null,
     ...p, id,
     family: list(p?.family).map((person, i) => ({ id: 'person-' + i, ...person })),
     objectives: [...list(p?.objectives)],
     preferences: [...list(p?.preferences)],
     tasks: list(p?.tasks).map((task, i) => ({ id: 'task-' + i, ...task })),
-    messages: list(p?.messages).filter(Boolean).map((m, i) => m.pending && !m.kind ? {
+    runs: runs.map(run => ({ ...run, rounds: { ...run.rounds }, responses: { ...run.responses } })),
+    messages: messages.filter(m => m.kind !== 'review').map((m, i) => m.pending && !m.kind ? {
       ...m, id: 'legacy-' + i, pending: false, kind: 'question', state: 'failed',
       rounds: {}, text: clip(m.text, 1600),
     } : { ...m, ...(m.rounds && { rounds: { ...m.rounds } }),
-      ...(m.proposals && { proposals: list(m.proposals).map(item => ({ ...item })) }) }),
+      ...(m.responses && { responses: { ...m.responses } }) }),
   };
 }
 
@@ -91,31 +96,50 @@ export function planIssues(profile) {
 
 export const approved = profile => profile.approvedRevision === profile.revision && !planIssues(profile).length;
 
-export function revise(profile, now = Date.now(), review = true) {
+export function revise(profile, now = Date.now(), runAfterEdit = false) {
   profile.revision++;
   profile.approvedRevision = null;
-  if (review && profile.autoReview && readyForResearch(profile)) {
-    for (const message of profile.messages) {
-      if (message.kind === 'review' && message.state === 'queued') message.state = 'superseded';
-    }
-    queue(profile, 'Review the plan after our latest edits. Prioritize changes to dates, owners and dependencies.', 'review', now, true);
+  for (const run of profile.runs) {
+    if (run.state === 'queued') run.state = 'superseded';
   }
+  if (runAfterEdit && profile.autoReview && readyForResearch(profile)) startRun(profile, '', now, true);
 }
 
 export const readyForResearch = p => Boolean(p.source && p.destination && p.year);
-export function queue(profile, question, kind, now = Date.now(), automatic = false) {
+const full = p => JSON.stringify(p).length > 54000;
+
+export function queue(profile, question, now = Date.now()) {
   const text = clip(question, 1600);
   if (!text) reject('Enter a question for the advisors.');
-  if (kind === 'review' && !readyForResearch(profile)) reject('Set the starting place, destination and target year first.');
-  if (profile.messages.filter(m => m.state === 'queued').length >= 3 ||
-      JSON.stringify(profile).length > 54000) {
-    if (automatic) return null;
+  if (profile.messages.filter(m => m.state === 'queued').length >= 3 || full(profile)) {
     reject('Wait for pending work or clear finished conversations to make room.');
   }
-  const message = { id: drawId(now), role: 'you', kind, state: 'queued',
+  const message = { id: drawId(now), role: 'you', kind: 'question', state: 'queued',
     text, at: now, revision: profile.revision, rounds: {} };
   profile.messages.push(message);
   return message;
+}
+
+export const latestRun = profile => profile.runs.at(-1);
+export const checklistRun = profile => profile.runs.find(run => run.id === profile.checklistRunId);
+
+export function startRun(profile, note = '', now = Date.now(), automatic = false) {
+  if (!readyForResearch(profile)) reject('Set the starting place, destination and target year in Family & goals first.');
+  const text = clip(note, 1600);
+  const current = latestRun(profile);
+  if (current?.state === 'queued' && current.revision === profile.revision && (!text || current.text === text)) return current;
+  // Keep recent attempts and the run that produced the current checklist.
+  profile.runs = profile.runs.filter((run, index) =>
+    index >= profile.runs.length - 1 || run.id === profile.checklistRunId);
+  if (full(profile)) {
+    if (automatic) return null;
+    reject('Clear finished advisor conversations to make room for a scenario run.');
+  }
+  if (current?.state === 'queued') current.state = 'superseded';
+  const run = { id: drawId(now), state: 'queued', text,
+    at: now, revision: profile.revision, rounds: {} };
+  profile.runs.push(run);
+  return run;
 }
 
 export function updateDetails(profile, input) {
@@ -164,9 +188,79 @@ export function putTask(profile, input) {
   if (task.after && (task.after === id || !profile.tasks.some(t => t.id === task.after))) reject('Choose another milestone as the dependency.');
   const cleaned = { id, title, owner: clip(task.owner, 100), date: task.offset != null ? '' : task.date || '',
     offset: task.offset ?? null, after: task.after || '', detail: clip(task.detail, 600), done: Boolean(task.done) };
+  if (previous?.originRunId) {
+    cleaned.originRunId = previous.originRunId;
+    cleaned.userEdited = Boolean(previous.userEdited) ||
+      ['title', 'owner', 'date', 'offset', 'after', 'detail'].some(field => cleaned[field] !== (previous[field] ?? (field === 'offset' ? null : '')));
+  }
   if (index >= 0) profile.tasks[index] = cleaned;
   else profile.tasks.push(cleaned);
   return cleaned;
+}
+
+// Publish a scenario run as one checklist. An advisor can replace its own
+// open work, while family edits, completed work and their prerequisites stay.
+export function publishChecklist(profile, run, output) {
+  const old = new Map(profile.tasks.map(task => [task.id, task]));
+  const keep = new Map();
+  for (const task of old.values()) {
+    if (task.originRunId && !task.userEdited && !task.done) continue;
+    let item = task;
+    while (item && !keep.has(item.id)) {
+      keep.set(item.id, item);
+      item = old.get(item.after);
+    }
+  }
+  const label = title => clip(title, 140).toLowerCase().replace(/\s+/g, ' ');
+  const oldTitles = new Map(profile.tasks.map(task => [label(task.title), task]));
+  const items = new Map(keep);
+  const refs = new Map();
+  const pending = [];
+  let matched = 0;
+  for (const [index, row] of list(output).slice(0, 24).entries()) {
+    const title = clip(row?.title, 140), owner = clip(row?.owner, 100);
+    if (!title || !owner || (validId(row.key) && refs.has(row.key))) continue;
+    const titleKey = label(title);
+    const previous = old.get(row.existingId) || oldTitles.get(titleKey);
+    const id = previous?.id || 'run-' + run.id + '-' + index;
+    const duplicate = [...items.values()].find(task => label(task.title) === titleKey);
+    if (duplicate || items.has(id)) {
+      if (validId(row.key)) refs.set(row.key, (duplicate || items.get(id)).id);
+      matched++;
+      continue;
+    }
+    if (items.size === 60) continue;
+    const date = isDate(row.date) ? row.date : '';
+    const offset = !date && Number.isInteger(row.offset) && Math.abs(row.offset) <= 3650 ? row.offset : null;
+    const task = { id, title, owner, date, offset, detail: clip(row.detail, 320), done: false,
+      after: '', originRunId: run.id };
+    items.set(id, task);
+    if (validId(row.key)) refs.set(row.key, id);
+    pending.push({ task, after: row.after });
+  }
+  if (!pending.length && !matched) return false;
+  for (const { task, after } of pending) {
+    const prerequisite = refs.get(after) || after;
+    if (!items.has(prerequisite)) continue;
+    let ancestor = items.get(prerequisite);
+    const seen = new Set([task.id]);
+    while (ancestor && !seen.has(ancestor.id)) {
+      seen.add(ancestor.id);
+      ancestor = items.get(ancestor.after);
+    }
+    if (!ancestor) task.after = prerequisite;
+  }
+  const current = [...items.values()];
+  // Compare operational fields only. Another run can affirm the same plan.
+  const schedule = tasks => tasks.map(({ originRunId, userEdited, ...item }) => item)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (JSON.stringify(schedule(profile.tasks)) !== JSON.stringify(schedule(current))) {
+    profile.approvedRevision = null;
+  }
+  profile.tasks = current;
+  profile.checklistRunId = run.id;
+  run.checklist = current.map(task => ({ ...task, scheduledDate: milestoneDate(profile, task) }));
+  return true;
 }
 
 function icsText(value) {

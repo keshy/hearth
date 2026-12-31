@@ -1,4 +1,4 @@
-import { calendarFile, drawId, isDate, planIssues, putTask, queue, readProfile, readyForResearch, reject, revise, updateDetails } from './js/plan.js';
+import { calendarFile, drawId, isDate, latestRun, planIssues, putTask, queue, readProfile, reject, revise, startRun, updateDetails } from './js/plan.js';
 import { change, current, snapshot } from './js/store.js';
 import { advisors, board, calendar, compare, family, html, personRow, plan, switcher, taskForm } from './js/views.js';
 import { portalURL } from './lib/data.js';
@@ -11,6 +11,7 @@ const tabs = { plan, family, advisors, calendar };
 const today = () => new Date().toISOString().slice(0, 7);
 let all = [], p, tab, month, editing, saving = false, ready = false;
 let interactions = 0, comparedAt = 0;
+let discussionDraft = '';
 document.querySelector('#portal').href = portalURL;
 
 function status(message = '', error = false) {
@@ -30,6 +31,13 @@ function render() {
     calendar: 'Calendar & checklist', compare: 'Compare' })[tab];
   scenario.innerHTML = switcher(p, all);
   view.innerHTML = tab === 'compare' ? compare(all) : tabs[tab](p, month);
+  if (tab === 'advisors' && discussionDraft) {
+    const question = document.querySelector('#question');
+    question.value = discussionDraft;
+    discussionDraft = '';
+    question.focus();
+    question.setSelectionRange(question.value.length, question.value.length);
+  }
 }
 
 function useProfile(next) {
@@ -80,7 +88,7 @@ async function submitFamily(form) {
   await persist(draft => {
     const before = JSON.stringify(draft);
     updateDetails(draft, values);
-    if (JSON.stringify(draft) !== before) revise(draft);
+    if (JSON.stringify(draft) !== before) revise(draft, Date.now(), true);
   }, 'Family and goals saved.');
   if (oldDate !== p.moveDate && isDate(p.moveDate)) month = p.moveDate.slice(0, 7);
 }
@@ -96,42 +104,38 @@ function newScenario() {
   dialog.showModal();
 }
 
-function showTask(task, origin) {
-  editing = { id: task?.id, origin };
-  dialog.innerHTML = taskForm(p, task, Boolean(origin));
+function showTask(task) {
+  editing = { id: task?.id };
+  dialog.innerHTML = taskForm(p, task);
   dialog.showModal();
 }
 
 async function submitTask(form) {
   const fields = Object.fromEntries(new FormData(form));
-  const { id, origin } = editing;
+  const { id } = editing;
   const target = id || drawId();
   const offset = fields.basis === 'offset' && fields.offset !== '' ? Number(fields.offset) : null;
   await persist(draft => {
     const existing = draft.tasks.find(t => t.id === id);
     if (id && !existing) reject('This milestone has been removed.');
-    const turn = origin && draft.messages.find(m => m.id === origin.turn);
-    const proposal = turn?.proposals?.find(item => item.id === origin.id);
-    if (origin && (!proposal || proposal.applied || turn.revision !== draft.revision)) {
-      reject('The plan changed since this suggestion. Request a fresh review.');
-    }
     putTask(draft, { id: target, title: fields.title, owner: fields.owner,
       date: fields.basis === 'date' ? fields.date : '', offset, after: fields.after, detail: fields.detail });
     revise(draft);
-    if (proposal) {
-      proposal.applied = true;
-      turn.revision = draft.revision;
-    }
   }, 'Milestone saved.');
   dialog.close();
 }
 
-function proposalEditor(button) {
-  const turn = p.messages.find(m => m.id === button.dataset.turn);
-  const item = turn?.proposals?.find(proposal => proposal.id === button.dataset.id);
-  if (!item || item.applied || turn.revision !== p.revision) reject('This suggestion is no longer current.');
-  const task = p.tasks.find(t => t.id === item.existingId);
-  showTask({ ...task, ...item, id: task?.id }, { turn: turn.id, id: item.id });
+function runUpdate(button) {
+  const note = p.messages.find(m => m.id === button.dataset.id)?.scenarioUpdate;
+  if (!note) reject('This discussion has no scenario update.');
+  dialog.innerHTML = `<form id="run-form">
+    <h2 id="dialog-title">Run scenario with this update</h2>
+    <label>What should the next run account for?<textarea name="note" required maxlength="1600" rows="4">${html(note)}</textarea></label>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="actions"><button type="button" data-action="close">Cancel</button>
+      <button class="primary" type="submit">Run scenario</button></div>
+  </form>`;
+  dialog.showModal();
 }
 
 function download() {
@@ -166,16 +170,22 @@ const actions = {
     await openScenario(button.dataset.id);
     location.hash = '/plan';
   },
-  review: async () => {
-    if (!readyForResearch(p)) reject('Set the starting place, destination and target year in Family & goals first.');
-    await persist(draft => queue(draft, 'Review our relocation plan. Work back from the move and suggest the next milestones and dates.', 'review'), 'Plan review queued.');
+  run: async () => {
+    await persist(draft => startRun(draft), 'Scenario run queued.');
     render();
+  },
+  'run-update': runUpdate,
+  'discuss-run': () => {
+    const decision = latestRun(p)?.clarification;
+    if (!decision) return;
+    discussionDraft = 'From the scenario run: “' + decision + '”\n';
+    location.hash = '/advisors';
   },
   retry: async button => {
     await persist(draft => {
       const m = draft.messages.find(item => item.id === button.dataset.id);
       if (!m || !['failed', 'superseded'].includes(m.state)) reject('This conversation is no longer available to retry.');
-      queue(draft, m.text, m.kind);
+      queue(draft, m.text);
     }, 'Research queued again.');
     render();
   },
@@ -207,7 +217,6 @@ const actions = {
     dialog.close();
     render();
   },
-  proposal: proposalEditor,
   remember: async button => {
     await persist(draft => {
       const turn = draft.messages.find(m => m.id === button.dataset.turn);
@@ -255,13 +264,18 @@ document.addEventListener('click', event => {
 
 document.addEventListener('submit', event => {
   const form = event.target;
-  if (!['family-form', 'ask', 'scenario-form', 'task-form'].includes(form.id)) return;
+  if (!['family-form', 'ask', 'scenario-form', 'task-form', 'run-form'].includes(form.id)) return;
   event.preventDefault();
   operate(async () => {
     if (form.id === 'family-form') await submitFamily(form);
     if (form.id === 'ask') {
       const text = form.elements.question.value;
-      await persist(draft => queue(draft, text, 'question'), 'Question queued.');
+      await persist(draft => queue(draft, text), 'Question queued.');
+    }
+    if (form.id === 'run-form') {
+      await persist(draft => startRun(draft, form.elements.note.value), 'Scenario run queued.');
+      dialog.close();
+      location.hash = '/plan';
     }
     if (form.id === 'task-form') await submitTask(form);
     if (form.id === 'scenario-form') {
@@ -328,23 +342,25 @@ async function refreshResearch() {
     } catch { /* Leave the last comparison visible during a brief outage. */ }
     return;
   }
-  await refreshBoard();
+  await refreshScenario();
 }
 
-async function refreshBoard() {
-  if (!ready || document.hidden || tab !== 'advisors' || saving || dialog.open) return;
+async function refreshScenario() {
+  if (!['plan', 'calendar', 'advisors'].includes(tab)) return;
   const id = p.id, started = interactions;
+  const route = tab;
   try {
     const next = await current(id);
-    const container = document.querySelector('#board');
-    if (next && !saving && p.id === id && container && !dialog.open &&
-        started === interactions && JSON.stringify(next) !== JSON.stringify(p)) {
-      const open = [...container.querySelectorAll('details[open]')].map(item => item.dataset.turn);
-      useProfile(next);
+    if (!next || saving || p.id !== id || dialog.open || started !== interactions ||
+        route !== tab || JSON.stringify(next) === JSON.stringify(p)) return;
+    const open = [...view.querySelectorAll('details[open]')].map(item => item.dataset.turn);
+    useProfile(next);
+    if (route === 'advisors') {
+      const container = document.querySelector('#board');
       container.innerHTML = board(p);
-      for (const item of container.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
-    }
-  } catch { /* Keep the conversation open during a brief outage. */ }
+    } else render();
+    for (const item of view.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
+  } catch { /* Keep the last saved view during a brief outage. */ }
 }
 
 try {

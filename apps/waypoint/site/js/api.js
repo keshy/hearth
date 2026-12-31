@@ -1,6 +1,6 @@
 import {
-  approved, clip, milestoneDate, planIssues, profileKey, profilesIn, putTask,
-  queue, readProfile, reject, revise, storedProfile, updateDetails, validId,
+  approved, latestRun, milestoneDate, planIssues, profileKey, profilesIn, putTask,
+  queue, readProfile, reject, revise, startRun, storedProfile, updateDetails, validId,
 } from './plan.js';
 
 function find(data, id) {
@@ -13,6 +13,8 @@ export function overview(_params, data) {
     moveDate: p.moveDate, objectives: p.objectives, approved: approved(p),
     openTasks: p.tasks.filter(task => !task.done).map(task => ({ ...task, date: milestoneDate(p, task) })),
     pendingQuestions: p.messages.filter(m => m.state === 'queued').length,
+    checklistRunId: p.checklistRunId,
+    latestRun: latestRun(p) ? { id: latestRun(p).id, state: latestRun(p).state } : null,
   }));
 }
 
@@ -38,15 +40,24 @@ export function saveProfile({ id, profile: input }, data, _who = {}, now = Date.
       putTask(p, task);
     }
   }
-  revise(p, now);
+  revise(p, now, input.tasks === undefined);
   return result(p, { id, revision: p.revision });
 }
 
 export function askAdvisors({ id, question, review }, data, _who = {}, now = Date.now()) {
   const p = find(data, id);
-  const turn = queue(p, clip(question, 1600) || (review ? 'Review our plan and propose dated milestones.' : ''),
-    review === true ? 'review' : 'question', now);
+  if (review === true) {
+    const run = startRun(p, question, now);
+    return result(p, { id, turn: run.id, run: run.id, state: run.state });
+  }
+  const turn = queue(p, question, now);
   return result(p, { id, turn: turn.id, state: turn.state });
+}
+
+export function runScenario({ id, note }, data, _who = {}, now = Date.now()) {
+  const p = find(data, id);
+  const run = startRun(p, note, now);
+  return result(p, { id, run: run.id, state: run.state });
 }
 
 export function saveMilestone({ id, milestone }, data, _who = {}, now = Date.now()) {

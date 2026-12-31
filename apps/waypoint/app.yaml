@@ -55,11 +55,17 @@ api:
               preferences: {type: array, items: {type: string}}
               tasks: {type: array, items: &milestone {type: object, properties: {id: {type: string}, title: {type: string}, owner: {type: string}, date: {type: string}, offset: {type: [integer, 'null'], description: Days relative to the move date}, after: {type: string, description: Prerequisite milestone ID}, detail: {type: string}, done: {type: boolean}}}}
     askAdvisors:
-      does: queue advisor research
+      does: ask the advisor team a question
       module: js/api.js
       data: [profiles, p-*]
-      description: Queue a question or a full plan review. Read profile to follow progress and see suggestions.
-      body: {type: object, required: [id], properties: {id: {type: string}, question: {type: string, maxLength: 1600}, review: {type: boolean}}}
+      description: Queue a conversation with the advisors. Answers appear in the advisor board. The legacy review flag queues a scenario run instead.
+      body: {type: object, required: [id], properties: {id: {type: string}, question: {type: string, maxLength: 1600}, review: {type: boolean, description: Legacy alias for runScenario}}}
+    runScenario:
+      does: run relocation research and generate the shared checklist
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Queue a scenario run that publishes the checklist and dates as a single draft. Read profile for the run state and checklist.
+      body: {type: object, required: [id], properties: {id: {type: string}, note: {type: string, maxLength: 1600}}}
     saveMilestone:
       does: add milestones and update checklist progress
       module: js/api.js

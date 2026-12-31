@@ -1,10 +1,11 @@
-import { approved, disciplines, milestoneDate, planIssues, timeline } from './plan.js';
-import { publicSources } from './worker.js';
+import { approved, checklistRun, disciplines, latestRun, milestoneDate, planIssues, readyForResearch, timeline } from './plan.js';
+import { consultations, publicSources } from './worker.js';
 
 export const html = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const runFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const dateLabel = date => date ? format.format(new Date(date)) : 'Date to decide';
 const checked = value => value ? ' checked' : '';
 const selected = value => value ? ' selected' : '';
@@ -24,17 +25,79 @@ export function plan(p) {
     <div class="route">${path(p)}</div>
     <h1>${html(p.name)}</h1>
     <p>${p.moveDate ? dateLabel(p.moveDate) : (html(p.year) || 'Choose a target year to start planning.')}</p>
-    <div class="actions"><a href="#/family" class="button primary">Edit family &amp; goals</a>
+    <div class="actions"><a href="#/family" class="button">Edit family &amp; goals</a>
       <a href="#/advisors" class="button">Open advisor board</a></div>
   </section>
+  ${runPanel(p)}
   <div class="overview">
     <section class="panel"><h2>Next milestones</h2>
-      ${tasks ? `<ul class="milestone-summary">${tasks}</ul>` : '<p>Plan milestones for schools, work, care and the move itself.</p>'}
+      ${tasks ? `<ul class="milestone-summary">${tasks}</ul>` : '<p>Open milestones appear here after the scenario run.</p>'}
       <a href="#/calendar">Open checklist &amp; calendar →</a></section>
     <section class="panel"><h2>Relocation goals</h2>
       ${p.objectives.length ? `<ul>${p.objectives.map(o => `<li>${html(o)}</li>`).join('')}</ul>` : '<p>Add what your family wants the move to accomplish.</p>'}
       <p class="status">${approved(p) ? 'Calendar approved' : 'Plan in progress'} · ${open.length} open of ${p.tasks.length} milestones</p></section>
   </div>`;
+}
+
+function reports(entry) {
+  return Object.entries(disciplines).filter(([key]) => entry.rounds?.[key]).map(([key, label]) => {
+    const note = entry.rounds[key];
+    return `<section class="report"><h4>${label}</h4><p class="copy">${html(note.text)}</p>${sources(note.sources)}</section>`;
+  }).join('');
+}
+
+function discussion(entry, isRun = false) {
+  const exchanges = consultations(entry, isRun);
+  if (!exchanges.length) return '';
+  return `<details data-turn="${html(entry.id)}-exchange"><summary>Advisor discussion</summary>
+    ${exchanges.map(({ to, questions }) => `<section class="report">
+      ${questions.map(({ from, question }) => `<h4>${html(from)} to ${disciplines[to]}</h4><p class="copy">${html(question)}</p>`).join('')}
+      ${entry.responses?.[to] ? `<h4>${disciplines[to]} replies</h4><p class="copy">${html(entry.responses[to].text)}</p>` :
+        '<p class="status">Waiting for a reply</p>'}</section>`).join('')}</details>`;
+}
+
+function checklistStatus(p) {
+  const run = checklistRun(p);
+  if (!run?.completed) return p.tasks.length ? 'Existing milestones' : 'Waiting for the first scenario run';
+  const date = runFormat.format(new Date(run.completed));
+  return 'From the ' + date + ' scenario run' + (run.revision === p.revision ? '' : ' · Plan edited since that run');
+}
+
+function researchStatus(entry, isRun = false) {
+  const reportCount = Object.keys(entry.rounds || {}).length;
+  if (reportCount < 6) return 'Research in progress · ' + reportCount + ' of 6 reports returned';
+  return consultations(entry, isRun).some(({ to }) => !entry.responses?.[to]) ?
+    'Advisors are discussing their findings' : 'Team is preparing the result';
+}
+
+function runPanel(p) {
+  const run = latestRun(p);
+  const ready = readyForResearch(p);
+  const pending = run?.state === 'queued';
+  const note = !run ? 'Run this scenario to generate its shared checklist and calendar dates.' :
+    pending ? researchStatus(run, true) :
+    run.state === 'completed' ? checklistStatus(p) :
+    run.state === 'needs_input' ? 'The run needs a family decision before it can publish a checklist.' :
+    run.state === 'failed' ? 'The run could not publish a checklist. You can try again.' :
+    run.state === 'legacy' ? 'Run the scenario to publish a checklist from the research.' :
+    'The scenario changed while research was running. Start another run to use the latest details.';
+  const notes = run ? reports(run) : '';
+  return `<section class="panel scenario-run">
+    <div class="section-head"><h2>Scenario run</h2>
+      ${ready ? `<button class="primary" type="button" data-action="run"${pending ? ' disabled' : ''}>
+        ${pending ? 'Running scenario…' : 'Run scenario'}</button>` :
+        '<a class="button" href="#/family">Set route and target year</a>'}</div>
+    <p class="status" role="status">${html(note)}</p>
+    ${pending && checklistRun(p) ? `<p class="muted">${html(checklistStatus(p))}.</p>` : ''}
+    ${run?.text ? `<p class="copy"><strong>Run focus</strong> · ${html(run.text)}</p>` : ''}
+    ${run?.answer ? `<p class="copy">${html(run.answer)}</p>` : ''}
+    ${run?.clarification ? `<div class="clarification"><strong>Decision for your family</strong>
+      <p>${html(run.clarification)}</p>
+      <button type="button" data-action="discuss-run">Discuss with advisors</button></div>` : ''}
+    ${notes ? `<details data-turn="${html(run.id)}"><summary>Research and sources</summary>${notes}</details>` : ''}
+    ${run ? discussion(run, true) : ''}
+    ${checklistRun(p) ? '<a href="#/calendar">Open scenario checklist →</a>' : ''}
+  </section>`;
 }
 
 export function family(p) {
@@ -55,7 +118,7 @@ export function family(p) {
     <section class="panel"><h2>Objectives &amp; preferences</h2>
       <label>Relocation objectives<textarea name="objectives" rows="6" maxlength="6500" placeholder="One per line. For example, move closer to aging parents.">${html(p.objectives.join('\n'))}</textarea></label>
       <label>What advisors should remember<textarea name="preferences" rows="6" maxlength="6500" placeholder="One per line. For example, avoid changing schools midyear.">${html(p.preferences.join('\n'))}</textarea></label>
-      <label class="check"><input type="checkbox" name="autoReview"${checked(p.autoReview)}> Ask advisors to review after plan details change</label>
+      <label class="check"><input type="checkbox" name="autoReview"${checked(p.autoReview)}> Run the scenario after family details or goals change</label>
       <p class="muted">People with access to Hearth on your home network can open this app. Advisor requests use Hearth’s AI service. Use roles or initials and keep identity numbers, medical records and account details out of the plan.</p>
       <button class="primary" type="submit">Save family &amp; goals</button>
     </section></form>`;
@@ -74,8 +137,8 @@ export function personRow(p = {}) {
 }
 
 export function advisors(p) {
-  return `<div class="section-head page-title"><h1>Advisor board</h1><button type="button" data-action="review">Request plan review</button></div>
-    <p class="muted">The six disciplines review your scenario separately. The team then reconciles their findings and asks you about unresolved choices.</p>
+  return `<h1>Advisor board</h1>
+    <p class="muted">Discuss your scenario with the advisor team. If something changes, you can use the discussion to update the plan with a new scenario run.</p>
     <div class="disciplines" aria-label="Disciplines">${Object.values(disciplines).map(d => `<span>${d}</span>`).join('')}</div>
     <section id="board" aria-label="Conversations">${board(p)}</section>
     <form id="ask" class="panel composer">
@@ -91,30 +154,21 @@ function sources(values) {
 }
 
 export function board(p) {
-  if (!p.messages.length) return '<div class="panel empty">Ask a question or request a review to start your advisor board.</div>';
+  if (!p.messages.length) return '<div class="panel empty">Ask the advisors a question about this scenario.</div>';
   return p.messages.map(m => {
     if (!m.kind) return `<article class="panel thread"><h3>${html(m.role === 'you' ? 'You' : m.role)}</h3>
       <p class="copy">${html(m.text)}</p>${sources(m.sources)}</article>`;
     const stale = m.revision !== p.revision;
-    const notes = Object.entries(disciplines).filter(([key]) => m.rounds?.[key]).map(([key, label]) => {
-      const note = m.rounds[key];
-      return `<section class="report"><h4>${label}</h4><p class="copy">${html(note.text)}</p>${sources(note.sources)}</section>`;
-    }).join('');
-    const proposals = (m.proposals || []).map(item => `<div class="proposal">
-      <strong>${html(item.title)}</strong><p>${html(item.owner || 'Owner to decide')} ·
-      ${item.offset == null ? dateLabel(item.date) : html(Math.abs(item.offset) + ' days ' + (item.offset < 0 ? 'before' : 'after') + ' the move')}</p>
-      <p>${html(item.detail)}</p>
-      ${item.applied ? '<span class="status">Added to checklist</span>' : stale ? '' :
-      `<button type="button" data-action="proposal" data-turn="${html(m.id)}" data-id="${html(item.id)}">${item.existingId ? 'Review change' : 'Review milestone'}</button>`}</div>`).join('');
-    const progress = Object.values(m.rounds || {}).filter(note => !note.error).length;
-    const state = m.state === 'queued' ? 'In progress · ' + progress + ' of 6 advisor reports ready' :
+    const notes = reports(m);
+    const state = m.state === 'queued' ? researchStatus(m) :
       m.state === 'failed' ? 'The team could not finish this answer.' :
       m.state === 'superseded' ? 'The plan changed while this request was open.' :
       stale ? 'Based on an earlier version of this plan.' : 'Team response ready';
     return `<article class="panel thread">
-      <div class="section-head"><h3>${m.kind === 'review' ? 'Plan review' : 'You'}</h3><span class="status">${html(state)}</span></div>
+      <div class="section-head"><h3>You</h3><span class="status">${html(state)}</span></div>
       <p class="copy">${html(m.text)}</p>
       ${notes ? `<details data-turn="${html(m.id)}"><summary>Advisor reports and sources</summary>${notes}</details>` : ''}
+      ${discussion(m)}
       ${m.answer ? `<section class="team"><h4>Team recommendation</h4><p class="copy">${html(m.answer)}</p></section>` : ''}
       ${m.clarification ? `<div class="clarification"><strong>Decision for your family</strong><p>${html(m.clarification)}</p>
          <button type="button" data-action="reply" data-turn="${html(m.id)}">Reply to this question</button></div>` : ''}
@@ -123,7 +177,9 @@ export function board(p) {
           ${p.preferences.includes(value) ? '<span class="status">Saved to preferences</span>' :
           `<button type="button" data-action="remember" data-turn="${html(m.id)}" data-index="${index}">Remember this</button>`}
         </div>`).join('')}</div>` : ''}
-      ${proposals ? `<div class="proposals"><h4>Suggested checklist changes</h4>${proposals}</div>` : ''}
+      ${m.scenarioUpdate ? `<div class="clarification"><strong>Scenario update</strong>
+        <p class="copy">${html(m.scenarioUpdate)}</p>
+        <button type="button" data-action="run-update" data-id="${html(m.id)}">Use in a scenario run</button></div>` : ''}
       <div class="actions">
         ${['failed', 'superseded'].includes(m.state) ? `<button type="button" data-action="retry" data-id="${html(m.id)}">Try again</button>` : ''}
         ${m.state !== 'queued' ? `<button type="button" data-action="forget" data-id="${html(m.id)}">Remove conversation</button>` : ''}
@@ -147,7 +203,8 @@ export function calendar(p, month) {
       ${due.map(t => `<button type="button" data-action="task-edit" data-id="${html(t.id)}" title="${html(t.title)}">${html(t.title)}</button>`).join('')}</div>`;
   }
   return `<div class="section-head page-title"><h1>Calendar &amp; checklist</h1>
-    <button type="button" data-action="task-add" class="primary">Add milestone</button></div>
+    ${tasks.length || checklistRun(p) ? '<button type="button" data-action="task-add">Add milestone</button>' :
+      '<a class="button primary" href="#/plan">Go to scenario run</a>'}</div>
     <div class="calendar-layout">
       <section class="panel"><div class="section-head">
         <h2>${monthFormat.format(first)}</h2>
@@ -166,12 +223,13 @@ export function calendar(p, month) {
         </div></section>
     </div>
     <section class="panel checklist"><h2>Shared checklist</h2>
+      <p class="status">${html(checklistStatus(p))}.</p>
       ${tasks.length ? tasks.map(t => `<div class="task${t.done ? ' done' : ''}">
         <label><input type="checkbox" data-task="${html(t.id)}"${checked(t.done)}><span><strong>${html(t.title)}</strong>
         <small>${html(t.owner || 'Unassigned')} · ${dateLabel(milestoneDate(p, t))}</small>
         ${t.after ? `<small>After ${html(p.tasks.find(item => item.id === t.after)?.title || 'removed milestone')}</small>` : ''}</span></label>
         <button type="button" data-action="task-edit" data-id="${html(t.id)}" aria-label="Edit ${html(t.title)}">Edit</button>
-      </div>`).join('') : '<p>Add a milestone by date or by the number of days before the move.</p>'}
+      </div>`).join('') : '<p>The scenario run will put its milestones and dates here.</p>'}
     </section>`;
 }
 
@@ -183,9 +241,10 @@ export function compare(all) {
     ['Open decisions', p => html(p.open || 'None recorded')],
     ['Milestones', p => html(p.tasks.filter(t => t.done).length + ' of ' + p.tasks.length + ' complete')],
     ['Next date', p => dateLabel(timeline(p).filter(t => !t.done).map(t => milestoneDate(p, t)).find(Boolean))],
-    ['Advisor work', p => {
-      const last = [...p.messages].reverse().find(m => m.answer && m.revision === p.revision);
-      return html(last?.answer || 'Team recommendation pending');
+    ['Scenario research', p => {
+      const run = latestRun(p);
+      return html(run?.state === 'queued' ? 'Scenario run in progress' :
+        run?.answer || checklistRun(p)?.answer || 'No scenario results yet');
     }],
     ['Calendar', p => approved(p) ? 'Approved' : 'Draft'],
   ];
@@ -198,9 +257,9 @@ export function compare(all) {
     </tbody></table></div>`;
 }
 
-export function taskForm(p, task = {}, proposal = false) {
+export function taskForm(p, task = {}) {
   return `<form id="task-form">
-    <h2 id="dialog-title">${proposal ? 'Review suggested milestone' : task.id ? 'Edit milestone' : 'Add milestone'}</h2>
+    <h2 id="dialog-title">${task.id ? 'Edit milestone' : 'Add milestone'}</h2>
     <label>Milestone<input required maxlength="140" name="title" value="${html(task.title)}"></label>
     <label>Owner<input maxlength="100" name="owner" value="${html(task.owner)}" placeholder="A family member or advisor"></label>
     <label>Date basis<select name="basis">${option('date', 'Fixed date', task.offset == null)}${option('offset', 'Relative to move day', task.offset != null)}</select></label>
@@ -212,7 +271,7 @@ export function taskForm(p, task = {}, proposal = false) {
     <label>Notes<textarea name="detail" maxlength="600" rows="3">${html(task.detail)}</textarea></label>
     <p class="form-error" role="alert" hidden></p>
     <div class="actions">
-      ${task.id && !proposal ? '<button type="button" data-action="task-remove">Remove</button>' : ''}
+      ${task.id ? '<button type="button" data-action="task-remove">Remove</button>' : ''}
       <button type="button" data-action="close">Cancel</button><button class="primary">Save milestone</button>
     </div>
   </form>`;

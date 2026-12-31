@@ -83,6 +83,9 @@ li + li { margin-top: .3rem; }
   overflow-wrap: anywhere;
 }
 .panel p:last-child { margin-bottom: 0; }
+.scenario-run { margin-bottom: 1rem; }
+.scenario-run details { margin: .75rem 0; }
+.scenario-run > a { display: inline-block; margin-top: .45rem; }
 .milestone-summary { padding: 0; margin: 0 0 .85rem; list-style: none; }
 .milestone-summary li { padding: .5rem 0; border-bottom: 1px solid var(--line); }
 .milestone-summary span { display: block; color: var(--muted); font-size: .82rem; }
