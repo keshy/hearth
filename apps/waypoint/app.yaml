@@ -1,0 +1,35 @@
+title: Waypoint
+description: A shared family relocation plan, guided by a collaborative team of cross-border advisors.
+kind: static
+icon: /icon.svg
+tags: [family, relocation, planning]
+output: site
+capabilities: [llm]
+llm_per_10_minutes: 60
+background:
+  module: js/worker.js
+  data: [profiles]
+api:
+  summary: Family relocation planning profiles, objectives, advisor conversations, calendar milestones and shared checklist.
+  data:
+    profiles:
+      name: relocationProfiles
+      description: Relocation scenarios keyed by profile id, including family context, source and destination, objectives, preferences, advisor conversations, milestones and tasks.
+  compute:
+    overview:
+      module: js/api.js
+      reads: [profiles]
+      description: Read relocation profiles, goals, advisor notes, calendar milestones and open checklist items.
+    profile:
+      module: js/api.js
+      reads: [profiles]
+      description: Read one profile by id.
+      params:
+        id: {description: Relocation profile id, required: true}
+  actions:
+    saveProfile:
+      does: save or update a relocation profile
+      module: js/api.js
+      data: [profiles]
+      description: Saves an explicitly provided relocation profile and its plan data.
+      body: {type: object, required: [id, profile], properties: {id: {type: string}, profile: {type: object}}}
