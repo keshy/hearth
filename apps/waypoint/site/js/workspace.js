@@ -2,6 +2,7 @@ import { approved, approvedPlan, clip, draftChanges, draftRun, milestoneDate, pl
 import { activeDecision } from './workflow.js';
 import { publicSources } from './model.js';
 import { calendar, checklist, html, runPanel } from './views.js';
+import { milestoneTimeline } from './milestones.js';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const dateLabel = date => date ? dateFormat.format(new Date(date)) : 'Unscheduled';
@@ -166,7 +167,7 @@ function draftPreview(p, draft) {
   const listItems = (items, text) => items.length ?
     `<div><h3>${text} <small>${items.length}</small></h3><ul>${items.map(task =>
       `<li><strong>${html(task.title)}</strong> · ${html(task.owner)} · ${dateLabel(milestoneDate(p, task))}</li>`).join('')}</ul></div>` : '';
-  return `<section class="panel draft-preview"><div class="section-head"><h2>Review changes</h2>
+  return `<section class="panel draft-preview" id="plan-draft" tabindex="-1"><div class="section-head"><h2>Review changes</h2>
     <span class="status">${fresh ? 'Ready for review' : 'Out of date'}</span></div>
     ${draft.answer ? `<details><summary>Why these changes?</summary><p>${html(draft.answer)}</p></details>` : ''}
     ${fresh ? `<div class="plan-diff">${listItems(changes.added, 'Added')}
@@ -186,7 +187,7 @@ export function planPage(p, month, mode) {
   const issues = planIssues(p);
   if (activeDecision(p)) issues.unshift('Resolve the open family decision.');
   const heading = `<div class="section-head page-title"><h1>Relocation plan</h1>
-    <nav class="view-switch" aria-label="Plan view">${nav('plan', 'Checklist', mode === 'plan')}${nav('calendar', 'Calendar', mode === 'calendar')}
+    <nav class="view-switch" aria-label="Plan view">${nav('plan', 'Timeline', mode === 'plan')}${nav('calendar', 'Calendar', mode === 'calendar')}
       ${previous ? nav('approved', 'Approved version', mode === 'approved') : ''}</nav></div>`;
   if (mode === 'approved' && previous) {
     const version = { ...p, ...previous };
@@ -196,15 +197,19 @@ export function planPage(p, month, mode) {
       <ul class="work-list">${timeline(version).map(task => `<li><strong>${html(task.title)}</strong>
         <span>${html(task.owner)} · ${dateLabel(milestoneDate(version, task))}</span></li>`).join('')}</ul></section>`;
   }
-  return heading + `${draft ? draftPreview(p, draft) : ''}
-    <div class="plan-layout"><div>${mode === 'calendar' ? calendar(p, month) : checklist(p)}</div>
-    <section class="panel approval"><h2>Approval &amp; export</h2>
+  const approval = `<section class="panel approval"><h2>Approval &amp; export</h2>
       ${previous ? `<p>Approved plan · ${dateLabel(previous.moveDate)}${previous.at ? ' · Approved ' + dateLabel(previous.at) : ''}</p>
         <button type="button" data-action="export">Export approved calendar (.ics)</button>` :
         '<p>Approve the working plan to export its dates.</p>'}
       ${!approved(p) && issues.length && p.tasks.length ? `<ul class="issues">${issues.map(issue => `<li>${html(issue)}</li>`).join('')}</ul>` : ''}
       ${p.tasks.length && !approved(p) && !issues.length ? '<button type="button" class="primary" data-action="approve">Approve working plan</button>' : ''}
-    </section></div>`;
+    </section>`;
+  if (mode === 'calendar') {
+    return heading + `${draft ? draftPreview(p, draft) : ''}
+      <div class="plan-layout">${calendar(p, month)}${approval}</div>`;
+  }
+  return heading + `<div class="plan-stack">${milestoneTimeline(p, draft)}${checklist(p)}
+    ${draft ? draftPreview(p, draft) : ''}${approval}</div>`;
 }
 
 export function comparePage(all) {

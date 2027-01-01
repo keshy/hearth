@@ -4,7 +4,8 @@ import { acceptPlanDraft, answerDecision, askAdvisors, overview, profile, runSce
 import { approvePlan, calendarFile, isDate, planIssues, publishChecklist, putTask, readProfile, revise, shift, startRun, timeline, updateDetails } from '../site/js/plan.js';
 import { appendQuestion, chatEntries, newQuestion } from '../site/js/chat.js';
 import { board } from '../site/js/views.js';
-import { comparePage, progressPanel } from '../site/js/workspace.js';
+import { comparePage, planPage, progressPanel } from '../site/js/workspace.js';
+import { milestoneTimeline } from '../site/js/milestones.js';
 import { activeDecision, syncPlanning } from '../site/js/workflow.js';
 import { finish, next } from '../site/js/worker.js';
 import { publicSources } from '../site/js/model.js';
@@ -179,6 +180,42 @@ test('Progress distinguishes waiting, actively checking and a draft ready to rev
   p.runs = [{ id: 'new-draft', revision: p.revision, state: 'completed' }];
   p.draftRunId = 'new-draft';
   assert.match(progressPanel(p, 'overview', []), /Draft ready.*Review changes/);
+});
+
+test('Plan leads with the saved milestone dates and keeps the checklist below it', () => {
+  const p = fixture();
+  putTask(p, { id: 'after', title: 'Unpack', owner: 'Parent', date: '2028-09-02' });
+  putTask(p, { id: 'before', title: 'Request school records', owner: 'Parent', offset: -90, done: true });
+  putTask(p, { id: 'unknown', title: 'Pick a carrier', owner: 'Parent' });
+  p.runs = [{ id: 'current-draft', state: 'completed', revision: p.revision,
+    checklist: [{ id: 'suggested', title: 'Draft-only task', date: '2028-06-01' }] }];
+  p.draftRunId = 'current-draft';
+  const chart = milestoneTimeline(p, p.runs[0]);
+  assert.ok(chart.indexOf('Request school records') < chart.indexOf('Move day'));
+  assert.ok(chart.indexOf('Move day') < chart.indexOf('Unpack'));
+  assert.match(chart, /datetime="2028-06-02"/);
+  assert.match(chart, /milestone-done">Done/);
+  assert.match(chart, /1 milestone needs a date/);
+  assert.doesNotMatch(chart, /Pick a carrier|Draft-only task/);
+  const page = planPage(p, '2028-08', 'plan');
+  assert.ok(page.indexOf('id="milestone-heading"') < page.indexOf('id="plan-checklist"'));
+  assert.ok(page.indexOf('id="plan-checklist"') < page.indexOf('id="plan-draft"'));
+  assert.match(page, /Pick a carrier/);
+});
+
+test('a first draft can show relative milestones without an invented move date', () => {
+  const p = readProfile({ year: '2028' }, 'draft-test');
+  const draft = { revision: 0, checklist: [
+    { id: 'before', title: 'Before the move', offset: -30 },
+    { id: 'later', title: 'After the move', offset: 1 },
+  ] };
+  const chart = milestoneTimeline(p, draft);
+  assert.match(chart, /Draft timeline/);
+  assert.match(chart, /30 days before/);
+  assert.match(chart, /1 day after/);
+  assert.match(chart, /Date to set/);
+  assert.doesNotMatch(chart, /task-edit|datetime=/);
+  assert.doesNotMatch(milestoneTimeline(p, { ...draft, revision: -1 }), /Draft timeline/);
 });
 
 test('chat can get the next free slot during a scenario run', () => {

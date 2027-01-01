@@ -236,3 +236,110 @@ dialog .actions { margin-top: .9rem; justify-content: flex-end; }
   .scenario-progress { margin-inline: -.85rem; padding-inline: .85rem; }
   .scenario-progress .button, .scenario-progress button { padding-inline: .62rem; }
 }
+
+.plan-stack { display: grid; gap: 1rem; }
+.plan-stack > .checklist, .plan-stack > .draft-preview { margin: 0; }
+.milestone-timeline .section-head { margin-bottom: .8rem; }
+.milestone-timeline #milestone-heading + .status { margin: .3rem 0 0; }
+.milestone-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(13rem, 1fr);
+  list-style: none;
+  margin: .6rem 0 0;
+  padding: .5rem 0 .4rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+.milestone-track:focus-visible { outline-offset: 2px; }
+.milestone-group {
+  position: relative;
+  padding: .82rem .7rem 0;
+  border-top: 2px solid var(--line);
+  scroll-snap-align: start;
+}
+.milestone-group + .milestone-group { margin-block-start: 0; }
+.milestone-group::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  inset-inline-start: .75rem;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--card);
+}
+.milestone-group.has-move::before {
+  top: -8px;
+  width: 14px;
+  height: 14px;
+}
+.milestone-group h3 { margin: 0 0 .5rem; }
+.milestone-group ul { margin: 0; padding: 0; list-style: none; }
+.milestone-event {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .52rem .6rem;
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.milestone-event time, .milestone-day, .milestone-done {
+  display: block;
+  margin-bottom: .22rem;
+  color: var(--muted);
+  font-size: .78rem;
+}
+.milestone-done { margin: .23rem 0 0; color: var(--accent); }
+.milestone-event strong { font-size: .9rem; }
+.milestone-event .milestone-edit {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  margin: 0;
+  padding: .16rem 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  font-weight: 700;
+  font-size: .9rem;
+  white-space: normal;
+  line-height: 1.25;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+.move-event {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--card));
+}
+.milestone-scroll { justify-content: end; }
+.milestone-scroll button { min-width: 2.5rem; }
+.timeline-checklist-link { display: none; }
+.milestone-undated { margin-top: .6rem; }
+.relative-cue { margin: .65rem 0 .2rem; }
+#plan-checklist, #plan-draft { scroll-margin-top: 1rem; }
+@media (min-width: 960px) {
+  .milestone-scroll[data-count="4"] { display: none; }
+}
+@media (max-width: 760px) {
+  .milestone-track {
+    display: block;
+    overflow: visible;
+    margin-inline-start: .36rem;
+    padding-block: .1rem;
+  }
+  .milestone-group {
+    border-top: 0;
+    border-inline-start: 2px solid var(--line);
+    padding: .2rem 0 1.05rem .95rem;
+  }
+  .milestone-group:last-child { padding-bottom: .1rem; }
+  .milestone-group::before { top: .4rem; inset-inline-start: -6px; }
+  .milestone-group.has-move::before { top: .29rem; inset-inline-start: -8px; }
+  .milestone-scroll { display: none; }
+  .timeline-checklist-link { display: inline-block; }
+}

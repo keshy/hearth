@@ -195,7 +195,7 @@ export function calendar(p, month) {
 
 export function checklist(p) {
   const tasks = timeline(p);
-  return `<section class="panel checklist"><div class="section-head"><h2>Shared checklist</h2>
+  return `<section class="panel checklist" id="plan-checklist" tabindex="-1"><div class="section-head"><h2>Shared checklist</h2>
       ${tasks.length ? '<button type="button" data-action="task-add">Add milestone</button>' : ''}</div>
       <p class="status">${html(checklistStatus(p))}.</p>
       ${tasks.length ? tasks.map(t => `<div class="task${t.done ? ' done' : ''}">

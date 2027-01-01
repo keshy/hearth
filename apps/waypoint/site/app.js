@@ -13,6 +13,7 @@ const chat = document.querySelector('#advisor-chat');
 const notice = document.querySelector('#notice');
 const globalTabs = ['scenarios', 'compare'];
 const today = () => new Date().toISOString().slice(0, 7);
+const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 let all = [], p, tab, month, editing, saving = false, ready = false;
 let interactions = 0, comparedAt = 0;
 let pages = {}, jobs = null, historyLimit = 6;
@@ -294,6 +295,19 @@ const actions = {
   'task-edit': button => {
     const task = p.tasks.find(item => item.id === button.dataset.id);
     if (task) showTask(task);
+  },
+  'plan-jump': button => {
+    const section = document.getElementById(button.dataset.target);
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
+  },
+  'timeline-scroll': button => {
+    const track = document.querySelector('#timeline-dates');
+    if (track) track.scrollBy({
+      left: Number(button.dataset.direction) * track.clientWidth * .8,
+      behavior: scrollBehavior(),
+    });
   },
   'task-remove': async () => {
     if (!confirm('Remove this milestone from the checklist and calendar?')) return;
