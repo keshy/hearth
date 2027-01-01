@@ -1,7 +1,8 @@
 import {
-  approved, latestRun, milestoneDate, planIssues, profileKey, profilesIn, putTask,
+  acceptDraft, approved, latestRun, milestoneDate, planIssues, profileKey, profilesIn, putTask,
   queue, readProfile, reject, revise, startRun, storedProfile, updateDetails, validId,
 } from './plan.js';
+import { activeDecision, advancePlanning, answerTiming, syncPlanning } from './workflow.js';
 
 function find(data, id) {
   return storedProfile(data, id) || reject('No relocation scenario with that ID.', 404);
@@ -14,6 +15,8 @@ export function overview(_params, data) {
     openTasks: p.tasks.filter(task => !task.done).map(task => ({ ...task, date: milestoneDate(p, task) })),
     pendingQuestions: p.messages.filter(m => m.state === 'queued').length,
     checklistRunId: p.checklistRunId,
+    draftRunId: p.draftRunId,
+    planning: p.planning ? { phase: p.planning.phase, window: p.planning.window, decision: activeDecision(p)?.question } : null,
     latestRun: latestRun(p) ? { id: latestRun(p).id, state: latestRun(p).state } : null,
   }));
 }
@@ -40,7 +43,8 @@ export function saveProfile({ id, profile: input }, data, _who = {}, now = Date.
       putTask(p, task);
     }
   }
-  revise(p, now, input.tasks === undefined);
+  revise(p);
+  syncPlanning(p, now);
   return result(p, { id, revision: p.revision });
 }
 
@@ -60,10 +64,28 @@ export function runScenario({ id, note }, data, _who = {}, now = Date.now()) {
   return result(p, { id, run: run.id, state: run.state });
 }
 
+export function planScenario({ id, note }, data, _who = {}, now = Date.now()) {
+  const p = find(data, id);
+  advancePlanning(p, note, now);
+  return result(p, { id, phase: p.planning.phase, decision: activeDecision(p) });
+}
+
+export function answerDecision({ id, decisionId, optionId, note, moveDate }, data, _who = {}, now = Date.now()) {
+  const p = find(data, id);
+  answerTiming(p, decisionId, { optionId, note, moveDate }, now);
+  return result(p, { id, phase: p.planning.phase, decisionId });
+}
+
+export function acceptPlanDraft({ id, runId }, data) {
+  const p = find(data, id);
+  const run = acceptDraft(p, runId);
+  return result(p, { id, runId: run.id, milestones: p.tasks.length });
+}
+
 export function saveMilestone({ id, milestone }, data, _who = {}, now = Date.now()) {
   const p = find(data, id);
   if (!milestone || typeof milestone !== 'object' || Array.isArray(milestone)) reject('Provide a milestone object.');
   const task = putTask(p, milestone);
-  if (Object.keys(milestone).some(key => !['id', 'done'].includes(key))) revise(p, now);
+  if (Object.keys(milestone).some(key => !['id', 'done'].includes(key))) revise(p);
   return result(p, { id, milestone: task, revision: p.revision });
 }

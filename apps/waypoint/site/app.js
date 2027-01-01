@@ -1,43 +1,70 @@
-import { calendarFile, drawId, isDate, latestRun, planIssues, putTask, queue, readProfile, reject, revise, startRun, updateDetails } from './js/plan.js';
+import { acceptDraft, approvePlan, calendarFile, drawId, isDate, latestRun, putTask, queue, reject, revise, startRun, updateDetails } from './js/plan.js';
 import { change, current, snapshot } from './js/store.js';
-import { advisors, board, calendar, compare, family, html, personRow, plan, switcher, taskForm } from './js/views.js';
+import { advisors, board, family, html, personRow, taskForm } from './js/views.js';
+import { comparePage, overviewPage, planPage, scenarioHeader, scenarioList } from './js/workspace.js';
+import { activeDecision, advancePlanning, answerTiming, syncPlanning } from './js/workflow.js';
 import { portalURL } from './lib/data.js';
 
 const view = document.querySelector('#view');
 const scenario = document.querySelector('#scenario');
 const dialog = document.querySelector('#editor');
+const chat = document.querySelector('#advisor-chat');
 const notice = document.querySelector('#notice');
-const tabs = { plan, family, advisors, calendar };
+const globalTabs = ['scenarios', 'compare'];
 const today = () => new Date().toISOString().slice(0, 7);
 let all = [], p, tab, month, editing, saving = false, ready = false;
 let interactions = 0, comparedAt = 0;
-let discussionDraft = '';
 document.querySelector('#portal').href = portalURL;
 
 function status(message = '', error = false) {
   notice.textContent = message;
   notice.classList.toggle('error', error);
   notice.hidden = !message;
+  const chatStatus = chat.querySelector('#chat-status');
+  if (chat.open && chatStatus) chatStatus.textContent = message;
 }
 
 function render() {
-  tab = location.hash.slice(2).split('/')[0];
-  if (!Object.hasOwn(tabs, tab) && tab !== 'compare') tab = 'plan';
+  const requested = location.hash.slice(2).split('/')[0];
+  tab = requested === 'family' ? 'brief' : requested;
+  if (!globalTabs.includes(tab) && !['overview', 'brief', 'plan', 'calendar', 'approved'].includes(tab)) {
+    tab = p ? 'overview' : 'scenarios';
+  }
+  if (!p && !globalTabs.includes(tab)) tab = 'scenarios';
   for (const link of document.querySelectorAll('nav a')) {
     if (link.hash === '#/' + tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  document.title = 'Waypoint · ' + ({ plan: 'Plan', family: 'Family & goals', advisors: 'Advisor board',
-    calendar: 'Calendar & checklist', compare: 'Compare' })[tab];
-  scenario.innerHTML = switcher(p, all);
-  view.innerHTML = tab === 'compare' ? compare(all) : tabs[tab](p, month);
-  if (tab === 'advisors' && discussionDraft) {
-    const question = document.querySelector('#question');
-    question.value = discussionDraft;
-    discussionDraft = '';
-    question.focus();
-    question.setSelectionRange(question.value.length, question.value.length);
+  document.title = 'Waypoint · ' + ({ overview: 'Overview', brief: 'Brief', plan: 'Plan', calendar: 'Calendar', approved: 'Approved plan',
+    scenarios: 'Scenarios', compare: 'Compare' })[tab];
+  scenario.innerHTML = globalTabs.includes(tab) ? '' : scenarioHeader(p, tab);
+  if (tab === 'scenarios') view.innerHTML = scenarioList(all);
+  else if (tab === 'compare') view.innerHTML = comparePage(all);
+  else if (tab === 'overview') view.innerHTML = overviewPage(p);
+  else if (tab === 'brief') view.innerHTML = family(p);
+  else view.innerHTML = planPage(p, month, tab);
+}
+
+function openChat(question = '') {
+  if (!p) return;
+  if (!chat.open) {
+    chat.innerHTML = advisors(p);
+    chat.showModal();
   }
+  const field = chat.querySelector('#question');
+  if (question) field.value = question + '\n';
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+function updateChat() {
+  if (!chat.open) return;
+  const history = chat.querySelector('#board');
+  const open = [...history.querySelectorAll('details[open]')].map(item => item.dataset.turn);
+  const scroll = history.scrollTop;
+  history.innerHTML = board(p);
+  history.scrollTop = scroll;
+  for (const item of history.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
 }
 
 function useProfile(next) {
@@ -76,7 +103,6 @@ async function operate(action, form) {
 
 async function submitFamily(form) {
   const values = Object.fromEntries(new FormData(form));
-  values.autoReview = form.elements.autoReview.checked;
   values.family = [...form.querySelectorAll('.person')].map(entry => ({
     id: entry.dataset.id || drawId(),
     name: entry.querySelector('[name=personName]').value,
@@ -88,8 +114,9 @@ async function submitFamily(form) {
   await persist(draft => {
     const before = JSON.stringify(draft);
     updateDetails(draft, values);
-    if (JSON.stringify(draft) !== before) revise(draft, Date.now(), true);
-  }, 'Family and goals saved.');
+    if (JSON.stringify(draft) !== before) revise(draft);
+    syncPlanning(draft);
+  }, 'Brief saved.');
   if (oldDate !== p.moveDate && isDate(p.moveDate)) month = p.moveDate.slice(0, 7);
 }
 
@@ -97,7 +124,7 @@ function newScenario() {
   dialog.innerHTML = `<form id="scenario-form">
     <h2 id="dialog-title">New relocation scenario</h2>
     <label>Scenario name<input name="name" required maxlength="80" placeholder="For example, Bengaluru in 2028"></label>
-    <label class="check"><input name="copy" type="checkbox" checked> Copy family, objectives and preferences from ${html(p.name)}</label>
+    ${p ? `<label class="check"><input name="copy" type="checkbox" checked> Copy family, objectives and preferences from ${html(p.name)}</label>` : ''}
     <p class="form-error" role="alert" hidden></p>
     <div class="actions"><button type="button" data-action="close">Cancel</button><button class="primary">Create scenario</button></div>
   </form>`;
@@ -128,12 +155,13 @@ async function submitTask(form) {
 function runUpdate(button) {
   const note = p.messages.find(m => m.id === button.dataset.id)?.scenarioUpdate;
   if (!note) reject('This discussion has no scenario update.');
+  if (chat.open) chat.close();
   dialog.innerHTML = `<form id="run-form">
-    <h2 id="dialog-title">Run scenario with this update</h2>
-    <label>What should the next run account for?<textarea name="note" required maxlength="1600" rows="4">${html(note)}</textarea></label>
+    <h2 id="dialog-title">Bring this into planning</h2>
+    <label>What should the advisors account for?<textarea name="note" required maxlength="1000" rows="4">${html(note)}</textarea></label>
     <p class="form-error" role="alert" hidden></p>
     <div class="actions"><button type="button" data-action="close">Cancel</button>
-      <button class="primary" type="submit">Run scenario</button></div>
+      <button class="primary" type="submit">Continue planning</button></div>
   </form>`;
   dialog.showModal();
 }
@@ -159,6 +187,8 @@ async function openScenario(id) {
 const actions = {
   new: newScenario,
   close: () => dialog.close(),
+  chat: () => openChat(),
+  'chat-close': () => chat.close(),
   'person-add': () => {
     const people = document.querySelector('#people');
     if (people.children.length >= 20) reject('You can add up to 20 people per scenario.');
@@ -168,18 +198,25 @@ const actions = {
   'person-remove': button => button.closest('.person').remove(),
   'scenario-open': async button => {
     await openScenario(button.dataset.id);
-    location.hash = '/plan';
+    location.hash = '/overview';
+    render();
   },
   run: async () => {
-    await persist(draft => startRun(draft), 'Scenario run queued.');
+    await persist(draft => startRun(draft), 'Full advisor review queued.');
     render();
   },
   'run-update': runUpdate,
+  planning: async () => {
+    await persist(draft => advancePlanning(draft), 'Planning started.');
+    render();
+  },
+  'discuss-decision': () => {
+    const decision = activeDecision(p);
+    if (decision) openChat('I’d like to discuss this open decision: “' + decision.question + '”');
+  },
   'discuss-run': () => {
     const decision = latestRun(p)?.clarification;
-    if (!decision) return;
-    discussionDraft = 'From the scenario run: “' + decision + '”\n';
-    location.hash = '/advisors';
+    if (decision) openChat('From the full advisor review: “' + decision + '”');
   },
   retry: async button => {
     await persist(draft => {
@@ -187,14 +224,14 @@ const actions = {
       if (!m || !['failed', 'superseded'].includes(m.state)) reject('This conversation is no longer available to retry.');
       queue(draft, m.text);
     }, 'Research queued again.');
-    render();
+    updateChat();
   },
   forget: async button => {
     if (!confirm('Remove this conversation and its advisor reports?')) return;
     await persist(draft => {
       draft.messages = draft.messages.filter(item => item.id !== button.dataset.id || item.state === 'queued');
     }, 'Conversation removed.');
-    render();
+    updateChat();
   },
   reply: button => {
     const message = p.messages.find(m => m.id === button.dataset.turn);
@@ -226,16 +263,18 @@ const actions = {
       if (draft.preferences.length >= 20) reject('Edit your saved preferences to make room.');
       draft.preferences.push(value);
       revise(draft);
+      syncPlanning(draft);
       turn.revision = draft.revision;
     }, 'Saved to your scenario preferences.');
+    updateChat();
+    render();
+  },
+  'apply-draft': async button => {
+    await persist(draft => acceptDraft(draft, button.dataset.id), 'Draft applied to the working plan.');
     render();
   },
   approve: async () => {
-    await persist(draft => {
-      const issues = planIssues(draft);
-      if (issues.length) reject(issues[0]);
-      draft.approvedRevision = draft.revision;
-    }, 'Calendar approved.');
+    await persist(draft => approvePlan(draft), 'Working plan approved.');
     render();
   },
   export: async () => {
@@ -264,40 +303,50 @@ document.addEventListener('click', event => {
 
 document.addEventListener('submit', event => {
   const form = event.target;
-  if (!['family-form', 'ask', 'scenario-form', 'task-form', 'run-form'].includes(form.id)) return;
+  if (!['family-form', 'ask', 'scenario-form', 'task-form', 'run-form', 'decision-form'].includes(form.id)) return;
   event.preventDefault();
   operate(async () => {
-    if (form.id === 'family-form') await submitFamily(form);
+    if (form.id === 'family-form') {
+      await submitFamily(form);
+      location.hash = '/overview';
+    }
     if (form.id === 'ask') {
       const text = form.elements.question.value;
       await persist(draft => queue(draft, text), 'Question queued.');
+      form.reset();
+      updateChat();
+      form.elements.question.focus();
+      return;
     }
     if (form.id === 'run-form') {
-      await persist(draft => startRun(draft, form.elements.note.value), 'Scenario run queued.');
+      const note = form.elements.note.value;
+      await persist(draft => advancePlanning(draft, note), 'Update sent to the planning team.');
       dialog.close();
-      location.hash = '/plan';
+      location.hash = '/overview';
+    }
+    if (form.id === 'decision-form') {
+      const { optionId, note, moveDate } = Object.fromEntries(new FormData(form));
+      await persist(draft => answerTiming(draft, form.dataset.id, { optionId, note, moveDate }), 'Decision saved. Planning resumed.');
+      if (moveDate) month = moveDate.slice(0, 7);
     }
     if (form.id === 'task-form') await submitTask(form);
     if (form.id === 'scenario-form') {
       const id = drawId();
-      const details = form.elements.copy.checked ?
-        { source: p.source, family: p.family, familyNotes: p.familyNotes, objectives: p.objectives, preferences: p.preferences } : {};
+      const details = form.elements.copy?.checked && p ?
+        { source: p.source, family: p.family, familyNotes: p.familyNotes, schoolTiming: p.schoolTiming,
+          objectives: p.objectives, preferences: p.preferences } : {};
       useProfile(await change(id, draft => updateDetails(draft, { ...details, name: form.elements.name.value })));
       month = today();
       dialog.close();
       status('Scenario created.');
-      location.hash = '/family';
+      location.hash = '/brief';
     }
     render();
-    if (form.id === 'ask') document.querySelector('#question')?.focus();
   }, form);
 });
 
 document.addEventListener('change', event => {
   const control = event.target;
-  if (control.id === 'scenario-select') {
-    operate(async () => { await openScenario(control.value); render(); });
-  }
   if (control.name === 'basis') {
     for (const label of dialog.querySelectorAll('[data-basis]')) label.hidden = label.dataset.basis !== control.value;
   }
@@ -318,6 +367,7 @@ document.addEventListener('change', event => {
 window.addEventListener('hashchange', () => {
   if (!ready) return;
   render();
+  if (location.hash === '#/advisors') openChat();
   comparedAt = 0;
   refreshResearch();
 });
@@ -325,20 +375,20 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 
 async function refreshResearch() {
   if (!ready || document.hidden || saving || dialog.open) return;
-  if (tab === 'compare') {
+  if (globalTabs.includes(tab)) {
     if (Date.now() - comparedAt < 15000) return;
     comparedAt = Date.now();
     const started = interactions;
     try {
       const latest = await snapshot();
-      if (tab !== 'compare' || saving || dialog.open || started !== interactions) return;
-      if (!latest.some(item => item.id === p.id)) latest.push(p);
+      if (!globalTabs.includes(tab) || saving || dialog.open || started !== interactions) return;
       if (JSON.stringify(all) === JSON.stringify(latest)) return;
       const scrolled = view.querySelector('.comparison')?.scrollLeft || 0;
       all = latest;
-      p = all.find(item => item.id === p.id) || p;
+      p = all.find(item => item.id === p?.id) || all[0] || null;
       render();
-      view.querySelector('.comparison').scrollLeft = scrolled;
+      const comparison = view.querySelector('.comparison');
+      if (comparison) comparison.scrollLeft = scrolled;
     } catch { /* Leave the last comparison visible during a brief outage. */ }
     return;
   }
@@ -346,30 +396,35 @@ async function refreshResearch() {
 }
 
 async function refreshScenario() {
-  if (!['plan', 'calendar', 'advisors'].includes(tab)) return;
+  if (!p || (tab === 'brief' && !chat.open)) return;
   const id = p.id, started = interactions;
   const route = tab;
   try {
     const next = await current(id);
     if (!next || saving || p.id !== id || dialog.open || started !== interactions ||
         route !== tab || JSON.stringify(next) === JSON.stringify(p)) return;
-    const open = [...view.querySelectorAll('details[open]')].map(item => item.dataset.turn);
+    const { messages: previousMessages, ...before } = p;
+    const { messages: nextMessages, ...after } = next;
+    const open = [...view.querySelectorAll('details[open]')].map(item =>
+      item.dataset.turn || item.querySelector('summary')?.textContent);
     useProfile(next);
-    if (route === 'advisors') {
-      const container = document.querySelector('#board');
-      container.innerHTML = board(p);
-    } else render();
-    for (const item of view.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
+    if (JSON.stringify(previousMessages) !== JSON.stringify(nextMessages)) updateChat();
+    if (route !== 'brief' && JSON.stringify(before) !== JSON.stringify(after)) {
+      render();
+      for (const item of view.querySelectorAll('details')) {
+        item.open = open.includes(item.dataset.turn || item.querySelector('summary')?.textContent);
+      }
+    }
   } catch { /* Keep the last saved view during a brief outage. */ }
 }
 
 try {
   all = await snapshot();
-  p = all.find(item => item.id === localStorage.getItem('waypoint-active')) || all[0] || readProfile({}, drawId());
-  if (!all.length) all.push(p);
-  month = isDate(p.moveDate) ? p.moveDate.slice(0, 7) : today();
+  p = all.find(item => item.id === localStorage.getItem('waypoint-active')) || all[0] || null;
+  month = isDate(p?.moveDate) ? p.moveDate.slice(0, 7) : today();
   ready = true;
   render();
+  if (location.hash === '#/advisors') openChat();
   setInterval(refreshResearch, 5000);
 } catch (error) {
   status(error.message, true);

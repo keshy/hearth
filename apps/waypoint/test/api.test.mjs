@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askAdvisors, overview, profile, runScenario, saveMilestone, saveProfile } from '../site/js/api.js';
-import { calendarFile, isDate, planIssues, publishChecklist, putTask, queue, readProfile, revise, shift, startRun, timeline, updateDetails } from '../site/js/plan.js';
-import { board, compare } from '../site/js/views.js';
-import { finish, next, publicSources } from '../site/js/worker.js';
+import { acceptPlanDraft, answerDecision, askAdvisors, overview, profile, runScenario, saveMilestone, saveProfile } from '../site/js/api.js';
+import { approvePlan, calendarFile, isDate, planIssues, publishChecklist, putTask, queue, readProfile, revise, shift, startRun, timeline, updateDetails } from '../site/js/plan.js';
+import { board } from '../site/js/views.js';
+import { comparePage } from '../site/js/workspace.js';
+import { activeDecision, syncPlanning } from '../site/js/workflow.js';
+import { finish, next } from '../site/js/worker.js';
+import { publicSources } from '../site/js/model.js';
 
 const fixture = () => readProfile({
   name: 'One scenario', year: '2028', moveDate: '2028-08-31', source: 'US', destination: 'India',
@@ -36,14 +39,14 @@ test('calendar uses stable milestone IDs and rejects invalid, circular and out o
   putTask(p, { id: 'later', after: 'earlier' });
   assert.match(planIssues(p).join(' '), /circular/);
   putTask(p, { id: 'earlier', after: '', detail: 'அ'.repeat(65) + '\nBEGIN:VEVENT' });
-  p.approvedRevision = p.revision;
+  approvePlan(p);
   const output = calendarFile(p, new Date('2028-01-01T00:00:00Z'));
   assert.match(output, /DTSTART;VALUE=DATE:20280602/);
   assert.match(output, /SUMMARY:Early\\, school\\; records/);
   assert.match(output.replace(/\r\n /g, ''), /\\nBEGIN:VEVENT/);
   assert.ok(output.split('\r\n').every(line => Buffer.byteLength(line) <= 75));
   revise(p);
-  assert.throws(() => calendarFile(p), /Approve/);
+  assert.match(calendarFile(p), /DTSTART;VALUE=DATE:20280602/);
 });
 
 function reports(data, withConsultation = false) {
@@ -91,9 +94,9 @@ test('advisor questions can discuss the plan and suggest a run without publishin
   assert.equal(posted.approvedRevision, p.approvedRevision);
   assert.equal(posted.tasks.length, 1);
   assert.equal(posted.checklistRunId, null);
-  assert.match(board(posted), /Use in a scenario run/);
+  assert.match(board(posted), /Bring into planning/);
   assert.doesNotMatch(board(posted), /School visit|Review milestone/);
-  assert.doesNotMatch(compare([posted]), /Check school calendars/);
+  assert.doesNotMatch(comparePage([posted]), /Check school calendars/);
   assert.deepEqual(finish(synthesis, reply, { 'p-sample': posted }).save, {});
   assert.equal(turn.state, 'queued');
   revise(data['p-sample']);
@@ -128,7 +131,7 @@ test('chat can get the next free slot during a scenario run', () => {
   assert.ok(asks.some(job => job.note.turn === run.id));
 });
 
-test('only a successful scenario run publishes the checklist and links its prerequisite dates', () => {
+test('only a successful scenario run stages a checklist, and applying it links prerequisite dates', () => {
   const p = fixture();
   const data = { 'p-sample': p };
   const started = runScenario({ id: p.id, note: 'Account for the school term' }, data);
@@ -142,12 +145,14 @@ test('only a successful scenario run publishes the checklist and links its prere
     { key: 'records', title: 'Request school records', owner: 'Parent', offset: -90 },
     { key: 'enroll', title: 'Confirm enrollment', owner: 'Parent', offset: -20, after: 'records' },
   ] }) };
-  const posted = finish(synthesis, reply, researched).save['p-sample'];
+  const proposed = finish(synthesis, reply, researched).save;
+  assert.equal(proposed['p-sample'].draftRunId, started.answer.run);
+  assert.equal(proposed['p-sample'].tasks.length, 0);
+  const posted = acceptPlanDraft({ id: p.id, runId: started.answer.run }, proposed).save['p-sample'];
   assert.equal(posted.checklistRunId, started.answer.run);
   assert.equal(posted.runs[0].checklist[0].scheduledDate, '2028-06-02');
   assert.equal(posted.tasks[1].after, posted.tasks[0].id);
   assert.equal(posted.approvedRevision, null);
-  assert.match(compare([posted]), /Schools drive the schedule/);
 
   const rerunning = askAdvisors({ id: p.id, review: true }, { 'p-sample': posted });
   assert.equal(rerunning.answer.run, rerunning.answer.turn);
@@ -158,11 +163,75 @@ test('only a successful scenario run publishes the checklist and links its prere
   assert.equal(blocked.checklistRunId, posted.checklistRunId);
   assert.deepEqual(blocked.tasks, posted.tasks);
 
-  updateDetails(second['p-sample'], { destination: 'Portugal', autoReview: true });
-  revise(second['p-sample'], Date.now(), true);
+  updateDetails(second['p-sample'], { destination: 'Portugal' });
+  revise(second['p-sample']);
+  syncPlanning(second['p-sample']);
   assert.deepEqual(finish(newSynthesis, reply, second).save, {});
-  assert.equal(second['p-sample'].runs.at(-1).state, 'queued');
+  assert.equal(second['p-sample'].planning.phase, 'school');
   assert.equal(second['p-sample'].checklistRunId, posted.checklistRunId);
+});
+
+test('a saved brief starts work, a family answer resumes the same case, and the draft keeps the approved calendar', () => {
+  const p = fixture();
+  putTask(p, { id: 'old', title: 'Keep counselor informed', owner: 'Parent', offset: -30 });
+  approvePlan(p, 1);
+  const initial = saveProfile({ id: p.id, profile: { schoolTiming: 'Finish the school year first' } }, { 'p-sample': p }, {}, 10);
+  let data = initial.save;
+  const complete = (stage, body, clock) => {
+    const jobs = next(data, { now: clock }).asks;
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].note.phase, stage);
+    data = finish(jobs[0], { text: JSON.stringify(body), sources: [] }, data, { now: clock }).save;
+    return jobs[0];
+  };
+  const workflowId = data['p-sample'].planning.id;
+  complete('school', { report: 'The kids should move after the last term.', question: 'Can onboarding wait?' }, 20);
+  const employment = complete('work', { report: 'A transfer might start earlier.', reply: 'Onboarding may need to precede school intake.' }, 30);
+  assert.match(employment.ask.prompt, /Can onboarding wait/);
+  complete('reconcile', { summary: 'Employer dates are uncertain', decision: {
+    question: 'Can one parent travel ahead?', why: 'The transfer might start before the school term ends.',
+    options: [{ label: 'Move together', impact: 'May need a later employer start.' }, { label: 'Stagger the move' }],
+  } }, 40);
+  const decision = activeDecision(data['p-sample']);
+  assert.match(comparePage([data['p-sample']]), /Can one parent travel ahead/);
+  assert.equal(next(data).asks.length, 0);
+  assert.throws(() => answerDecision({ id: p.id, decisionId: 'wrong', note: 'Yes' }, data), /already changed/);
+  data = answerDecision({ id: p.id, decisionId: decision.id, optionId: decision.options[1].id,
+    moveDate: '2028-08-15' }, data, {}, 50).save;
+  assert.equal(data['p-sample'].planning.id, workflowId);
+  assert.equal(data['p-sample'].planning.decisions[0].state, 'answered');
+  const drafting = complete('draft', { answer: 'Plan for staggered travel', checklist: [
+    { key: 'records', title: 'Get school records', owner: 'Parent', offset: -45 },
+  ] }, 60);
+  assert.match(drafting.ask.prompt, /Stagger the move/);
+  assert.match(drafting.ask.prompt, /Onboarding may need to precede school intake/);
+  const finished = data['p-sample'];
+  assert.equal(finished.planning.phase, 'complete');
+  assert.equal(finished.tasks.length, 1);
+  const oldCalendar = calendarFile(finished);
+  assert.match(oldCalendar, /DTSTART;VALUE=DATE:20280831/);
+  assert.doesNotMatch(oldCalendar, /Get school records/);
+  const applied = acceptPlanDraft({ id: p.id, runId: finished.draftRunId }, data).save['p-sample'];
+  assert.equal(applied.tasks.length, 2);
+  assert.doesNotMatch(calendarFile(applied), /Get school records/);
+  approvePlan(applied, 80);
+  assert.match(calendarFile(applied), /Get school records/);
+  assert.match(calendarFile(applied), /DTSTART;VALUE=DATE:20280815/);
+});
+
+test('a changed employment constraint reuses school research and discards stale work', () => {
+  const p = fixture();
+  syncPlanning(p, 10);
+  let data = { 'p-sample': p };
+  const [school] = next(data).asks;
+  data = finish(school, { text: '{"report":"School findings","question":"Can the employer wait?"}' }, data).save;
+  const [oldWork] = next(data).asks;
+  const revised = saveProfile({ id: p.id, profile: { workTiming: 'Start date just moved by a month' } }, data, {}, 20).save;
+  const [newWork] = next(revised).asks;
+  assert.equal(newWork.note.phase, 'work');
+  assert.match(newWork.ask.prompt, /School findings/);
+  assert.notEqual(newWork.id, oldWork.id);
+  assert.deepEqual(finish(oldWork, { text: '{"report":"Stale finding"}' }, revised).save, {});
 });
 
 test('reruns refresh generated work and retain family edits, completed milestones and their prerequisites', () => {

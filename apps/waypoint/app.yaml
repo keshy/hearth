@@ -49,7 +49,8 @@ api:
               moveDate: {type: string}
               familyNotes: {type: string}
               open: {type: string}
-              autoReview: {type: boolean}
+              schoolTiming: {type: string}
+              workTiming: {type: string}
               family: {type: array, items: {type: object, properties: {name: {type: string}, role: {type: string}, notes: {type: string}}}}
               objectives: {type: array, items: {type: string}}
               preferences: {type: array, items: {type: string}}
@@ -61,11 +62,29 @@ api:
       description: Queue a conversation with the advisors. Answers appear in the advisor board. The legacy review flag queues a scenario run instead.
       body: {type: object, required: [id], properties: {id: {type: string}, question: {type: string, maxLength: 1600}, review: {type: boolean, description: Legacy alias for runScenario}}}
     runScenario:
-      does: run relocation research and generate the shared checklist
+      does: run a full advisor review
       module: js/api.js
       data: [profiles, p-*]
-      description: Queue a scenario run that publishes the checklist and dates as a single draft. Read profile for the run state and checklist.
+      description: Queue a full advisor review and stage the resulting checklist for review. Read profile for the draft and run state.
       body: {type: object, required: [id], properties: {id: {type: string}, note: {type: string, maxLength: 1600}}}
+    planScenario:
+      does: start or continue scenario planning
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Start the education and employment planning workflow or apply a family-confirmed instruction to it. Read profile to see the research, tracked decision and draft.
+      body: {type: object, required: [id], properties: {id: {type: string}, note: {type: string, maxLength: 1000}}}
+    answerDecision:
+      does: record a family decision and resume planning
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Answer the active decision using its ID and a selected option or the family's own words. The same planning case resumes using saved advisor findings.
+      body: {type: object, required: [id, decisionId], properties: {id: {type: string}, decisionId: {type: string}, optionId: {type: string}, note: {type: string, maxLength: 1000}, moveDate: {type: string, format: date}}}
+    acceptPlanDraft:
+      does: apply a reviewed scenario draft
+      module: js/api.js
+      data: [profiles, p-*]
+      description: Apply the identified draft to the working plan. Calendar approval is a separate family action in Waypoint.
+      body: {type: object, required: [id, runId], properties: {id: {type: string}, runId: {type: string}}}
     saveMilestone:
       does: add milestones and update checklist progress
       module: js/api.js

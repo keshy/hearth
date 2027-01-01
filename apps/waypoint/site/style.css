@@ -154,3 +154,62 @@ dialog .actions { margin-top: .9rem; justify-content: flex-end; }
   .day, .blank { min-height: 3.2rem; }
   .day button { padding-inline: .1rem; }
 }
+
+/* A workspace keeps the scenario identity, decision and plan in view. */
+.workspace-header {
+  margin-bottom: 1.5rem;
+  padding: 1.15rem 1.25rem 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+}
+.workspace-route { color: var(--muted); font-size: .84rem; margin: 0 0 .22rem; }
+.workspace-name { display: block; font-size: 1.2rem; overflow-wrap: anywhere; }
+.workspace-tabs, .view-switch { display: flex; gap: .45rem; flex-wrap: wrap; }
+.workspace-tabs { margin-top: 1rem; }
+.workspace-tabs a, .view-switch a { padding: .64rem .76rem; text-decoration: none; color: var(--muted); font-weight: 660; }
+.workspace-tabs a[aria-current=page] { color: var(--accent); border-bottom: 2px solid var(--accent); }
+.view-switch a { border: 1px solid var(--line); border-radius: 8px; padding: .46rem .7rem; }
+.view-switch a[aria-current=page] { color: var(--accent); background: var(--card); }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .9rem; }
+.scenario-tile h2 { margin: .45rem 0; }
+.scenario-status { font-size: .83rem; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); padding: .34rem .65rem; border-radius: 6px; }
+.decision-card, .next-step, .draft-preview { margin-bottom: 1rem; }
+.decision-card { border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); }
+.decision-card h3 { font-size: 1.12rem; }
+.decision-card fieldset { border: 0; margin: .8rem 0; padding: 0; min-width: 0; }
+.decision-card legend { margin-bottom: .45rem; font-size: .9rem; }
+.choice { display: flex; align-items: flex-start; gap: .65rem; background: var(--bg); padding: .7rem; border-radius: 8px; cursor: pointer; }
+.choice input { flex: none; }
+.choice small { display: block; margin-top: .22rem; font-weight: 400; }
+.decision-card form .actions, .draft-preview > button { margin-top: .8rem; }
+.decision-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr); gap: .8rem; align-items: start; }
+.decision-fields label { margin: 0; }
+.work-list { list-style: none; padding: 0; margin: .6rem 0; }
+.work-list li { display: flex; gap: .45rem .85rem; flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid var(--line); padding: .45rem 0; }
+.work-list span { font-size: .84rem; color: var(--muted); }
+.exchange { padding: .7rem; background: var(--bg); border-radius: 8px; margin: .75rem 0; }
+.exchange strong { font-size: .85rem; color: var(--accent); }
+.exchange p { margin: .3rem 0 .7rem; }
+.evidence, .full-review { margin-top: .8rem; }
+.full-review > summary { margin-bottom: .7rem; }
+.history { margin-top: 1rem; }
+.history > div + div { border-top: 1px solid var(--line); padding-top: .55rem; }
+.plan-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(14rem, 1fr); gap: 1rem; align-items: start; }
+.plan-layout .checklist { margin-top: 0; }
+.plan-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
+.plan-diff > div { background: var(--bg); padding: .65rem .85rem; border-radius: 8px; }
+.plan-diff ul { padding-left: 1.15rem; margin-bottom: .35rem; }
+.approval button { margin-top: .45rem; }
+#advisor-chat { width: min(38rem, 100%); height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; padding: 0; border-radius: 12px 0 0 12px; overflow: hidden; }
+.chat-content { display: flex; flex-direction: column; height: 100%; }
+.chat-head, .chat-content > form { padding: .8rem 1.15rem; margin: 0; border-bottom: 1px solid var(--line); }
+.chat-head p { margin: .25rem 0 0; }
+.chat-content #board { overflow: auto; min-height: 0; padding: 1rem 1.15rem; }
+@media (max-width: 760px) {
+  .plan-layout { grid-template-columns: 1fr; }
+  .decision-fields { grid-template-columns: 1fr; }
+  .workspace-header { padding: .9rem .85rem 0; }
+  .workspace-tabs a { padding-inline: .55rem; }
+  #advisor-chat { margin: 0; width: 100%; max-width: 100%; border-radius: 0; }
+}

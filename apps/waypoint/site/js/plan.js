@@ -27,9 +27,10 @@ export function readProfile(p, id) {
   const runs = list(p?.runs).length ? p.runs : messages.filter(m => m.kind === 'review').map(m => ({
     ...m, state: m.state === 'answered' ? 'legacy' : m.state, checklist: [],
   }));
-  return {
+  const profile = {
     name: 'My relocation', source: '', destination: '', year: '', moveDate: '',
-    open: '', familyNotes: '', autoReview: false, revision: 0, approvedRevision: null, checklistRunId: null,
+    open: '', familyNotes: '', schoolTiming: '', workTiming: '', planning: null,
+    autoReview: false, revision: 0, approvedRevision: null, approvedPlan: null, checklistRunId: null, draftRunId: null,
     ...p, id,
     family: list(p?.family).map((person, i) => ({ id: 'person-' + i, ...person })),
     objectives: [...list(p?.objectives)],
@@ -42,6 +43,8 @@ export function readProfile(p, id) {
     } : { ...m, ...(m.rounds && { rounds: { ...m.rounds } }),
       ...(m.responses && { responses: { ...m.responses } }) }),
   };
+  profile.approvedPlan = approvedPlan(profile);
+  return profile;
 }
 
 export function storedProfile(data, id) {
@@ -96,13 +99,30 @@ export function planIssues(profile) {
 
 export const approved = profile => profile.approvedRevision === profile.revision && !planIssues(profile).length;
 
-export function revise(profile, now = Date.now(), runAfterEdit = false) {
+export function approvedPlan(profile) {
+  if (profile.approvedPlan) return profile.approvedPlan;
+  if (!approved(profile)) return null;
+  return { moveDate: profile.moveDate, tasks: profile.tasks.map(task => ({ ...task })), runId: profile.checklistRunId };
+}
+
+export function approvePlan(profile, now = Date.now()) {
+  if (profile.planning?.phase === 'decision') reject('Resolve the open family decision before approving this version.');
+  const issues = planIssues(profile);
+  if (issues.length) reject(issues[0]);
+  profile.approvedRevision = profile.revision;
+  profile.approvedPlan = {
+    moveDate: profile.moveDate, tasks: profile.tasks.map(task => ({ ...task })),
+    runId: profile.checklistRunId, at: now,
+  };
+}
+
+export function revise(profile) {
+  profile.approvedPlan = approvedPlan(profile);
   profile.revision++;
   profile.approvedRevision = null;
   for (const run of profile.runs) {
     if (run.state === 'queued') run.state = 'superseded';
   }
-  if (runAfterEdit && profile.autoReview && readyForResearch(profile)) startRun(profile, '', now, true);
 }
 
 export const readyForResearch = p => Boolean(p.source && p.destination && p.year);
@@ -122,15 +142,22 @@ export function queue(profile, question, now = Date.now()) {
 
 export const latestRun = profile => profile.runs.at(-1);
 export const checklistRun = profile => profile.runs.find(run => run.id === profile.checklistRunId);
+export const draftRun = profile => profile.runs.find(run => run.id === profile.draftRunId);
+
+export function retainRuns(profile) {
+  // Keep recent work and any run still powering the current or proposed plan.
+  profile.runs = profile.runs.filter((run, index) => index >= profile.runs.length - 2 ||
+    run.id === profile.checklistRunId || run.id === profile.draftRunId ||
+    run.id === profile.approvedPlan?.runId || run.state === 'queued');
+}
 
 export function startRun(profile, note = '', now = Date.now(), automatic = false) {
   if (!readyForResearch(profile)) reject('Set the starting place, destination and target year in Family & goals first.');
   const text = clip(note, 1600);
-  const current = latestRun(profile);
+  const current = profile.runs.filter(run => run.kind !== 'workflow').at(-1);
   if (current?.state === 'queued' && current.revision === profile.revision && (!text || current.text === text)) return current;
   // Keep recent attempts and the run that produced the current checklist.
-  profile.runs = profile.runs.filter((run, index) =>
-    index >= profile.runs.length - 1 || run.id === profile.checklistRunId);
+  retainRuns(profile);
   if (full(profile)) {
     if (automatic) return null;
     reject('Clear finished advisor conversations to make room for a scenario run.');
@@ -144,7 +171,7 @@ export function startRun(profile, note = '', now = Date.now(), automatic = false
 
 export function updateDetails(profile, input) {
   for (const [field, limit] of Object.entries({ name: 80, source: 100, destination: 100,
-    open: 1200, familyNotes: 1800 })) {
+    open: 1200, familyNotes: 1800, schoolTiming: 900, workTiming: 900 })) {
     if (Object.hasOwn(input, field)) profile[field] = clip(input[field], limit);
   }
   if (!profile.name) reject('Give this scenario a name.');
@@ -263,6 +290,39 @@ export function publishChecklist(profile, run, output) {
   return true;
 }
 
+export function stageChecklist(profile, run, rows) {
+  const staged = { ...profile };
+  if (!publishChecklist(staged, run, rows)) return false;
+  run.generated = rows;
+  profile.draftRunId = run.id;
+  return true;
+}
+
+export function acceptDraft(profile, id) {
+  const run = draftRun(profile);
+  if (!run || run.id !== id || run.revision !== profile.revision) {
+    reject('This draft is out of date. Review the newest changes first.', 409);
+  }
+  const previousApproval = approvedPlan(profile);
+  if (!publishChecklist(profile, run, run.generated)) reject('This draft has no usable milestones.');
+  profile.approvedPlan = previousApproval;
+  profile.draftRunId = null;
+  return run;
+}
+
+export function draftChanges(profile, run) {
+  const current = new Map(profile.tasks.map(task => [task.id, task]));
+  const added = [], changed = [];
+  for (const task of list(run?.checklist)) {
+    const previous = current.get(task.id);
+    if (!previous) added.push(task);
+    else if (['title', 'date', 'offset', 'owner', 'after', 'detail'].some(key =>
+      (previous[key] ?? null) !== (task[key] ?? null))) changed.push({ before: previous, after: task });
+    current.delete(task.id);
+  }
+  return { added, changed, removed: [...current.values()].filter(task => !task.done) };
+}
+
 function icsText(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/[;,]/g, '\\$&');
 }
@@ -280,7 +340,9 @@ function fold(line) {
 }
 
 export function calendarFile(profile, now = new Date()) {
-  if (!approved(profile)) reject('Approve the current plan before exporting it.');
+  const version = approvedPlan(profile);
+  if (!version) reject('Approve a plan before exporting it.');
+  profile = { ...profile, ...version };
   const stamp = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Hearth//Waypoint//EN', 'CALSCALE:GREGORIAN'];
   for (const task of [...timeline(profile), { id: 'move-date', title: 'Relocation day', date: profile.moveDate }]) {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -51,7 +52,10 @@ func TestWaypointResearchThroughGateway(t *testing.T) {
 			t.Fatalf("%s: got %d %s, want %d %q", name, rec.Code, rec.Body, code, want)
 		}
 	}
-	call("saveProfile", `{"id":"sample","profile":{"name":"Example","source":"US","destination":"India","year":"2029","moveDate":"2029-08-01"}}`, actor, 200, "sample")
+	// Seed an existing scenario that has yet to start the new planning workflow.
+	if rec := do(s, "PUT", "/_api/data/p-sample", "waypoint", `{"id":"sample","name":"Example","source":"US","destination":"India","year":"2029","moveDate":"2029-08-01"}`, nil); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
 	call("saveMilestone", `{"id":"sample","milestone":{"id":"records","title":"Request records","owner":"Parent","offset":-30}}`, actor, 200, "records")
 	call("runScenario", `{"id":"sample"}`, reader, 403, "only read")
 	call("askAdvisors", `{"id":"sample","question":"Which school term works?"}`, actor, 200, "queued")
@@ -73,7 +77,82 @@ func TestWaypointResearchThroughGateway(t *testing.T) {
 			strings.Contains(rec.Body.String(), `"scheduledDate":"2029-07-02"`) &&
 			strings.Contains(rec.Body.String(), `"done":true`)
 	})
+	rec := gw(s, "GET", base+"compute/profile?id=sample", reader, nil)
+	var ready struct {
+		DraftRunID string `json:"draftRunId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ready); err != nil || ready.DraftRunID == "" {
+		t.Fatalf("missing draft ID: %s, %v", rec.Body, err)
+	}
+	call("acceptPlanDraft", `{"id":"sample","runId":"`+ready.DraftRunID+`"}`, actor, 200, "milestones")
 	if calls := model.count(); calls != 16 {
 		t.Errorf("got %d model calls, want six reports, a peer reply and a synthesis per workflow", calls)
+	}
+}
+
+func TestWaypointDecisionResumesScenarioPlanning(t *testing.T) {
+	apps, problems := registry.Discover("../..")
+	var app registry.App
+	for _, candidate := range apps {
+		if candidate.Name == "waypoint" {
+			app = candidate
+		}
+	}
+	if app.Name == "" {
+		t.Fatalf("Waypoint app missing: %v", problems)
+	}
+	model := &scripted{answer: func(system, prompt string) (string, error) {
+		switch {
+		case strings.Contains(system, "You are the Education advisor"):
+			return `{"report":"School terms constrain arrival.","question":"Can the start date move?"}`, nil
+		case strings.Contains(system, "You are the Employment advisor") && strings.Contains(prompt, "Can the start date move?"):
+			return `{"report":"Transfer dates are uncertain.","reply":"The start may precede intake."}`, nil
+		case strings.Contains(system, "You coordinate the relocation") && strings.Contains(prompt, "The start may precede intake."):
+			return `{"summary":"Timing conflict","decision":{"question":"Can one parent move first?","options":[{"label":"Move together"},{"label":"Stagger the move"}]}}`, nil
+		case strings.Contains(system, "You lead the scenario run") && strings.Contains(prompt, "Stagger the move"):
+			return `{"answer":"Schedule a staggered move.","checklist":[{"title":"Request school records","owner":"Parent","offset":-90}]}`, nil
+		}
+		return "", nil
+	}}
+	s := backgroundServer(t, app, "../../apps/waypoint/site", model)
+	reader := newKey(t, s, read("waypoint"))
+	actor := newKey(t, s, act("waypoint"))
+	const base = "/v1/apps/waypoint/"
+	if rec := gwBody(s, "POST", base+"actions/saveProfile", actor, `{"id":"case","profile":{"name":"Example","source":"US","destination":"India","year":"2029","moveDate":"2029-08-01"}}`); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	var decisionID string
+	eventually(t, "a persistent family decision", func() bool {
+		rec := gw(s, "GET", base+"compute/profile?id=case", reader, nil)
+		var profile struct {
+			Planning struct {
+				Phase     string
+				Decisions []struct{ ID, Question string }
+			}
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &profile) != nil || profile.Planning.Phase != "decision" || len(profile.Planning.Decisions) != 1 {
+			return false
+		}
+		decisionID = profile.Planning.Decisions[0].ID
+		return profile.Planning.Decisions[0].Question == "Can one parent move first?"
+	})
+	if model.count() != 3 {
+		t.Fatalf("wanted three calls before the decision, got %d", model.count())
+	}
+	body := `{"id":"case","decisionId":"` + decisionID + `","optionId":"option-2"}`
+	if rec := gwBody(s, "POST", base+"actions/answerDecision", reader, body); rec.Code != 403 {
+		t.Fatalf("reader should not be able to answer a decision: %d %s", rec.Code, rec.Body)
+	}
+	if rec := gwBody(s, "POST", base+"actions/answerDecision", actor, body); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	eventually(t, "a dated draft from the saved decision", func() bool {
+		rec := gw(s, "GET", base+"compute/profile?id=case", reader, nil)
+		return rec.Code == 200 && strings.Contains(rec.Body.String(), `"phase":"complete"`) &&
+			strings.Contains(rec.Body.String(), `"scheduledDate":"2029-05-03"`) &&
+			strings.Contains(rec.Body.String(), `"tasks":[]`)
+	})
+	if model.count() != 4 {
+		t.Fatalf("the answer restarted research: %d model calls", model.count())
 	}
 }
