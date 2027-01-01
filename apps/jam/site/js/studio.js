@@ -516,8 +516,8 @@ function showTakes() {
     const play = document.createElement("button");
     play.className = "button subtle take-play";
     play.type = "button";
-    play.innerHTML = icon("play");
-    play.setAttribute("aria-label", "Play take from " + title);
+    if (playing?.id === take.id) playing.button = play;
+    paintPlayback(play, title, playing?.id === take.id && !playing.player.paused);
     const info = document.createElement("div");
     const heading = document.createElement("h3");
     heading.textContent = (take.room ? "Room " + take.room : "Solo take") + " · " + title;
@@ -559,14 +559,19 @@ function showTakes() {
       }
     });
     play.addEventListener("click", async () => {
-      const alreadyPlaying = playing?.id === take.id;
-      stopPlayback();
-      if (alreadyPlaying) return;
-      const player = new Audio(urlFor(take));
-      playing = { id: take.id, player, button: play, label: title };
-      player.onended = () => { if (playing?.player === player) stopPlayback(); };
-      play.innerHTML = icon("pause");
-      play.setAttribute("aria-label", "Pause take from " + title);
+      if (playing?.id !== take.id) {
+        stopPlayback();
+        const player = new Audio(urlFor(take));
+        playing = { id: take.id, player, button: play, label: title };
+        player.onended = () => { if (playing?.player === player) stopPlayback(); };
+      }
+      const { player } = playing;
+      if (!player.paused) {
+        player.pause();
+        paintPlayback(play, title, false);
+        return;
+      }
+      paintPlayback(play, title, true);
       try { await player.play(); }
       catch {
         if (playing?.player === player) {
@@ -580,11 +585,15 @@ function showTakes() {
   }
 }
 
+function paintPlayback(button, label, active) {
+  button.innerHTML = icon(active ? "pause" : "play");
+  button.setAttribute("aria-label", (active ? "Pause take from " : "Play take from ") + label);
+}
+
 function stopPlayback() {
   if (!playing) return;
   playing.player.pause();
-  playing.button.innerHTML = icon("play");
-  playing.button.setAttribute("aria-label", "Play take from " + playing.label);
+  paintPlayback(playing.button, playing.label, false);
   playing = null;
 }
 
