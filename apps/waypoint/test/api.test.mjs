@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { acceptPlanDraft, answerDecision, askAdvisors, overview, profile, runScenario, saveMilestone, saveProfile } from '../site/js/api.js';
-import { approvePlan, calendarFile, isDate, planIssues, publishChecklist, putTask, queue, readProfile, revise, shift, startRun, timeline, updateDetails } from '../site/js/plan.js';
+import { approvePlan, calendarFile, isDate, planIssues, publishChecklist, putTask, readProfile, revise, shift, startRun, timeline, updateDetails } from '../site/js/plan.js';
+import { appendQuestion, chatEntries, newQuestion } from '../site/js/chat.js';
 import { board } from '../site/js/views.js';
-import { comparePage } from '../site/js/workspace.js';
+import { comparePage, progressPanel } from '../site/js/workspace.js';
 import { activeDecision, syncPlanning } from '../site/js/workflow.js';
 import { finish, next } from '../site/js/worker.js';
 import { publicSources } from '../site/js/model.js';
@@ -11,6 +12,13 @@ import { publicSources } from '../site/js/model.js';
 const fixture = () => readProfile({
   name: 'One scenario', year: '2028', moveDate: '2028-08-31', source: 'US', destination: 'India',
 }, 'sample');
+
+// The worker still accepts pending questions created by earlier releases.
+function queue(p, text, now) {
+  const turn = newQuestion(p, text, now);
+  p.messages.push(turn);
+  return turn;
+}
 
 test('gateway actions save one scenario at a time and preserve existing board', () => {
   const legacy = { profiles: { sample: { ...fixture(), messages: [{ role: 'you', text: 'Keep me' }] } } };
@@ -94,7 +102,7 @@ test('advisor questions can discuss the plan and suggest a run without publishin
   assert.equal(posted.approvedRevision, p.approvedRevision);
   assert.equal(posted.tasks.length, 1);
   assert.equal(posted.checklistRunId, null);
-  assert.match(board(posted), /Bring into planning/);
+  assert.match(board(posted), /Update plan/);
   assert.doesNotMatch(board(posted), /School visit|Review milestone/);
   assert.doesNotMatch(comparePage([posted]), /Check school calendars/);
   assert.deepEqual(finish(synthesis, reply, { 'p-sample': posted }).save, {});
@@ -118,6 +126,59 @@ test('an advisor message goes to its recipient and the team lead sees the actual
   assert.match(synthesis.ask.prompt, /Work can start remotely until the school term/);
   assert.match(board(replied['p-sample']), /Education to Employment/);
   assert.match(board(replied['p-sample']), /Employment replies/);
+});
+
+test('a large existing scenario can queue more questions without changing its history or plan', () => {
+  const p = fixture();
+  p.messages = [{ id: 'old', role: 'you', text: 'Archived question', state: 'answered', answer: 'a'.repeat(78000) }];
+  let data = { 'p-sample': p };
+  for (let i = 0; i < 7; i++) {
+    const queued = askAdvisors({ id: p.id, question: 'New question ' + i }, data, {}, Date.now() + i);
+    assert.equal(queued.answer.state, 'queued');
+    assert.ok(Object.keys(queued.save)[0].startsWith('c-sample-'));
+    data = { ...data, ...queued.save };
+  }
+  assert.deepEqual(data['p-sample'].messages, p.messages);
+  assert.ok(Object.keys(data).filter(key => key.startsWith('c-')).length > 1);
+  assert.equal(overview({}, data)[0].pendingQuestions, 7);
+  assert.equal(profile({ id: p.id }, data).messages.length, 8);
+  const job = next(data).asks.find(item => item.note.kind === 'question');
+  assert.match(job.ask.prompt, /New question 0/);
+  const result = finish(job, { text: '{"report":"One advisor replied."}' }, data);
+  assert.equal(Object.keys(result.save)[0], job.note.key);
+  assert.equal(chatEntries(p, { ...data, ...result.save }).length, 8);
+  const page = data[job.note.key];
+  const cancelled = { ...page, messages: page.messages.map(turn => turn.id === job.note.turn ? { ...turn, state: 'cancelled' } : turn) };
+  assert.deepEqual(finish(job, { text: 'Late reply' }, { ...data, [job.note.key]: cancelled }).save, {});
+});
+
+test('a full chat page rolls over at a sortable key even for the longest scenario ID', () => {
+  const p = readProfile({}, 'a'.repeat(48));
+  const data = {};
+  for (let i = 0; i < 13; i++) {
+    const turn = newQuestion(p, 'Message ' + i, 1790000000000 + i);
+    turn.state = 'answered';
+    const { key, page } = appendQuestion(p, data, turn);
+    assert.ok(key.length <= 64);
+    data[key] = page;
+  }
+  assert.equal(Object.keys(data).length, 2);
+  assert.equal(chatEntries(p, data).length, 13);
+  assert.equal(data[Object.keys(data).sort().at(-1)].messages.length, 1);
+});
+
+test('Progress distinguishes waiting, actively checking and a draft ready to review', () => {
+  const p = fixture();
+  syncPlanning(p, 50);
+  assert.match(progressPanel(p, 'overview', []), /Waiting to run/);
+  const [job] = next({ 'p-sample': p }).asks;
+  const active = progressPanel(p, 'overview', [job.id]);
+  assert.match(active, /Checking school dates/);
+  assert.doesNotMatch(active, /Waiting to run/);
+  p.planning.phase = 'complete';
+  p.runs = [{ id: 'new-draft', revision: p.revision, state: 'completed' }];
+  p.draftRunId = 'new-draft';
+  assert.match(progressPanel(p, 'overview', []), /Draft ready.*Review changes/);
 });
 
 test('chat can get the next free slot during a scenario run', () => {

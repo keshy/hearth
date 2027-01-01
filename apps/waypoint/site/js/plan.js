@@ -126,18 +126,13 @@ export function revise(profile) {
 }
 
 export const readyForResearch = p => Boolean(p.source && p.destination && p.year);
-const full = p => JSON.stringify(p).length > 54000;
-
-export function queue(profile, question, now = Date.now()) {
-  const text = clip(question, 1600);
-  if (!text) reject('Enter a question for the advisors.');
-  if (profile.messages.filter(m => m.state === 'queued').length >= 3 || full(profile)) {
-    reject('Wait for pending work or clear finished conversations to make room.');
+export function jsonBytes(value) {
+  let size = 0;
+  for (const char of JSON.stringify(value)) {
+    const point = char.codePointAt(0);
+    size += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
   }
-  const message = { id: drawId(now), role: 'you', kind: 'question', state: 'queued',
-    text, at: now, revision: profile.revision, rounds: {} };
-  profile.messages.push(message);
-  return message;
+  return size;
 }
 
 export const latestRun = profile => profile.runs.at(-1);
@@ -158,9 +153,9 @@ export function startRun(profile, note = '', now = Date.now(), automatic = false
   if (current?.state === 'queued' && current.revision === profile.revision && (!text || current.text === text)) return current;
   // Keep recent attempts and the run that produced the current checklist.
   retainRuns(profile);
-  if (full(profile)) {
+  if (jsonBytes(profile) > 155 * 1024) {
     if (automatic) return null;
-    reject('Clear finished advisor conversations to make room for a scenario run.');
+    reject('This scenario is too large for a full review. You can still ask the advisors or start a fresh scenario from this brief.');
   }
   if (current?.state === 'queued') current.state = 'superseded';
   const run = { id: drawId(now), state: 'queued', text,

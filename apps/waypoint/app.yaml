@@ -8,7 +8,7 @@ capabilities: [llm]
 llm_per_10_minutes: 60
 background:
   module: js/worker.js
-  data: [profiles, p-*]
+  data: [profiles, p-*, c-*]
 api:
   summary: Compare relocation scenarios, read the advisor board and readiness, update milestones, or queue background research. Grants cover all Waypoint scenarios.
   data:
@@ -17,14 +17,17 @@ api:
     p-*:
       name: relocationProfiles
       description: A relocation scenario at p-<id>, including family context, goals, milestones and advisor conversations.
+    c-*:
+      name: advisorConversations
+      description: Pages of advisor conversations for a relocation scenario.
   compute:
     overview:
       module: js/api.js
-      reads: [profiles, p-*]
+      reads: [profiles, p-*, c-*]
       description: List relocation scenarios, dates, objectives, open milestones and pending research counts.
     profile:
       module: js/api.js
-      reads: [profiles, p-*]
+      reads: [profiles, p-*, c-*]
       description: Read one scenario, including the advisor board, calendar dates and approval issues.
       params:
         id: {description: Relocation scenario ID from overview, required: true, pattern: '[a-z0-9-]{1,48}'}
@@ -58,7 +61,7 @@ api:
     askAdvisors:
       does: ask the advisor team a question
       module: js/api.js
-      data: [profiles, p-*]
+      data: [profiles, p-*, c-*]
       description: Queue a conversation with the advisors. Answers appear in the advisor board. The legacy review flag queues a scenario run instead.
       body: {type: object, required: [id], properties: {id: {type: string}, question: {type: string, maxLength: 1600}, review: {type: boolean, description: Legacy alias for runScenario}}}
     runScenario:

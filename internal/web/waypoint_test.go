@@ -52,8 +52,10 @@ func TestWaypointResearchThroughGateway(t *testing.T) {
 			t.Fatalf("%s: got %d %s, want %d %q", name, rec.Code, rec.Body, code, want)
 		}
 	}
-	// Seed an existing scenario that has yet to start the new planning workflow.
-	if rec := do(s, "PUT", "/_api/data/p-sample", "waypoint", `{"id":"sample","name":"Example","source":"US","destination":"India","year":"2029","moveDate":"2029-08-01"}`, nil); rec.Code != 200 {
+	// Seed an existing scenario above the old shared chat limit.
+	seed := `{"id":"sample","name":"Example","source":"US","destination":"India","year":"2029","moveDate":"2029-08-01","messages":[{"text":"Old conversation","state":"answered","answer":"` +
+		strings.Repeat("x", 58000) + `"}]}`
+	if rec := do(s, "PUT", "/_api/data/p-sample", "waypoint", seed, nil); rec.Code != 200 {
 		t.Fatal(rec.Body)
 	}
 	call("saveMilestone", `{"id":"sample","milestone":{"id":"records","title":"Request records","owner":"Parent","offset":-30}}`, actor, 200, "records")
@@ -65,6 +67,7 @@ func TestWaypointResearchThroughGateway(t *testing.T) {
 	eventually(t, "chat answer without a checklist", func() bool {
 		rec := gw(s, "GET", base+"compute/profile?id=sample", reader, nil)
 		return rec.Code == 200 && strings.Contains(rec.Body.String(), "Ask the schools about intake dates") &&
+			strings.Contains(rec.Body.String(), "Old conversation") &&
 			strings.Contains(rec.Body.String(), "Account for the intake dates") &&
 			!strings.Contains(rec.Body.String(), "Do not publish from chat") &&
 			strings.Contains(rec.Body.String(), `"checklistRunId":null`)

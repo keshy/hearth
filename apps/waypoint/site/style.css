@@ -213,3 +213,26 @@ dialog .actions { margin-top: .9rem; justify-content: flex-end; }
   .workspace-tabs a { padding-inline: .55rem; }
   #advisor-chat { margin: 0; width: 100%; max-width: 100%; border-radius: 0; }
 }
+
+.scenario-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin: 0 -1.25rem;
+  padding: .65rem 1.25rem;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 12px 12px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+.step-label { min-width: 0; }
+.step-label small { display: block; margin-top: .12rem; }
+.scenario-progress .button, .scenario-progress button { flex: none; }
+.decision-fields details label { margin-top: .5rem; }
+.draft-preview details, .privacy-note { margin: .65rem 0; }
+.thread .chat-options { background: transparent; border: 0; padding: 0; font-size: .82rem; }
+.full-review { margin-bottom: 1rem; }
+@media (max-width: 760px) {
+  .scenario-progress { margin-inline: -.85rem; padding-inline: .85rem; }
+  .scenario-progress .button, .scenario-progress button { padding-inline: .62rem; }
+}

@@ -1,7 +1,8 @@
 import {
   acceptDraft, approved, latestRun, milestoneDate, planIssues, profileKey, profilesIn, putTask,
-  queue, readProfile, reject, revise, startRun, storedProfile, updateDetails, validId,
+  readProfile, reject, revise, startRun, storedProfile, updateDetails, validId,
 } from './plan.js';
+import { appendQuestion, chatEntries, newQuestion } from './chat.js';
 import { activeDecision, advancePlanning, answerTiming, syncPlanning } from './workflow.js';
 
 function find(data, id) {
@@ -13,7 +14,7 @@ export function overview(_params, data) {
     id: p.id, name: p.name, source: p.source, destination: p.destination, year: p.year,
     moveDate: p.moveDate, objectives: p.objectives, approved: approved(p),
     openTasks: p.tasks.filter(task => !task.done).map(task => ({ ...task, date: milestoneDate(p, task) })),
-    pendingQuestions: p.messages.filter(m => m.state === 'queued').length,
+    pendingQuestions: chatEntries(p, data).filter(({ turn }) => turn.state === 'queued').length,
     checklistRunId: p.checklistRunId,
     draftRunId: p.draftRunId,
     planning: p.planning ? { phase: p.planning.phase, window: p.planning.window, decision: activeDecision(p)?.question } : null,
@@ -23,7 +24,7 @@ export function overview(_params, data) {
 
 export function profile({ id }, data) {
   const p = find(data, id);
-  return { ...p, approved: approved(p), issues: planIssues(p),
+  return { ...p, messages: chatEntries(p, data).map(entry => entry.turn), approved: approved(p), issues: planIssues(p),
     tasks: p.tasks.map(task => ({ ...task, scheduledDate: milestoneDate(p, task) })) };
 }
 
@@ -54,8 +55,9 @@ export function askAdvisors({ id, question, review }, data, _who = {}, now = Dat
     const run = startRun(p, question, now);
     return result(p, { id, turn: run.id, run: run.id, state: run.state });
   }
-  const turn = queue(p, question, now);
-  return result(p, { id, turn: turn.id, state: turn.state });
+  const turn = newQuestion(p, question, now);
+  const { key, page } = appendQuestion(p, data, turn);
+  return { save: { [key]: page }, answer: { id, turn: turn.id, state: turn.state } };
 }
 
 export function runScenario({ id, note }, data, _who = {}, now = Date.now()) {

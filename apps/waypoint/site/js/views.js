@@ -38,9 +38,9 @@ function checklistStatus(p) {
 
 function researchStatus(entry, isRun = false) {
   const reportCount = Object.keys(entry.rounds || {}).length;
-  if (reportCount < 6) return 'Research in progress · ' + reportCount + ' of 6 reports returned';
+  if (reportCount < 6) return 'Checking with advisors · ' + reportCount + ' of 6';
   return consultations(entry, isRun).some(({ to }) => !entry.responses?.[to]) ?
-    'Advisors are discussing their findings' : 'Team is preparing the result';
+    'Comparing notes' : isRun ? 'Writing the draft' : 'Writing a reply';
 }
 
 export function runPanel(p) {
@@ -56,10 +56,10 @@ export function runPanel(p) {
     'The scenario changed while research was running. Start another run to use the latest details.';
   const notes = run ? reports(run) : '';
   return `<section class="panel scenario-run">
-    <div class="section-head"><h2>Scenario run</h2>
+    <div class="section-head"><h2>Full review</h2>
       ${ready ? `<button type="button" data-action="run"${pending ? ' disabled' : ''}>
-        ${pending ? 'Review in progress…' : 'Run full advisor review'}</button>` :
-        '<a class="button" href="#/family">Set route and target year</a>'}</div>
+        ${pending ? 'Checking…' : 'Ask all six advisors'}</button>` :
+        '<a class="button" href="#/brief">Add places and year</a>'}</div>
     <p class="status" role="status">${html(note)}</p>
     ${pending && checklistRun(p) ? `<p class="muted">${html(checklistStatus(p))}.</p>` : ''}
     ${run?.text ? `<p class="copy"><strong>Run focus</strong> · ${html(run.text)}</p>` : ''}
@@ -74,7 +74,7 @@ export function runPanel(p) {
 }
 
 export function family(p) {
-  return `<h1>Scenario brief</h1><form id="family-form" class="overview">
+  return `<h1>Move details</h1><form id="family-form" class="overview">
     <section class="panel"><h2>Relocation details</h2>
       <div class="fields">
         <label>Scenario name<input name="name" required maxlength="80" value="${html(p.name)}"></label>
@@ -93,9 +93,9 @@ export function family(p) {
       <label>What advisors should remember<textarea name="preferences" rows="6" maxlength="6500" placeholder="One per line. For example, avoid changing schools midyear.">${html(p.preferences.join('\n'))}</textarea></label>
       <label>School timing you already know<textarea name="schoolTiming" rows="3" maxlength="900" placeholder="Term dates, exams or intake windows">${html(p.schoolTiming)}</textarea></label>
       <label>Work timing you already know<textarea name="workTiming" rows="3" maxlength="900" placeholder="Transfer, leave or start date constraints">${html(p.workTiming)}</textarea></label>
-      <p class="muted">People with access to Hearth on your home network can open this app. Advisor requests use Hearth’s AI service. Use roles or initials and keep identity numbers, medical records and account details out of the plan.</p>
-      <button class="primary" type="submit">Save brief</button>
-      <p class="muted">Research starts when the brief has a starting place, destination, and target year.</p>
+      <details class="privacy-note"><summary>Privacy</summary><p class="muted">Available on your home network. Advisor requests use Hearth’s AI service. Leave out identity numbers, medical records, and account details.</p></details>
+      <button class="primary" type="submit">Save details</button>
+      <small>Checking starts once you add the places and year.</small>
     </section></form>`;
 }
 
@@ -111,17 +111,18 @@ export function personRow(p = {}) {
   </fieldset>`;
 }
 
-export function advisors(p) {
+export function advisors(p, running, limit) {
+  const pending = p.messages.filter(m => m.state === 'queued').length;
   return `<div class="chat-content">
-    <header class="section-head chat-head"><div><h2 id="chat-title">Ask advisors</h2><p class="muted">${html(p.name)}</p></div>
+    <header class="section-head chat-head"><div><h2 id="chat-title">Ask advisors</h2><p class="muted">${html(p.name)} <span id="chat-queue" role="status">${pending ? ' · ' + pending + ' open' : ''}</span></p></div>
       <button type="button" data-action="chat-close">Close</button></header>
     <form id="ask" class="composer">
-      <label for="question">Question for the advisors</label>
-      <textarea id="question" name="question" maxlength="1600" rows="3" required placeholder="Ask about this move or follow up on a finding."></textarea>
+      <label for="question">Your question</label>
+      <textarea id="question" name="question" maxlength="1600" rows="3" required placeholder="What would you like to know?"></textarea>
       <p class="form-error" role="alert" hidden></p>
-      <div class="section-head"><small class="muted" role="status" id="chat-status"></small><button class="primary">Send to advisors</button></div>
+      <div class="section-head"><small class="muted" role="status" id="chat-status"></small><button class="primary">Send</button></div>
     </form>
-    <section id="board" aria-label="Conversations">${board(p)}</section></div>`;
+    <section id="board" aria-label="Conversations">${board(p, running, limit)}</section></div>`;
 }
 
 function sources(values) {
@@ -129,39 +130,45 @@ function sources(values) {
   return links.length ? `<ul class="sources">${links.map(s => `<li><a href="${html(s.url)}" target="_blank" rel="noopener noreferrer">${html(s.title)}</a></li>`).join('')}</ul>` : '';
 }
 
-export function board(p) {
+export function board(p, running, limit = 6) {
   if (!p.messages.length) return '<div class="panel empty">Ask the advisors a question about this scenario.</div>';
-  return [...p.messages].reverse().map(m => {
+  const waiting = p.messages.filter(m => m.state === 'queued');
+  const history = p.messages.filter(m => m.state !== 'queued').reverse();
+  const visible = [...waiting, ...history].slice(0, limit);
+  return visible.map(m => {
     if (!m.kind) return `<article class="panel thread"><h3>${html(m.role === 'you' ? 'You' : m.role)}</h3>
       <p class="copy">${html(m.text)}</p>${sources(m.sources)}</article>`;
-    const stale = m.revision !== p.revision;
     const notes = reports(m);
-    const state = m.state === 'queued' ? researchStatus(m) :
-      m.state === 'failed' ? 'The team could not finish this answer.' :
-      m.state === 'superseded' ? 'The plan changed while this request was open.' :
-      stale ? 'Based on an earlier version of this plan.' : 'Team response ready';
+    const active = running?.some(job => job.startsWith('wp:' + p.id + ':' + m.id + ':'));
+    const state = m.state === 'queued' ? active || !running ? researchStatus(m) : 'Waiting to run' :
+      m.state === 'failed' ? 'Couldn’t answer' :
+      m.state === 'cancelled' ? 'Cancelled' :
+      m.state === 'superseded' ? 'Plan changed' :
+      m.revision !== p.revision ? 'Earlier plan' : '';
     return `<article class="panel thread">
-      <div class="section-head"><h3>You</h3><span class="status">${html(state)}</span></div>
+      <div class="section-head"><h3>You</h3>${state ? `<span class="status">${html(state)}</span>` : ''}</div>
       <p class="copy">${html(m.text)}</p>
-      ${notes ? `<details data-turn="${html(m.id)}"><summary>Advisor reports and sources</summary>${notes}</details>` : ''}
-      ${discussion(m)}
-      ${m.answer ? `<section class="team"><h4>Team recommendation</h4><p class="copy">${html(m.answer)}</p></section>` : ''}
-      ${m.clarification ? `<div class="clarification"><strong>Decision for your family</strong><p>${html(m.clarification)}</p>
-         <button type="button" data-action="reply" data-turn="${html(m.id)}">Reply to this question</button></div>` : ''}
-      ${!stale && m.memory?.length ? `<div class="proposals"><h4>Preferences to remember</h4>
+      ${m.answer ? `<section class="team"><h4>Advisors</h4><p class="copy">${html(m.answer)}</p></section>` : ''}
+      ${m.clarification ? `<div class="clarification"><p>${html(m.clarification)}</p>
+         <button type="button" data-action="reply" data-turn="${html(m.id)}">Reply</button></div>` : ''}
+      ${m.memory?.length ? `<details class="proposals" data-turn="${html(m.id)}-memory"><summary>Notes to keep</summary>
         ${m.memory.map((value, index) => `<div class="proposal"><p>${html(value)}</p>
           ${p.preferences.includes(value) ? '<span class="status">Saved to preferences</span>' :
-          `<button type="button" data-action="remember" data-turn="${html(m.id)}" data-index="${index}">Remember this</button>`}
-        </div>`).join('')}</div>` : ''}
-      ${m.scenarioUpdate ? `<div class="clarification"><strong>Scenario update</strong>
+          `<button type="button" data-action="remember" data-turn="${html(m.id)}" data-index="${index}">Save note</button>`}
+        </div>`).join('')}</details>` : ''}
+      ${m.scenarioUpdate ? `<div class="clarification"><strong>Suggested change</strong>
         <p class="copy">${html(m.scenarioUpdate)}</p>
-        <button type="button" data-action="run-update" data-id="${html(m.id)}">Bring into planning</button></div>` : ''}
+        <button type="button" data-action="run-update" data-id="${html(m.id)}">Update plan</button></div>` : ''}
+      ${notes ? `<details data-turn="${html(m.id)}"><summary>Sources and notes</summary>${notes}</details>` : ''}
+      ${discussion(m)}
       <div class="actions">
-        ${['failed', 'superseded'].includes(m.state) ? `<button type="button" data-action="retry" data-id="${html(m.id)}">Try again</button>` : ''}
-        ${m.state !== 'queued' ? `<button type="button" data-action="forget" data-id="${html(m.id)}">Remove conversation</button>` : ''}
+        ${['failed', 'superseded', 'cancelled'].includes(m.state) ? `<button type="button" data-action="retry" data-id="${html(m.id)}">Try again</button>` : ''}
+        ${m.state === 'queued' ? `<button type="button" data-action="cancel-question" data-id="${html(m.id)}">Cancel</button>` : ''}
       </div>
+      ${m.state !== 'queued' && m.id ? `<details class="chat-options" data-turn="${html(m.id)}-options"><summary>More</summary>
+        <button type="button" data-action="forget" data-id="${html(m.id)}">Remove conversation</button></details>` : ''}
     </article>`;
-  }).join('');
+  }).join('') + (p.messages.length > limit ? '<button type="button" data-action="chat-more">Show older messages</button>' : '');
 }
 
 export function calendar(p, month) {

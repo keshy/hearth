@@ -1,4 +1,4 @@
-import { approved, approvedPlan, draftChanges, draftRun, latestRun, milestoneDate, planIssues, readyForResearch, timeline } from './plan.js';
+import { approved, approvedPlan, clip, draftChanges, draftRun, milestoneDate, planIssues, readyForResearch, timeline } from './plan.js';
 import { activeDecision } from './workflow.js';
 import { publicSources } from './model.js';
 import { calendar, checklist, html, runPanel } from './views.js';
@@ -10,23 +10,76 @@ const timing = work => work?.window ? dateLabel(work.window.start) + ' – ' + d
 const nav = (href, label, active) => `<a href="#/${href}"${active ? ' aria-current="page"' : ''}>${label}</a>`;
 
 export function workspaceStatus(p) {
-  if (activeDecision(p)) return 'Needs your decision';
-  if (draftRun(p)?.revision === p.revision) return 'Draft ready to review';
+  if (activeDecision(p)) return 'Your choice needed';
+  if (draftRun(p)?.revision === p.revision) return 'Draft ready';
   const phase = p.planning?.phase;
-  if (['school', 'work', 'reconcile', 'draft'].includes(phase)) return 'Advisors working';
+  if (['school', 'work', 'reconcile', 'draft'].includes(phase)) return steps[phase].title;
   if (phase === 'failed') return 'Research paused';
   if (approved(p)) return 'Plan approved';
   if (p.tasks.length) return 'Working plan';
-  return readyForResearch(p) ? 'Ready to start' : 'Brief incomplete';
+  return readyForResearch(p) ? 'Ready to start' : 'Move details needed';
 }
 
-export function scenarioHeader(p, tab) {
+const steps = {
+  school: { title: 'Checking school dates', number: 1 },
+  work: { title: 'Checking work dates', number: 2 },
+  reconcile: { title: 'Finding a move window', number: 3 },
+  draft: { title: 'Writing the draft plan', number: 4 },
+};
+
+export function progressPanel(p, tab, running) {
+  const work = p.planning;
+  const step = Object.hasOwn(steps, work?.phase) ? steps[work.phase] : null;
+  const draft = draftRun(p);
+  const review = p.runs.filter(run => run.kind !== 'workflow').at(-1);
+  let title, detail = '', action = '';
+  if (activeDecision(p)) {
+    title = 'Your choice needed';
+    if (tab !== 'overview') action = '<a class="button" href="#/overview">Answer</a>';
+  } else if (step) {
+    const active = running?.some(job => job === ['w', p.id, work.id, work.phase].join(':'));
+    title = active || !running ? step.title : 'Next · ' + step.title;
+    detail = 'Step ' + step.number + ' of 4' + (!active && running ? ' · Waiting to run' : '');
+  } else if (review?.state === 'queued') {
+    const active = running?.some(job => job.startsWith('wp:' + p.id + ':' + review.id + ':'));
+    title = active || !running ? 'Full review in progress' : 'Full review waiting to run';
+    detail = Object.keys(review.rounds || {}).length + ' of 6 advisors checked';
+  } else if (draft?.revision === p.revision) {
+    title = 'Draft ready';
+    if (tab !== 'plan') action = '<a class="button primary" href="#/plan">Review changes</a>';
+  } else if (work?.phase === 'failed') {
+    title = 'Research paused';
+    action = '<button type="button" data-action="planning">Retry</button>';
+  } else if (review?.state === 'needs_input' && (!work || review.completed >= (work.updated || 0))) {
+    title = 'Advisor has a question';
+    action = '<button type="button" data-action="discuss-run">See question</button>';
+  } else if (review?.state === 'failed' && (!work || review.completed >= (work.updated || 0))) {
+    title = 'Full review paused';
+    action = '<button type="button" data-action="run">Retry</button>';
+  } else if (!readyForResearch(p)) {
+    title = 'Add move details to start';
+    if (tab !== 'brief') action = '<a class="button primary" href="#/brief">Add details</a>';
+  } else if (draft && work?.phase === 'complete') {
+    title = 'Draft needs an update';
+    action = '<button type="button" data-action="planning">Refresh draft</button>';
+  } else if (approved(p) || p.tasks.length) {
+    title = approved(p) ? 'Plan approved' : 'Working plan';
+    if (!['plan', 'calendar', 'approved'].includes(tab)) action = '<a class="button" href="#/plan">Open plan</a>';
+  } else {
+    title = 'Ready to check timing';
+    action = '<button type="button" class="primary" data-action="planning">Start planning</button>';
+  }
+  return `<div class="step-label"><strong>${html(title)}</strong>${detail ? `<small>${html(detail)}</small>` : ''}</div>${action}`;
+}
+
+export function scenarioHeader(p, tab, running) {
   return `<header class="workspace-header">
     <div class="section-head"><div><p class="workspace-route">${route(p)} · ${html(p.year || 'Year to decide')}</p>
       <strong class="workspace-name">${html(p.name)}</strong></div>
       <button type="button" data-action="chat">Ask advisors</button></div>
-    <nav class="workspace-tabs" aria-label="Scenario workspace">${nav('overview', 'Overview', tab === 'overview')}
-      ${nav('plan', 'Plan', ['plan', 'calendar', 'approved'].includes(tab))}${nav('brief', 'Brief', tab === 'brief')}</nav>
+    <nav class="workspace-tabs" aria-label="Scenario workspace">${nav('overview', 'Progress', tab === 'overview')}
+      ${nav('plan', 'Plan', ['plan', 'calendar', 'approved'].includes(tab))}${nav('brief', 'Move details', tab === 'brief')}</nav>
+    <div id="scenario-progress" class="scenario-progress" role="status">${progressPanel(p, tab, running)}</div>
   </header>`;
 }
 
@@ -53,8 +106,7 @@ function evidence(title, note) {
 }
 
 function decisionCard(decision) {
-  return `<section class="panel decision-card"><h2>Needs your input</h2>
-    <h3>${html(decision.question)}</h3>
+  return `<section class="panel decision-card"><h2>${html(decision.question)}</h2>
     ${decision.why ? `<p>${html(decision.why)}</p>` : ''}
     ${decision.recommendation ? `<p><strong>Advisor recommendation</strong> · ${html(decision.recommendation)}</p>` : ''}
     <form id="decision-form" data-id="${html(decision.id)}">
@@ -65,67 +117,34 @@ function decisionCard(decision) {
       </fieldset>` : ''}
       <div class="decision-fields"><label>${decision.options.length ? 'Your answer or notes' : 'Your answer'}
         <textarea name="note" maxlength="1000" rows="2"></textarea></label>
-      <label><span>Confirm a new move date <small>(optional)</small></span><input type="date" name="moveDate"></label></div>
+      <details><summary>Set a move date</summary><label>Move date<input type="date" name="moveDate"></label></details></div>
       <p class="form-error" role="alert" hidden></p>
-      <div class="actions"><button class="primary">Save decision and continue</button>
-        <button type="button" data-action="discuss-decision">Discuss with advisors</button></div>
+      <div class="actions"><button class="primary">Save choice</button>
+        <button type="button" data-action="discuss-decision">Talk it through</button></div>
     </form></section>`;
-}
-
-function nextStep(p) {
-  const work = p.planning;
-  const proposed = draftRun(p);
-  if (proposed?.revision === p.revision) return `<section class="panel next-step"><h2>Review the draft plan</h2>
-    <p>${html(proposed.answer || 'The advisors prepared milestones based on your scenario.')}</p>
-    <a class="button primary" href="#/plan">Review plan changes</a></section>`;
-  if (work?.phase === 'failed') return `<section class="panel next-step"><h2>Research paused</h2><p>${html(work.failure)}</p>
-    <button type="button" class="primary" data-action="planning">Retry this step</button></section>`;
-  if (!readyForResearch(p)) return `<section class="panel next-step"><h2>Complete the brief</h2>
-    <p>Add the starting place, destination and target year to begin.</p><a class="button primary" href="#/brief">Edit brief</a></section>`;
-  if (!work) return `<section class="panel next-step"><h2>Start planning</h2>
-    <p>Education and Employment will work through the timing together.</p>
-    <button type="button" class="primary" data-action="planning">Start planning</button></section>`;
-  if (proposed && work.phase === 'complete') return `<section class="panel next-step"><h2>The draft needs a refresh</h2>
-    <p>The brief or milestones changed. The advisors can use the research already saved.</p>
-    <button type="button" class="primary" data-action="planning">Refresh draft</button></section>`;
-  if (work.phase === 'complete') return `<section class="panel next-step"><h2>${approved(p) ? 'Plan approved' : 'Your working plan'}</h2>
-    <a class="button" href="#/plan">View plan</a></section>`;
-  return `<section class="panel next-step"><h2>${work.phase === 'draft' ? 'Preparing your draft' : 'Advisors are working'}</h2>
-    <p>${work.phase === 'draft' ? 'The team is turning the findings and saved decisions into milestones.' :
-      'Education and Employment are working through the timing. They’ll ask here if there’s a choice only your family can make.'}</p></section>`;
 }
 
 export function overviewPage(p) {
   const work = p.planning;
   const decision = activeDecision(p);
   const answered = (work?.decisions || []).filter(item => item.state === 'answered').slice(-3).reverse();
-  const latest = latestRun(p);
-  return `<div class="section-head page-title"><h1>Scenario overview</h1>
-    ${decision ? '' : `<span class="scenario-status">${html(workspaceStatus(p))}</span>`}</div>
-    ${decision ? decisionCard(decision) : nextStep(p)}
-    <div class="overview"><section class="panel">
+  return `<h1>Progress</h1>
+    ${decision ? decisionCard(decision) : ''}
+    ${work?.phase === 'failed' && work.failure ? `<p class="muted">${html(work.failure)}</p>` : ''}
+    <section class="panel">
       <h2>Move timing</h2>
       <p>${p.moveDate ? 'Family target · ' + dateLabel(p.moveDate) : 'Target year · ' + html(p.year || 'To decide')}</p>
       ${timing(work) ? `<p>Working window · ${html(timing(work))}</p>` : ''}
+      ${p.objectives.length ? `<details><summary>Family goals</summary><ul>${p.objectives.map(item => `<li>${html(item)}</li>`).join('')}</ul></details>` : ''}
+    </section>${work?.school || work?.work || answered.length ? `<details class="panel history"><summary>Research notes</summary>
       ${work?.conclusion ? `<p class="copy">${html(work.conclusion)}</p>` : ''}
-      ${p.objectives.length ? `<ul>${p.objectives.map(item => `<li>${html(item)}</li>`).join('')}</ul>` : ''}
-      <a href="#/brief">Open brief →</a>
-    </section><section class="panel">
-      <h2>Advisor work</h2>
-      <ul class="work-list">
-        <li><strong>Education</strong><span>${work?.school ? 'Findings saved' : work?.phase === 'school' ? 'Checking school timing' : 'Pending'}</span></li>
-        <li><strong>Employment</strong><span>${work?.work ? 'Reply saved' : work?.phase === 'work' ? 'Checking Education’s question' : 'Waiting on Education'}</span></li>
-      </ul>
       ${work?.school?.question ? `<div class="exchange"><strong>Education → Employment</strong><p>${html(work.school.question)}</p>
         ${work.work?.reply ? `<strong>Employment replies</strong><p class="copy">${html(work.work.reply)}</p>` : ''}</div>` : ''}
-      ${evidence('Education findings and sources', work?.school)}${evidence('Employment findings and sources', work?.work)}
-    </section></div>
-    ${answered.length ? `<section class="panel history"><h2>Decisions made</h2>${answered.map(item =>
-      `<div><strong>${html(item.question)}</strong><p class="copy">${html([item.option, item.answer].filter(Boolean).join(' · '))}</p></div>`).join('')}</section>` : ''}
-    ${latest?.kind !== 'workflow' && latest?.state === 'needs_input' && latest.clarification ?
-      `<section class="panel history"><h2>Question from the full advisor review</h2><p>${html(latest.clarification)}</p>
-      <button type="button" data-action="discuss-run">Discuss with advisors</button></section>` : ''}
-    <details class="full-review"><summary>Full advisor review</summary>${runPanel(p)}</details>`;
+      ${evidence('School dates and sources', work?.school)}${evidence('Work dates and sources', work?.work)}
+      ${answered.length ? `<h3>Decisions made</h3>${answered.map(item =>
+        `<p>${html(item.question)} <strong>${html([item.option, item.answer].filter(Boolean).join(' · '))}</strong></p>`).join('')}` : ''}
+    </details>` : ''}
+    <details class="full-review"><summary>More research</summary>${runPanel(p)}</details>`;
 }
 
 function draftPreview(p, draft) {
@@ -147,9 +166,9 @@ function draftPreview(p, draft) {
   const listItems = (items, text) => items.length ?
     `<div><h3>${text} <small>${items.length}</small></h3><ul>${items.map(task =>
       `<li><strong>${html(task.title)}</strong> · ${html(task.owner)} · ${dateLabel(milestoneDate(p, task))}</li>`).join('')}</ul></div>` : '';
-  return `<section class="panel draft-preview"><div class="section-head"><h2>Proposed plan changes</h2>
+  return `<section class="panel draft-preview"><div class="section-head"><h2>Review changes</h2>
     <span class="status">${fresh ? 'Ready for review' : 'Out of date'}</span></div>
-    ${draft.answer ? `<p>${html(draft.answer)}</p>` : ''}
+    ${draft.answer ? `<details><summary>Why these changes?</summary><p>${html(draft.answer)}</p></details>` : ''}
     ${fresh ? `<div class="plan-diff">${listItems(changes.added, 'Added')}
     ${changes.changed.length ? `<div><h3>Updated <small>${changes.changed.length}</small></h3><ul>
       ${changes.changed.map(({ before, after }) => `<li><strong>${html(after.title)}</strong><br>
@@ -196,8 +215,8 @@ export function comparePage(all) {
     ['Family objectives', p => p.objectives.map(html).join('<br>') || 'To capture'],
     ['Needs a decision', p => html(activeDecision(p)?.question ||
       (p.planning?.conclusion ? 'None waiting' : 'Assessment pending'))],
-    ['Education', p => html(p.planning?.school?.text || 'Pending')],
-    ['Employment', p => html(p.planning?.work?.text || 'Pending')],
+    ['School dates', p => p.planning?.school ? html(clip(p.planning.school.text, 150)) : 'Pending'],
+    ['Work dates', p => p.planning?.work ? html(clip(p.planning.work.text, 150)) : 'Pending'],
     ['Checklist', p => html(p.tasks.length + ' in working plan' + (draftRun(p) ? ' · Draft available' : ''))],
   ];
   return `<div class="section-head page-title"><h1>Compare scenarios</h1><a href="#/scenarios">All scenarios</a></div>

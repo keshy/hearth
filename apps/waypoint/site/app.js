@@ -1,7 +1,8 @@
-import { acceptDraft, approvePlan, calendarFile, drawId, isDate, latestRun, putTask, queue, reject, revise, startRun, updateDetails } from './js/plan.js';
-import { change, current, snapshot } from './js/store.js';
+import { acceptDraft, approvePlan, calendarFile, drawId, isDate, profileKey, putTask, reject, revise, startRun, updateDetails } from './js/plan.js';
+import { chatEntries, newQuestion } from './js/chat.js';
+import { change, chatHistory, current, editChatPage, runningJobs, sendQuestion, snapshot } from './js/store.js';
 import { advisors, board, family, html, personRow, taskForm } from './js/views.js';
-import { comparePage, overviewPage, planPage, scenarioHeader, scenarioList } from './js/workspace.js';
+import { comparePage, overviewPage, planPage, progressPanel, scenarioHeader, scenarioList } from './js/workspace.js';
 import { activeDecision, advancePlanning, answerTiming, syncPlanning } from './js/workflow.js';
 import { portalURL } from './lib/data.js';
 
@@ -14,6 +15,7 @@ const globalTabs = ['scenarios', 'compare'];
 const today = () => new Date().toISOString().slice(0, 7);
 let all = [], p, tab, month, editing, saving = false, ready = false;
 let interactions = 0, comparedAt = 0;
+let pages = {}, jobs = null, historyLimit = 6;
 document.querySelector('#portal').href = portalURL;
 
 function status(message = '', error = false) {
@@ -35,9 +37,9 @@ function render() {
     if (link.hash === '#/' + tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  document.title = 'Waypoint · ' + ({ overview: 'Overview', brief: 'Brief', plan: 'Plan', calendar: 'Calendar', approved: 'Approved plan',
+  document.title = 'Waypoint · ' + ({ overview: 'Progress', brief: 'Move details', plan: 'Plan', calendar: 'Calendar', approved: 'Approved plan',
     scenarios: 'Scenarios', compare: 'Compare' })[tab];
-  scenario.innerHTML = globalTabs.includes(tab) ? '' : scenarioHeader(p, tab);
+  scenario.innerHTML = globalTabs.includes(tab) ? '' : scenarioHeader(p, tab, jobs);
   if (tab === 'scenarios') view.innerHTML = scenarioList(all);
   else if (tab === 'compare') view.innerHTML = comparePage(all);
   else if (tab === 'overview') view.innerHTML = overviewPage(p);
@@ -45,16 +47,32 @@ function render() {
   else view.innerHTML = planPage(p, month, tab);
 }
 
-function openChat(question = '') {
+const conversation = () => chatEntries(p, pages);
+const chatProfile = () => ({ ...p, messages: conversation().map(entry => entry.turn) });
+
+async function openChat(question = '') {
   if (!p) return;
   if (!chat.open) {
-    chat.innerHTML = advisors(p);
+    pages = {};
+    historyLimit = 6;
+    chat.innerHTML = advisors(chatProfile(), jobs, historyLimit);
     chat.showModal();
   }
   const field = chat.querySelector('#question');
   if (question) field.value = question + '\n';
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
+  const id = p.id;
+  const opened = interactions;
+  try {
+    const latest = await chatHistory(id, pages);
+    if (!saving && chat.open && p.id === id && interactions === opened) {
+      pages = latest;
+      updateChat();
+    }
+  } catch {
+    if (chat.open && p.id === id) chat.querySelector('#chat-status').textContent = 'Couldn’t load chat yet. You can still send a question.';
+  }
 }
 
 function updateChat() {
@@ -62,17 +80,42 @@ function updateChat() {
   const history = chat.querySelector('#board');
   const open = [...history.querySelectorAll('details[open]')].map(item => item.dataset.turn);
   const scroll = history.scrollTop;
-  history.innerHTML = board(p);
+  history.innerHTML = board(chatProfile(), jobs, historyLimit);
+  const pending = conversation().filter(({ turn }) => turn.state === 'queued').length;
+  chat.querySelector('#chat-queue').textContent = pending ? ' · ' + pending + (pending === 1 ? ' open question' : ' open questions') : '';
   history.scrollTop = scroll;
   for (const item of history.querySelectorAll('details')) item.open = open.includes(item.dataset.turn);
 }
 
 function useProfile(next) {
+  if (p?.id !== next.id) {
+    pages = {};
+    jobs = null;
+  }
   const index = all.findIndex(item => item.id === next.id);
   if (index === -1) all.push(next);
   else all[index] = next;
   p = next;
   localStorage.setItem('waypoint-active', next.id);
+}
+
+async function postQuestion(text) {
+  const { key, page } = await sendQuestion(p, newQuestion(p, text));
+  pages = { ...pages, [key]: page };
+  updateChat();
+}
+
+async function changeTurn(id, mutate) {
+  const entry = conversation().find(item => item.turn.id === id);
+  if (!entry) reject('This question is no longer here.');
+  const apply = (value) => {
+    const item = value.messages.findIndex(turn => turn.id === id);
+    if (item < 0) reject('This question is no longer here.');
+    mutate(value.messages, item);
+  };
+  if (entry.key === profileKey(p.id)) await persist(apply, '');
+  else pages = { ...pages, [entry.key]: await editChatPage(entry.key, p.id, apply) };
+  updateChat();
 }
 
 async function persist(mutate, message = 'Saved.') {
@@ -116,7 +159,7 @@ async function submitFamily(form) {
     updateDetails(draft, values);
     if (JSON.stringify(draft) !== before) revise(draft);
     syncPlanning(draft);
-  }, 'Brief saved.');
+  }, 'Details saved.');
   if (oldDate !== p.moveDate && isDate(p.moveDate)) month = p.moveDate.slice(0, 7);
 }
 
@@ -153,7 +196,7 @@ async function submitTask(form) {
 }
 
 function runUpdate(button) {
-  const note = p.messages.find(m => m.id === button.dataset.id)?.scenarioUpdate;
+  const note = conversation().find(({ turn }) => turn.id === button.dataset.id)?.turn.scenarioUpdate;
   if (!note) reject('This discussion has no scenario update.');
   if (chat.open) chat.close();
   dialog.innerHTML = `<form id="run-form">
@@ -187,8 +230,9 @@ async function openScenario(id) {
 const actions = {
   new: newScenario,
   close: () => dialog.close(),
-  chat: () => openChat(),
+  chat: () => { void openChat(); },
   'chat-close': () => chat.close(),
+  'chat-more': () => { historyLimit += 10; updateChat(); },
   'person-add': () => {
     const people = document.querySelector('#people');
     if (people.children.length >= 20) reject('You can add up to 20 people per scenario.');
@@ -212,29 +256,35 @@ const actions = {
   },
   'discuss-decision': () => {
     const decision = activeDecision(p);
-    if (decision) openChat('I’d like to discuss this open decision: “' + decision.question + '”');
+    if (decision) void openChat('Can we talk through this choice? “' + decision.question + '”');
   },
   'discuss-run': () => {
-    const decision = latestRun(p)?.clarification;
-    if (decision) openChat('From the full advisor review: “' + decision + '”');
+    const decision = p.runs.filter(run => run.kind !== 'workflow').at(-1)?.clarification;
+    if (decision) void openChat('Can we talk through this question? “' + decision + '”');
   },
   retry: async button => {
-    await persist(draft => {
-      const m = draft.messages.find(item => item.id === button.dataset.id);
-      if (!m || !['failed', 'superseded'].includes(m.state)) reject('This conversation is no longer available to retry.');
-      queue(draft, m.text);
-    }, 'Research queued again.');
-    updateChat();
+    const m = conversation().find(({ turn }) => turn.id === button.dataset.id)?.turn;
+    if (!m || !['failed', 'superseded', 'cancelled'].includes(m.state)) reject('This question can’t be retried.');
+    await postQuestion(m.text);
+    status('Sent again.');
+  },
+  'cancel-question': async button => {
+    await changeTurn(button.dataset.id, (messages, index) => {
+      if (messages[index].state !== 'queued') reject('This question already finished.');
+      messages[index] = { ...messages[index], state: 'cancelled', completed: Date.now() };
+    });
+    status('Question cancelled.');
   },
   forget: async button => {
-    if (!confirm('Remove this conversation and its advisor reports?')) return;
-    await persist(draft => {
-      draft.messages = draft.messages.filter(item => item.id !== button.dataset.id || item.state === 'queued');
-    }, 'Conversation removed.');
-    updateChat();
+    if (!confirm('Remove this conversation?')) return;
+    await changeTurn(button.dataset.id, (messages, index) => {
+      if (messages[index].state === 'queued') reject('Cancel the question first.');
+      messages.splice(index, 1);
+    });
+    status('Conversation removed.');
   },
   reply: button => {
-    const message = p.messages.find(m => m.id === button.dataset.turn);
+    const message = conversation().find(({ turn }) => turn.id === button.dataset.turn)?.turn;
     const box = document.querySelector('#question');
     box.value = 'Following up on “' + (message?.clarification || '').slice(0, 500) + '”\n';
     box.focus();
@@ -255,16 +305,15 @@ const actions = {
     render();
   },
   remember: async button => {
+    const turn = conversation().find(item => item.turn.id === button.dataset.turn)?.turn;
     await persist(draft => {
-      const turn = draft.messages.find(m => m.id === button.dataset.turn);
       const value = turn?.memory?.[Number(button.dataset.index)];
-      if (!value || turn.revision !== draft.revision) reject('This suggestion is no longer current.');
+      if (!value) reject('This note is unavailable.');
       if (draft.preferences.includes(value)) return;
       if (draft.preferences.length >= 20) reject('Edit your saved preferences to make room.');
       draft.preferences.push(value);
       revise(draft);
       syncPlanning(draft);
-      turn.revision = draft.revision;
     }, 'Saved to your scenario preferences.');
     updateChat();
     render();
@@ -312,7 +361,8 @@ document.addEventListener('submit', event => {
     }
     if (form.id === 'ask') {
       const text = form.elements.question.value;
-      await persist(draft => queue(draft, text), 'Question queued.');
+      await postQuestion(text);
+      status('Sent.');
       form.reset();
       updateChat();
       form.elements.question.focus();
@@ -326,7 +376,7 @@ document.addEventListener('submit', event => {
     }
     if (form.id === 'decision-form') {
       const { optionId, note, moveDate } = Object.fromEntries(new FormData(form));
-      await persist(draft => answerTiming(draft, form.dataset.id, { optionId, note, moveDate }), 'Decision saved. Planning resumed.');
+      await persist(draft => answerTiming(draft, form.dataset.id, { optionId, note, moveDate }), 'Choice saved.');
       if (moveDate) month = moveDate.slice(0, 7);
     }
     if (form.id === 'task-form') await submitTask(form);
@@ -367,7 +417,7 @@ document.addEventListener('change', event => {
 window.addEventListener('hashchange', () => {
   if (!ready) return;
   render();
-  if (location.hash === '#/advisors') openChat();
+  if (location.hash === '#/advisors') void openChat();
   comparedAt = 0;
   refreshResearch();
 });
@@ -396,24 +446,38 @@ async function refreshResearch() {
 }
 
 async function refreshScenario() {
-  if (!p || (tab === 'brief' && !chat.open)) return;
+  if (!p) return;
   const id = p.id, started = interactions;
   const route = tab;
   try {
-    const next = await current(id);
+    const [next, latestPages, latestJobs] = await Promise.all([
+      current(id),
+      chat.open ? chatHistory(id, pages).catch(() => pages) : Promise.resolve(pages),
+      runningJobs().then(keys => keys?.filter(key => key.startsWith('w:' + id + ':') ||
+        key.startsWith('wp:' + id + ':')).sort() ?? null).catch(() => null),
+    ]);
     if (!next || saving || p.id !== id || dialog.open || started !== interactions ||
-        route !== tab || JSON.stringify(next) === JSON.stringify(p)) return;
+        route !== tab) return;
     const { messages: previousMessages, ...before } = p;
     const { messages: nextMessages, ...after } = next;
     const open = [...view.querySelectorAll('details[open]')].map(item =>
       item.dataset.turn || item.querySelector('summary')?.textContent);
     useProfile(next);
-    if (JSON.stringify(previousMessages) !== JSON.stringify(nextMessages)) updateChat();
+    const chatChanged = JSON.stringify(previousMessages) !== JSON.stringify(nextMessages) ||
+      JSON.stringify(pages) !== JSON.stringify(latestPages);
+    const jobsChanged = JSON.stringify(jobs) !== JSON.stringify(latestJobs);
+    pages = latestPages;
+    jobs = latestJobs;
+    if (chatChanged || jobsChanged) updateChat();
     if (route !== 'brief' && JSON.stringify(before) !== JSON.stringify(after)) {
       render();
       for (const item of view.querySelectorAll('details')) {
         item.open = open.includes(item.dataset.turn || item.querySelector('summary')?.textContent);
       }
+    } else if (jobsChanged || route === 'brief') {
+      const progress = document.querySelector('#scenario-progress');
+      const markup = progressPanel(p, route, jobs);
+      if (progress && progress.innerHTML !== markup) progress.innerHTML = markup;
     }
   } catch { /* Keep the last saved view during a brief outage. */ }
 }
@@ -424,7 +488,8 @@ try {
   month = isDate(p?.moveDate) ? p.moveDate.slice(0, 7) : today();
   ready = true;
   render();
-  if (location.hash === '#/advisors') openChat();
+  if (location.hash === '#/advisors') void openChat();
+  void refreshResearch();
   setInterval(refreshResearch, 5000);
 } catch (error) {
   status(error.message, true);
