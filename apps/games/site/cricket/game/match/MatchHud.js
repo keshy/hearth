@@ -333,7 +333,7 @@ export class MatchHud {
     h("div", "mh-small mh-fieldhint", H.fieldPanel, "Drag fielders to move them. Presets:");
     const presets = h("div", "mh-col mh-presets", H.fieldPanel);
     for (const preset of FieldPresets.all()) btn(presets, esc(preset.name), () => this.applyPreset(preset));
-    h("div", "mh-small mh-fieldhint", H.fieldPanel, "Your fields:");
+    h("div", "mh-small mh-fieldhint", H.fieldPanel, "Shared fields:");
     H.savedFields = h("div", "mh-col mh-presets mh-savedfields", H.fieldPanel);
     const saveRow = h("div", "mh-saverow", H.fieldPanel);
     H.saveName = h("input", "mh-input", saveRow);
@@ -342,13 +342,15 @@ export class MatchHud {
     H.saveName.enterKeyHint = "done";
     H.saveName.setAttribute("aria-label", "Name for this field");
     const save = () => {
-      const name = this.saveCustomField(H.saveName.value);
-      H.saveName.value = "";
-      H.saveName.blur();
-      this._fieldNote = name ? `Saved “${name}”.` : `Couldn't save: delete one of your ${SavedFields.MaxFields} fields first.`;
+      const input = H.saveName.value;
+      void this._changeSavedFields(() => this.saveCustomField(input), (name) => {
+        if (H.saveName.value === input) H.saveName.value = "";
+        H.saveName.blur();
+        return `Saved “${name}” to Hearth.`;
+      });
     };
     H.saveName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
-    btn(saveRow, "Save", save, "mh-primary");
+    H.saveField = btn(saveRow, "Save", save, "mh-primary");
     H.keeperBtn = btn(H.fieldPanel, "", () => this.toggleKeeperUp());
     H.viewBtn = btn(H.fieldPanel, "", () => this.toggleFieldView());
     H.fieldIssues = h("div", "mh-small mh-issues", H.fieldPanel);
@@ -854,6 +856,24 @@ export class MatchHud {
 
   // ---- Field editor ------------------------------------------------------------------------------
 
+  async _changeSavedFields(change, message) {
+    if (this._fieldBusy) return;
+    const session = this._fieldSession;
+    const showMessage = (note) => {
+      if (this.fieldEditing && this._fieldSession === session) this._fieldNote = note;
+    };
+    this._fieldBusy = true;
+    showMessage("Updating shared fields…");
+    try {
+      const result = await change();
+      if (this.fieldEditing && this._fieldSession === session) showMessage(message(result));
+    } catch (error) {
+      showMessage(error.message);
+    } finally {
+      this._fieldBusy = false;
+    }
+  }
+
   _drawFieldEditor() {
     const H = this._hud;
     const labels = this.fieldLabels();
@@ -878,13 +898,20 @@ export class MatchHud {
       H.savedFields._v = SavedFields.version;
       H.savedFields.textContent = "";
       const saved = SavedFields.list();
-      for (const field of saved) {
+      for (const { key, field } of saved) {
         const row = h("div", "mh-savedfield", H.savedFields);
         btn(row, esc(field.name), () => { this.applyPreset(field); this._fieldNote = `Using “${field.name}”.`; });
-        btn(row, "×", () => { this.deleteCustomField(field.name); this._fieldNote = `Deleted “${field.name}”.`; }, "mh-del").setAttribute("aria-label", `Delete ${field.name}`);
+        if (key) {
+          btn(row, "×", () => {
+            if (!this._fieldBusy && confirm(`Delete “${field.name}” from shared fields on every device?`)) {
+              void this._changeSavedFields(() => SavedFields.remove(key), () => `Deleted “${field.name}”.`);
+            }
+          }, "mh-del").setAttribute("aria-label", `Delete ${field.name}`);
+        }
       }
       if (!saved.length) h("div", "mh-small mh-dim mh-nosaved", H.savedFields, "None yet: set a field, name it and save it.");
     }
+    H.saveField.disabled = this._fieldBusy;
     if (document.activeElement !== H.saveName) H.saveName.placeholder = SavedFields.suggestName();
     cls(H.fieldPanel, "mh-folded", this._fieldPanelFolded);
     html(H.fieldFold, this._fieldPanelFolded ? "Show ▴" : "Hide ▾");

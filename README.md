@@ -403,6 +403,8 @@ host's device plays for them. The host adds computer players with
 `<data>/appdata/<app>/rooms/` and close after three idle days. Limits: 40 rooms
 per app, 8 players, 128 KB of state.
 
+Cricket’s custom field placements are shared across the household’s devices. Open the Field editor to copy existing presets from this browser to the home server. The original browser copy is kept.
+
 ### Playing music on speakers and TVs (Hearth Connect)
 
 An app with `capabilities: [connect]` can find the Cast devices at home

@@ -8,8 +8,11 @@ output: site
 # Shared rooms: everyone's moves reach everyone's screens at once. llm lets
 # computer players in Codenames think of clues and guesses.
 capabilities: [rooms, llm]
-# What API keys granted this app see: games in progress, as a spectator would.
+# Preserve the league data and spectator routes for API keys. Cricket fields are shared on the LAN.
 api:
   summary: Board games the family is playing together — chess, Codenames, Imposter, Battleship, tic-tac-toe, snakes and ladders and ludo.
+  data:
+    hoops-league:
+      description: The optional custom league used in Hardwood basketball.
   rooms:
     description: Games started in the Game Room, with their players and board state. Hidden information (Battleship fleets, the Codenames key, who the imposter is and the secret word) is never included.

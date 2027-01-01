@@ -26,6 +26,8 @@ export class MatchField {
     this._editField = null;
     this._dragIndex = -1;
     this._groundView = false;
+    this._fieldSession = 0;
+    this._fieldBusy = false;
   }
 
   get canEditField() {
@@ -39,10 +41,16 @@ export class MatchField {
   openFieldEditor() {
     if (!this.canEditField) return;
     this._editField = this.s.field.clone();
-    this._fieldNote = "";
+    const session = ++this._fieldSession;
+    const loading = "Loading shared fields…";
+    this._fieldNote = loading;
     this.fieldEditing = true;
     this._groundView = false;
     this.director.mode = CamMode.FieldTop;
+    const note = (text) => {
+      if (this.fieldEditing && this._fieldSession === session && this._fieldNote === loading) this._fieldNote = text;
+    };
+    void SavedFields.refresh().then(() => note(""), (error) => note(error.message));
   }
 
   toggleFieldView() {
@@ -57,13 +65,11 @@ export class MatchField {
     this._placeFieldersFromEdit();
   }
 
-  /** Saves the field being edited; returns the name it was saved under, or null. */
-  saveCustomField(name) {
-    if (this._editField == null) return null;
-    return SavedFields.save(name, this._editField) || null;
+  /** Save the field being edited and return the name once Hearth acknowledges it. */
+  async saveCustomField(name) {
+    if (this._editField == null) throw new Error("Open the field editor to save a field.");
+    return SavedFields.save(name, this._editField);
   }
-
-  deleteCustomField(name) { SavedFields.remove(name); }
 
   toggleKeeperUp() {
     this._editField.keeperStandingUp = !this._editField.keeperStandingUp;
