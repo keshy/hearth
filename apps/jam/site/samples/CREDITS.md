@@ -1,0 +1,62 @@
+# Instrument samples
+
+Recorded instruments from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) by Versilian Studios, LLC. The recordings are dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Files were trimmed, level-adjusted and encoded as MP3 for web playback.
+
+[Source revision](https://github.com/sgossner/VCSL/tree/7f9e4b50cf48d03092cbcb8091c77bc67cd81409)
+
+- `drums-36.mp3` ← `Membranophones/Struck Membranophones/Bass Drum 2/bassdrum_hit_ff.wav`
+- `drums-38.mp3` ← `Membranophones/Struck Membranophones/Snare Drum, Modern 1/Snare2_HitNS_v5_rr1_Mid.wav`
+- `drums-39.mp3` ← `Idiophones/Struck Idiophones/Claps/Clap_rr1.wav`
+- `drums-42.mp3` ← `Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitC_v3_rr1_Mid.wav`
+- `drums-45.mp3` ← `Membranophones/Struck Membranophones/Tom 2/Stick/TomL_HitS_v3_rr1_Mid.wav`
+- `drums-46.mp3` ← `Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitLoose_rr1_Mid.wav`
+- `drums-49.mp3` ← `Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_f1.wav`
+- `drums-50.mp3` ← `Membranophones/Struck Membranophones/Tom 1/Stick/TomH_HitS_v3_rr1_Mid.wav`
+- `harp-38.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_D2_mf1.wav`
+- `harp-41.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_F2_mf1.wav`
+- `harp-45.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_A2_mf1.wav`
+- `harp-52.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_E3_mf1.wav`
+- `harp-55.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_G3_mf1.wav`
+- `harp-59.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_B3_mf1.wav`
+- `harp-62.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_D4_mf1.wav`
+- `harp-65.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_F4_mf1.wav`
+- `harp-69.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_A4_mf1.wav`
+- `harp-72.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_C5_mf1.wav`
+- `harp-76.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_E5_mf1.wav`
+- `harp-79.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_G5_mf1.wav`
+- `harp-83.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_B5_mf1.wav`
+- `harp-86.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_D6_mf1.wav`
+- `harp-89.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_F6_mf1.wav`
+- `harp-93.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_A6_mf1.wav`
+- `harp-95.mp3` ← `Chordophones/Composite Chordophones/Concert Harp/KSHarp_B6_mf1.wav`
+- `marimba-48.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C2_med_01.wav`
+- `marimba-55.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G2_med_01.wav`
+- `marimba-59.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B2_med_01.wav`
+- `marimba-65.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F3_med_01.wav`
+- `marimba-72.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C4_med_01.wav`
+- `marimba-79.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G4_med_01.wav`
+- `marimba-83.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B4_med_01.wav`
+- `marimba-89.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F5_med_01.wav`
+- `marimba-96.mp3` ← `Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C6_med_01.wav`
+- `piano-48-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C2_v1_rr1_Player.wav`
+- `piano-48-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C2_v3_rr1_Player.wav`
+- `piano-54-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#2_v1_rr1_Player.wav`
+- `piano-54-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#2_v3_rr1_Player.wav`
+- `piano-60-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C3_v1_rr1_Player.wav`
+- `piano-60-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C3_v3_rr1_Player.wav`
+- `piano-66-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#3_v1_rr1_Player.wav`
+- `piano-66-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#3_v3_rr1_Player.wav`
+- `piano-72-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C4_v1_rr1_Player.wav`
+- `piano-72-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C4_v3_rr1_Player.wav`
+- `piano-78-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#4_v1_rr1_Player.wav`
+- `piano-78-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#4_v3_rr1_Player.wav`
+- `piano-84-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C5_v1_rr1_Player.wav`
+- `piano-84-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C5_v3_rr1_Player.wav`
+- `piano-90-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#5_v1_rr1_Player.wav`
+- `piano-90-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#5_v3_rr1_Player.wav`
+- `piano-96-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C6_v1_rr1_Player.wav`
+- `piano-96-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C6_v3_rr1_Player.wav`
+- `piano-36-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C1_v1_rr1_Player.wav`
+- `piano-36-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_C1_v3_rr1_Player.wav`
+- `piano-42-v1.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#1_v1_rr1_Player.wav`
+- `piano-42-v3.mp3` ← `Chordophones/Zithers/Grand Piano, Kawai/Sustains/GPiano_sus_F#1_v3_rr1_Player.wav`

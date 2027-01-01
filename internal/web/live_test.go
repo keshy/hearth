@@ -21,6 +21,8 @@ type liveMsg struct {
 	ID    string          `json:"id"`
 	F     string          `json:"f"`
 	D     json.RawMessage `json:"d"`
+	Echo  float64         `json:"echo"`
+	At    float64         `json:"at"`
 }
 
 func liveDial(t *testing.T, srv *httptest.Server, room, player string) (*websocket.Conn, *http.Response, error) {
@@ -72,6 +74,13 @@ func TestRoomLive(t *testing.T) {
 	}
 	if m := liveRead(t, a); m.T != "join" || m.ID != "p2" {
 		t.Fatalf("join = %+v", m)
+	}
+
+	before := time.Now().UnixMicro()
+	a.WriteJSON(map[string]any{"clock": 123.45})
+	if m := liveRead(t, a); m.T != "clock" || m.Echo != 123.45 ||
+		m.At < float64(before)/1000 || m.At > float64(time.Now().UnixMicro())/1000 {
+		t.Fatalf("clock = %+v", m)
 	}
 
 	d.WriteJSON(map[string]any{"to": "host", "d": map[string]any{"keys": 5}})

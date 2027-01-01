@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#141216">
+  <meta name="description" content="A live music room for your home network.">
+  <title>Jam Room · Hearth</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/_hearth/hearth.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a href="/" class="brand"><span class="brand-mark" data-icon="wave"></span><span>Jam Room</span></a>
+      <nav aria-label="Studio">
+        <a href="#studio">Studio</a>
+        <a href="#takes">Takes <span id="take-count" class="count">0</span></a>
+      </nav>
+      <span class="connection"><i></i><span id="connection-label">Solo mode</span></span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Jam Room<span>.</span></h1>
+        <p>Pick an instrument, play together over Wi-Fi, and keep the take.</p>
+        <button class="button primary" id="enable"><span data-icon="volume"></span><span>Enable audio</span></button>
+      </div>
+    </section>
+
+    <div class="workspace" id="studio">
+      <section class="panel instrument-panel" aria-labelledby="instrument-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="instrument-heading">Instruments</h2>
+            <p id="instrument-caption">Play with your keyboard or tap the keys.</p>
+          </div>
+          <button class="button subtle" type="button" id="midi"><span data-icon="midi"></span><span>MIDI</span></button>
+        </div>
+        <div id="instruments" class="instruments" aria-label="Choose an instrument"></div>
+        <div class="deck">
+          <div class="deck-head">
+            <div class="current-instrument"><span class="led" id="instrument-led"></span><strong id="instrument-name">Grand piano</strong><span id="bank-status">Audio off</span></div>
+            <div class="octave" id="octave-controls">
+              <button id="octave-down" aria-label="Lower octave" class="square" data-icon="minus"></button>
+              <output id="octave-label">C4 – B5</output>
+              <button id="octave-up" aria-label="Raise octave" class="square" data-icon="plus"></button>
+            </div>
+          </div>
+          <div id="playing-surface" aria-label="Playable instrument"></div>
+        </div>
+        <div class="studio-status">
+          <p id="audio-status" role="status"><span data-icon="headphones"></span> Headphones keep live monitoring clear.</p>
+          <a href="/samples/CREDITS.md">Sample credits</a>
+        </div>
+      </section>
+
+      <section class="panel transport" aria-label="Recording and tempo">
+        <div class="record-time"><span id="record-light"></span><output id="time">00:00</output></div>
+        <button id="record" class="button record-button"><span data-icon="record"></span><span>Record take</span></button>
+        <div class="transport-hint"><strong id="record-title">Ready to record</strong><span id="record-caption">Your take captures everyone playing in the room.</span></div>
+        <div class="metronome">
+          <button id="click" class="button subtle" aria-pressed="false"><span data-icon="metronome"></span><span>Click</span></button>
+          <label class="bpm"><input type="number" id="tempo" min="40" max="220" value="96" aria-label="Tempo in beats per minute"><span>BPM</span></label>
+        </div>
+      </section>
+
+      <aside class="panel room-panel" aria-labelledby="room-heading">
+        <div class="section-head">
+          <div><h2 id="room-heading">Live room</h2><p id="room-caption">Play with up to six people.</p></div>
+          <span class="room-icon" data-icon="users"></span>
+        </div>
+        <div id="room-entry">
+          <label for="player-name">Your name</label>
+          <input id="player-name" autocomplete="nickname" maxlength="24" placeholder="e.g. Sam">
+          <button id="create-room" class="button primary room-button"><span data-icon="plus"></span> Create a room</button>
+          <div class="divider"><span>or join with a code</span></div>
+          <form id="join-form" class="join-form">
+            <label for="join-code" class="sr-only">Room code</label>
+            <input id="join-code" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off" spellcheck="false" required>
+            <button class="button subtle">Join</button>
+          </form>
+        </div>
+        <div id="room-active" hidden>
+          <div class="room-code">
+            <div><span>ROOM CODE</span><strong id="room-code"></strong></div>
+            <button id="copy-invite" class="button subtle"><span data-icon="link"></span> Copy invite</button>
+          </div>
+          <ul id="players" class="players" aria-label="Room players"></ul>
+          <div class="room-footer">
+            <span id="latency">Syncing clock…</span>
+            <button id="leave-room" class="text-button">Leave room</button>
+          </div>
+        </div>
+        <p id="room-status" class="room-status" role="status" hidden></p>
+      </aside>
+    </div>
+
+    <section id="takes" class="takes-section" aria-labelledby="takes-heading">
+      <div class="section-head">
+        <div><h2 id="takes-heading">Your takes</h2><p>Play back or download your recordings. Saved in this browser.</p></div>
+      </div>
+      <div id="take-list" class="take-list"></div>
+      <template id="empty-takes">
+        <div class="takes-empty"><span data-icon="disc"></span><p>Your first recording will appear here.</p></div>
+      </template>
+    </section>
+    <footer id="studio-footer"><a href="https://apps.home">Hearth</a></footer>
+  </main>
+  <script type="module" src="/js/studio.js"></script>
+</body>
+</html>

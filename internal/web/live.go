@@ -21,12 +21,14 @@ import (
 //
 //	{"to": "p2", "d": ...}  to one player ("host" names the host)
 //	{"d": ...}              to everyone else in the room
+//	{"clock": 123.4}        to sample server time without involving a peer
 //
 // and receives
 //
 //	{"t":"hello","me":"p3","host":"p1","peers":["p1","p2"]}  on connecting
 //	{"t":"join","id":"p2"} / {"t":"leave","id":"p2"}          as others come and go
 //	{"t":"m","f":"p2","d":...}                                a message from p2
+//	{"t":"clock","echo":123.4,"at":...}                      server Unix milliseconds
 const (
 	liveMaxMessage = 64 << 10
 	liveQueue      = 512
@@ -130,9 +132,9 @@ func (s *Server) roomLive(w http.ResponseWriter, r *http.Request) {
 			o.queue(liveEvent(map[string]any{"t": "join", "id": me}))
 		}
 	}
+	c.queue(liveEvent(map[string]any{"t": "hello", "me": me, "host": host, "peers": peers}))
 	h.conns[me] = c
 	s.live.mu.Unlock()
-	c.queue(liveEvent(map[string]any{"t": "hello", "me": me, "host": host, "peers": peers}))
 
 	go s.liveWriter(c)
 	s.liveReader(a.Name, rm.ID, key, c)
@@ -194,10 +196,18 @@ func (s *Server) liveReader(app, roomID, key string, c *liveConn) {
 		}
 		c.ws.SetReadDeadline(time.Now().Add(2 * livePing))
 		var msg struct {
-			To string          `json:"to"`
-			D  json.RawMessage `json:"d"`
+			To    string          `json:"to"`
+			D     json.RawMessage `json:"d"`
+			Clock *float64        `json:"clock"`
 		}
-		if json.Unmarshal(b, &msg) != nil || len(msg.D) == 0 {
+		if json.Unmarshal(b, &msg) != nil {
+			continue
+		}
+		if msg.Clock != nil {
+			c.queue(liveEvent(map[string]any{"t": "clock", "echo": *msg.Clock, "at": float64(time.Now().UnixMicro()) / 1000}))
+			continue
+		}
+		if len(msg.D) == 0 {
 			continue
 		}
 		out := make([]byte, 0, len(prefix)+len(msg.D)+1)

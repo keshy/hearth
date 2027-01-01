@@ -1,0 +1,8 @@
+title: Jam Room
+description: Play sampled instruments, jam with the household over Wi-Fi, and save your takes.
+kind: static
+output: site
+icon: /icon.svg
+tags: [family, music]
+capabilities: [rooms]
+home_only: true
